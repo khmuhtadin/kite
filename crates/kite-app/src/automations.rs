@@ -247,7 +247,9 @@ fn poll(id: u64, t: Trigger, last: Option<String>, agent: Option<(AgentKind, Opt
         main_thread::run(move || {
             edit(|l| l.iter_mut().filter(|a| a.id == id).for_each(|a| a.trigger_state = Some(state.clone())));
             publish();
-            if fire {
+            // Still wanted and not already running (the user may have paused it meanwhile).
+            let ok = all().iter().any(|a| a.id == id && a.enabled && !a.proposed && a.last_status.as_deref() != Some("running"));
+            if fire && ok {
                 run_now(id);
             }
         });

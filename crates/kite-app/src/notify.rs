@@ -73,7 +73,7 @@ fn center() -> Option<&'static UNUserNotificationCenter> {
             eprintln!("kite: notifications are not allowed (System Settings > Notifications)");
         }
     });
-    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &done);
+    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &done);
     CENTER.set(Some(center));
     Some(center)
 }

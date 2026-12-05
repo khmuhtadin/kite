@@ -217,7 +217,8 @@ impl Server {
             args["paths"] = json!(upload_paths(&args)?);
         }
         // The page's url: remembered browser rules match its site, not what the agent says.
-        if args.get("url").is_none() {
+        // Always the tab's: an agent-supplied url would pick another site's rules (only navigate names its target).
+        if name != "navigate" || args.get("url").is_none() {
             let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
             args["url"] = json!(url);
         }

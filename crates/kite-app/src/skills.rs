@@ -1,0 +1,81 @@
+//! Skills management: the built-in site skills (Gmail, GitHub, Amazon, ...; shipped like kite-browser),
+//! and the skills folder in Settings. `~/Kite/skills/<name>` is enabled (Claude loads it as a plugin, the
+//! others get `library::skills_index`); disabling moves the folder to `~/Kite/skills-disabled/<name>`.
+use crate::{agent_runner, library};
+use serde_json::{json, Value as Json};
+use std::path::PathBuf;
+
+const SITE_SKILLS: &[(&str, &str)] = &[
+    ("site-amazon", include_str!("../skills/site-amazon/SKILL.md")),
+    ("site-booking", include_str!("../skills/site-booking/SKILL.md")),
+    ("site-github", include_str!("../skills/site-github/SKILL.md")),
+    ("site-gmail", include_str!("../skills/site-gmail/SKILL.md")),
+    ("site-google-calendar", include_str!("../skills/site-google-calendar/SKILL.md")),
+    ("site-google-docs", include_str!("../skills/site-google-docs/SKILL.md")),
+    ("site-linkedin", include_str!("../skills/site-linkedin/SKILL.md")),
+    ("site-notion", include_str!("../skills/site-notion/SKILL.md")),
+    ("site-outlook", include_str!("../skills/site-outlook/SKILL.md")),
+    ("site-shopee", include_str!("../skills/site-shopee/SKILL.md")),
+    ("site-tokopedia", include_str!("../skills/site-tokopedia/SKILL.md")),
+    ("site-x", include_str!("../skills/site-x/SKILL.md")),
+    ("site-youtube", include_str!("../skills/site-youtube/SKILL.md")),
+];
+
+fn enabled_dir() -> PathBuf {
+    library::plugin_dir().join("skills")
+}
+
+fn disabled_dir() -> PathBuf {
+    library::plugin_dir().join("skills-disabled")
+}
+
+/// Write the site skills (each launch: they ship with Kite), except the ones the user disabled.
+pub fn install() {
+    for (name, text) in SITE_SKILLS {
+        if disabled_dir().join(name).exists() {
+            continue;
+        }
+        let dir = enabled_dir().join(name);
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), text)) {
+            eprintln!("kite: skills: {e}");
+        }
+    }
+}
+
+/// `description:` from a SKILL.md's front matter.
+fn description(text: &str) -> String {
+    let front = text.strip_prefix("---\n").and_then(|t| t.split("\n---").next()).unwrap_or("");
+    front.lines().find_map(|l| l.strip_prefix("description:")).unwrap_or("").trim().to_string()
+}
+
+/// `kite.skills`: { name, description, enabled, builtin }, enabled first, by name.
+pub fn publish() {
+    let mut list: Vec<(bool, String, String)> = Vec::new();
+    for (enabled, dir) in [(true, enabled_dir()), (false, disabled_dir())] {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(text) = std::fs::read_to_string(e.path().join("SKILL.md")) else { continue };
+            list.push((!enabled, e.file_name().to_string_lossy().into_owned(), description(&text)));
+        }
+    }
+    list.sort();
+    let builtin = |n: &str| n == "kite-browser" || SITE_SKILLS.iter().any(|s| s.0 == n);
+    let list: Vec<Json> = list
+        .into_iter()
+        .map(|(off, name, desc)| json!({"name": name, "description": desc, "enabled": !off, "builtin": builtin(&name)}))
+        .collect();
+    agent_runner::set_shared("kite.skills", Json::Array(list));
+}
+
+/// `set_skill_enabled` { name, enabled }: move the folder between skills/ and skills-disabled/.
+pub fn set_enabled(name: &str, enabled: bool) {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return;
+    }
+    let (from, to) = if enabled { (disabled_dir(), enabled_dir()) } else { (enabled_dir(), disabled_dir()) };
+    let _ = std::fs::create_dir_all(&to);
+    let _ = std::fs::remove_dir_all(to.join(name));
+    if let Err(e) = std::fs::rename(from.join(name), to.join(name)) {
+        eprintln!("kite: skill {name}: {e}");
+    }
+    publish();
+}

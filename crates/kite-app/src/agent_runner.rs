@@ -5,8 +5,8 @@
 //! The chat model lives on the main thread. A turn runs on a worker thread
 //! that owns the agent session while it runs; its events come back to the
 //! main thread (main_thread::run) and are published whole.
-use crate::{approvals, library, main_thread, mcp_host, providers, store_glue, tabs};
-use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
+use crate::{agentux, ai, approvals, library, main_thread, mcp_host, mcp_servers, providers, rich, steer, store_glue, tabs};
+use kite_agents::{AgentKind, Event, Installed, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
@@ -18,7 +18,8 @@ use std::{
 };
 use zgx_script::{ScriptHost, Value};
 
-type SharedSession = Arc<Mutex<Box<dyn Session>>>;
+/// Sends prompts to the running agent process (steer.rs).
+type SharedSender = Arc<Mutex<kite_agents::Sender>>;
 
 /// contract.luau `Message`.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -33,6 +34,15 @@ struct Msg {
     detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     streaming: Option<bool>,
+    /// A user message sent while the agent worked: it steered the running turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steer: Option<bool>,
+    /// Rich answer blocks `{kind, data}` (the `show` tool).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocks: Option<Vec<Json>>,
+    /// TeX spans in `text` (rich::math_spans).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    math: Option<Vec<Json>>,
 }
 
 struct Chat {
@@ -47,8 +57,15 @@ struct Chat {
     saved: usize,
     /// Tool call id -> index of its message.
     calls: HashMap<String, usize>,
-    session: Option<SharedSession>,
+    /// The agent process's prompt line while it runs (its pump thread owns the session).
+    sender: Option<SharedSender>,
     stopper: Option<Box<dyn Fn() + Send>>,
+    /// Steers sent while the agent process was still starting.
+    queued: Vec<String>,
+    /// The tab the agent last used (take_over focuses it).
+    agent_tab: Option<u64>,
+    /// The user took over the browser (`take_over`) and has not handed it back yet.
+    taken_over: bool,
     /// When the last turn ended while the agent process lives (idle agents are stopped, see `reap_idle`).
     idle: Option<Instant>,
     /// The person pressed stop: what the killed agent still sends (text, its exit error) is dropped.
@@ -95,6 +112,8 @@ pub const ACTIONS: &[&str] = &[
     "set_model",
     "import_browser",
     "suggest",
+    "take_over",
+    "hand_back",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -116,8 +135,10 @@ pub fn install(host: &ScriptHost) {
     for name in ACTIONS {
         host.action(*name, move |arg| invoke(name, &arg));
     }
-    let port = mcp_host::start();
-    host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": true}).to_string()).unwrap());
+    // AI off: no MCP server either (ai.rs starts it when AI is turned on).
+    let port = if ai::enabled() { mcp_host::start() } else { 0 };
+    host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
+    agentux::install(host);
     publish();
     publish_chats();
     publish_settings();
@@ -161,7 +182,7 @@ fn reap_idle() {
     let limit = idle_limit();
     with(|st| {
         let Some(c) = st.chat.as_mut() else { return };
-        if c.session.is_some() && c.status != "working" && c.idle.is_some_and(|t| t.elapsed() >= limit) {
+        if c.sender.is_some() && c.status != "working" && c.idle.is_some_and(|t| t.elapsed() >= limit) {
             eprintln!("kite: chat {}: agent idle for {}s, stopping it", c.id, limit.as_secs());
             c.stop_session();
             c.idle = None;
@@ -175,7 +196,7 @@ pub fn invoke(name: &str, arg: &Value) {
     let s = |v: &Json| v.as_str().map(String::from);
     match name {
         "toggle_panel" => {
-            with(|st| st.panel = !st.panel);
+            with(|st| st.panel = !st.panel && ai::enabled());
             publish();
         }
         "new_chat" => new_chat(s(&arg["agent"]).unwrap_or("claude-code".into()), s(&arg["cwd"]).map(PathBuf::from)),
@@ -236,7 +257,9 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "suggest" => library::suggest(arg.as_str().unwrap_or("")),
-        _ => eprintln!("kite: unknown action {name}"),
+        "take_over" => take_over(),
+        "hand_back" => hand_back(arg.as_str().unwrap_or("")),
+        _ => agentux::invoke(name, &arg),
     }
 }
 
@@ -287,8 +310,11 @@ impl Chat {
             messages: Vec::new(),
             saved: 0,
             calls: HashMap::new(),
-            session: None,
+            sender: None,
             stopper: None,
+            queued: Vec::new(),
+            agent_tab: None,
+            taken_over: false,
             idle: None,
             stopped: false,
         }
@@ -303,7 +329,10 @@ impl Chat {
 
     fn end_stream(&mut self) {
         if let Some(last) = self.messages.last_mut() {
-            last.streaming = None;
+            if last.streaming.take().is_some() && last.role == "assistant" {
+                let spans = rich::math_spans(&last.text);
+                last.math = (!spans.is_empty()).then_some(spans);
+            }
         }
     }
 
@@ -320,7 +349,8 @@ impl Chat {
         if let Some(stop) = self.stopper.take() {
             stop();
         }
-        self.session = None;
+        self.sender = None;
+        self.queued.clear();
     }
 }
 
@@ -355,7 +385,7 @@ fn set_model(model: Option<String>) {
     publish();
 }
 
-fn stop_agent() {
+pub fn stop_agent() {
     approvals::deny_all();
     with(|st| {
         if let Some(c) = st.chat.as_mut() {
@@ -377,24 +407,33 @@ pub fn shutdown() {
     mcp_host::stop();
 }
 
-fn send_message(prompt: String) {
+pub fn send_message(prompt: String) {
+    if !ai::enabled() {
+        notice(json!({"text": "AI is off (Settings)", "kind": "info"}));
+        return;
+    }
     if with(|st| st.chat.is_none()) == Some(true) {
         new_chat("claude-code".into(), None);
     }
     let turn = with(|st| {
         let agents = st.agents.clone();
         let c = st.chat.as_mut()?;
-        if c.status == "working" {
-            eprintln!("kite: the agent is still working");
-            return None;
-        }
+        let working = c.status == "working";
         let earlier = c.messages.clone();
-        c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), ..Default::default() });
+        c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), steer: working.then_some(true), ..Default::default() });
         if c.title == "New chat" {
             c.title = clip(prompt.lines().next().unwrap_or(""), 60);
             store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
         }
         c.persist();
+        if working {
+            // Steer the running turn, or once the agent process has started.
+            match &c.sender {
+                Some(sender) => send_to(c.id, sender.clone(), prompt.clone()),
+                None => c.queued.push(prompt.clone()),
+            }
+            return None;
+        }
         let (kind, api_key) = match agent_kind(&c.agent, &agents) {
             Ok(k) => k,
             Err(e) => {
@@ -406,17 +445,20 @@ fn send_message(prompt: String) {
         c.status = "working";
         c.idle = None;
         c.stopped = false;
+        if let Some(sender) = &c.sender {
+            send_to(c.id, sender.clone(), format!("{}{prompt}", context()));
+            return None;
+        }
         let (mcp_url, mcp_token) = mcp_host::endpoint();
         // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
         let mcp_url = format!("{mcp_url}?chat={}", c.id);
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
-        let fresh = c.session.is_none();
-        let resume = st.resumes.get(&c.id).cloned().filter(|_| fresh);
+        let resume = st.resumes.get(&c.id).cloned();
         let mut preface = String::new();
-        if fresh && kind != AgentKind::ClaudeCode {
+        if kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());
         }
-        if fresh && resume.is_none() {
+        if resume.is_none() {
             preface.push_str(&transcript(&earlier));
         }
         let cfg = SessionConfig {
@@ -429,90 +471,83 @@ fn send_message(prompt: String) {
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(c.id.to_string()),
             full_access: approvals::permission_mode() == "full",
+            mcp_servers: mcp_servers::load(),
         };
-        Some((c.id, c.session.clone(), kind, cfg, preface))
+        Some((c.id, kind, cfg, format!("{}{preface}{prompt}", context())))
     })
     .flatten();
     publish();
     publish_chats();
-    if let Some((chat, session, kind, cfg, preface)) = turn {
-        let prompt = format!("{}{preface}{prompt}", context());
-        std::thread::spawn(move || run_turn(chat, session, kind, cfg, prompt));
+    if let Some((chat, kind, cfg, prompt)) = turn {
+        std::thread::spawn(move || run_session(chat, kind, cfg, prompt));
     }
 }
 
-/// One turn on a worker thread. Approvals block here, never on the main thread.
-fn run_turn(chat: i64, session: Option<SharedSession>, kind: AgentKind, cfg: SessionConfig, prompt: String) {
-    let session = match session {
-        Some(s) => s,
-        None => match kite_agents::start(&kind, cfg) {
-            Ok(s) => {
-                let stopper = s.stopper();
-                let s = Arc::new(Mutex::new(s));
-                let attached = s.clone();
-                main_thread::run(move || attach(chat, attached, stopper));
-                s
-            }
-            Err(e) => {
-                deliver(chat, Some(Event::Error(format!("{e:#}"))));
-                deliver(chat, None);
-                return;
-            }
-        },
+/// A prompt into the running agent process, off the main thread (Codex may wait for its turn id).
+fn send_to(chat: i64, sender: SharedSender, prompt: String) {
+    std::thread::spawn(move || {
+        if let Err(e) = (sender.lock().unwrap())(&prompt) {
+            deliver(chat, Some(Event::Error(format!("{e:#}"))));
+        }
+    });
+}
+
+/// Start an agent process and pump its events into the chat until it ends (steer.rs).
+fn run_session(chat: i64, kind: AgentKind, cfg: SessionConfig, prompt: String) {
+    let mut s = match kite_agents::start(&kind, cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            deliver(chat, Some(Event::Error(format!("{e:#}"))));
+            deliver(chat, None);
+            return;
+        }
     };
-    let mut s = session.lock().unwrap();
+    // The first prompt before `attach`, which sends the steers queued meanwhile.
     if let Err(e) = s.send(&prompt) {
         deliver(chat, Some(Event::Error(format!("{e:#}"))));
         deliver(chat, None);
         return;
     }
-    loop {
-        match s.next_event() {
-            Some(Event::Permission { id, action }) => {
-                let allow = approvals::check(action);
-                if let Err(e) = s.respond(&id, allow) {
-                    eprintln!("kite: respond {id}: {e:#}");
-                }
-            }
-            Some(e) => {
-                let done = matches!(e, Event::Done { .. });
-                if done {
-                    let id = s.resume_id();
-                    main_thread::run(move || {
-                        with(|st| id.map(|id| st.resumes.insert(chat, id)));
-                    });
-                }
-                deliver(chat, Some(e));
-                if done {
-                    return;
-                }
-            }
-            None => {
-                deliver(chat, None);
-                return;
-            }
-        }
-    }
+    let (sender, stopper) = (Arc::new(Mutex::new(s.sender())), s.stopper());
+    main_thread::run(move || attach(chat, sender, stopper));
+    steer::pump(
+        s.as_mut(),
+        approvals::check,
+        |e| deliver(chat, e),
+        |id| {
+            main_thread::run(move || {
+                with(|st| id.map(|id| st.resumes.insert(chat, id)));
+            })
+        },
+    );
 }
 
-fn attach(chat: i64, session: SharedSession, stopper: Box<dyn Fn() + Send>) {
-    with(|st| match st.chat.as_mut().filter(|c| c.id == chat) {
+fn attach(chat: i64, sender: SharedSender, stopper: Box<dyn Fn() + Send>) {
+    with(|st| match st.chat.as_mut().filter(|c| c.id == chat && !c.stopped) {
         Some(c) => {
-            c.session = Some(session);
+            for p in c.queued.drain(..) {
+                send_to(chat, sender.clone(), p);
+            }
+            c.sender = Some(sender);
             c.stopper = Some(stopper);
         }
-        // The chat was closed while the agent started.
+        // The chat was closed (or stopped) while the agent started.
         None => stopper(),
     });
 }
 
-/// An agent event (None: the session ended) into the open chat.
+/// An agent event (None: the process ended) into the open chat.
 fn deliver(chat: i64, event: Option<Event>) {
     main_thread::run(move || {
         with(|st| {
             let Some(c) = st.chat.as_mut().filter(|c| c.id == chat) else { return };
             if c.stopped && event.is_some() {
                 return;
+            }
+            // More after a Done: a steer started another turn.
+            if matches!(event, Some(Event::Text(_) | Event::ToolCall { .. } | Event::ToolResult { .. })) && c.status != "working" {
+                c.status = "working";
+                c.idle = None;
             }
             let next = &mut st.next_msg;
             match event {
@@ -524,12 +559,14 @@ fn deliver(chat: i64, event: Option<Event>) {
                 },
                 Some(Event::Thinking(_)) | Some(Event::Permission { .. }) => {}
                 Some(Event::ToolCall { id, name, input }) => {
+                    c.agent_tab = steer::agent_tab(&input).or(c.agent_tab);
                     let text = summary(&name, &input);
                     let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
                     let i = c.push(next, Msg { role: "tool".into(), text, tool: Some(name), detail: Some(detail), ..Default::default() });
                     c.calls.insert(id, i);
                 }
                 Some(Event::ToolResult { id, output, is_error }) => {
+                    c.agent_tab = steer::opened_tab(&output).or(c.agent_tab);
                     if let Some(m) = c.calls.get(&id).and_then(|&i| c.messages.get_mut(i)) {
                         let detail = m.detail.get_or_insert_default();
                         detail.push_str(if is_error { "\n\nError:\n" } else { "\n\nResult:\n" });
@@ -552,8 +589,9 @@ fn deliver(chat: i64, event: Option<Event>) {
                     c.persist();
                 }
                 None => {
-                    c.session = None;
+                    c.sender = None;
                     c.stopper = None;
+                    c.queued.clear();
                     c.end_stream();
                     if c.status == "working" {
                         c.status = "idle";
@@ -564,6 +602,81 @@ fn deliver(chat: i64, event: Option<Event>) {
         });
         publish();
     });
+}
+
+/// `take_over`: stop the agent (the conversation stays resumable) and give the user its tab.
+fn take_over() {
+    stop_agent();
+    let tab = with(|st| {
+        let c = st.chat.as_mut()?;
+        c.taken_over = true;
+        c.agent_tab
+    })
+    .flatten();
+    if let Some(tab) = tab {
+        tabs::with(|t| {
+            t.select(tab);
+            t.focus_page();
+        });
+    }
+    publish();
+}
+
+/// `hand_back`: the agent continues, told what the user did meanwhile.
+fn hand_back(note: &str) {
+    with(|st| st.chat.as_mut().map(|c| c.taken_over = false));
+    send_message(steer::hand_back_prompt(note));
+}
+
+/// A `show` block (or an automation proposal) into a chat: the open one, else straight to kite.db.
+pub fn add_block(chat: i64, block: Json) {
+    let added = with(|st| {
+        let c = st.chat.as_mut().filter(|c| c.id == chat)?;
+        c.push(&mut st.next_msg, Msg { role: "assistant".into(), blocks: Some(vec![block.clone()]), ..Default::default() });
+        if c.status != "working" {
+            c.persist();
+        }
+        Some(())
+    })
+    .flatten();
+    match added {
+        Some(()) => publish(),
+        None => {
+            let m = Msg { role: "assistant".into(), blocks: Some(vec![block]), ..Default::default() };
+            store_glue::with(|s| s.add_message(chat, "assistant", &serde_json::to_value(&m)?));
+        }
+    }
+}
+
+/// An agent id to what kite-agents starts (main thread: the detected agents live here).
+pub fn resolve_agent(agent: &str) -> anyhow::Result<(AgentKind, Option<String>)> {
+    let agents = with(|st| st.agents.clone()).unwrap_or_default();
+    agent_kind(agent, &agents)
+}
+
+/// The cheapest agent for one-shot jobs (page summaries): (kind, api key, model).
+pub fn cheapest_agent() -> Option<(AgentKind, Option<String>, Option<String>)> {
+    with(|st| {
+        let has = |id: &str| st.agents.iter().any(|i| agent_id(&i.kind) == id);
+        if has("claude-code") {
+            return Some((AgentKind::ClaudeCode, None, Some("haiku".to_string())));
+        }
+        if has("codex") {
+            let mini = st.codex_models.iter().find(|m| m.contains("mini")).cloned();
+            return Some((AgentKind::Codex, None, mini));
+        }
+        if let Some(p) = providers::load().into_iter().next() {
+            let key = providers::key(&p.name);
+            return Some((AgentKind::OpenAi { base_url: p.base_url, model: p.model }, key, None));
+        }
+        st.agents.iter().find(|i| matches!(i.kind, AgentKind::Acp { .. })).map(|i| (i.kind.clone(), None, None))
+    })
+    .flatten()
+}
+
+pub fn open_panel() {
+    with(|st| st.panel = ai::enabled());
+    publish();
 }
 
 /// The browser as the agent should know it, put before each prompt.
@@ -673,6 +786,7 @@ pub fn publish() {
                 "status": if pending.is_some() { "waiting" } else { c.status },
                 "messages": c.messages,
                 "pending": pending,
+                "taken_over": c.taken_over,
             }),
             None if pending.is_some() => json!({
                 "id": 0, "title": "Approval", "agent": "external", "cwd": "", "status": "waiting",
@@ -681,12 +795,12 @@ pub fn publish() {
             None => Json::Null,
         };
         set(&st.host, "kite.chat", chat);
-        set(&st.host, "kite.panel", json!(st.panel));
+        set(&st.host, "kite.panel", json!(st.panel && ai::enabled()));
     });
 }
 
 /// `kite.chats`, newest first.
-fn publish_chats() {
+pub fn publish_chats() {
     let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
     let list: Vec<Json> = list
         .iter()

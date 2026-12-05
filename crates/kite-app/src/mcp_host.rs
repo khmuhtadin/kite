@@ -7,6 +7,11 @@ static SERVER: OnceLock<(u16, String)> = OnceLock::new();
 
 /// Start the server (once). Returns the port.
 pub fn start() -> u16 {
+    // Started before (AI turned off and on again): only tell other agents again.
+    if let Some((port, token)) = SERVER.get() {
+        write_config(*port, token);
+        return *port;
+    }
     // Bound once and handed to the server: no window for another process to take the port.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -14,19 +19,24 @@ pub fn start() -> u16 {
     std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut bytes).unwrap();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let server_token = token.clone();
+    kite_mcp::set_panel(Arc::new(crate::rich::KitePanel));
     std::thread::spawn(move || {
         if let Err(e) = kite_mcp::serve_http(listener, server_token, Arc::new(KiteBrowser), Arc::new(KiteApprover), Arc::new(KiteMemory)) {
             eprintln!("kite: mcp server: {e:#}");
         }
     });
-    let config = serde_json::to_string(&kite_mcp::McpConfig { port, token: token.clone() }).unwrap();
+    write_config(port, &token);
+    SERVER.set((port, token)).unwrap();
+    eprintln!("kite: mcp server on 127.0.0.1:{port}");
+    port
+}
+
+fn write_config(port: u16, token: &str) {
+    let config = serde_json::to_string(&kite_mcp::McpConfig { port, token: token.to_string() }).unwrap();
     let path = kite_mcp::config_path();
     let _ = std::fs::remove_file(&path);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();
     file.write_all(config.as_bytes()).unwrap();
-    SERVER.set((port, token)).unwrap();
-    eprintln!("kite: mcp server on 127.0.0.1:{port}");
-    port
 }
 
 /// (url, token) for agents Kite starts.

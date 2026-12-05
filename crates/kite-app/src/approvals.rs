@@ -147,6 +147,10 @@ pub struct KiteApprover;
 
 impl kite_mcp::Approver for KiteApprover {
     fn approve(&self, chat: Option<&str>, mut a: Action) -> bool {
+        // AI off: the server may still run, but no tool does anything.
+        if !crate::ai::enabled() {
+            return false;
+        }
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.project_root = id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd));
         check(a)

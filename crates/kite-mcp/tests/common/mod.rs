@@ -45,6 +45,9 @@ impl Browser for ChromeBrowser {
         Ok(id)
     }
 
+    fn chat_profile(&self, _: Option<&str>) -> String {
+        "default".into()
+    }
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {
         let tabs = self.tabs.lock().unwrap();
         let (_, _, cdp) = tabs.iter().find(|t| t.0 == tab).ok_or_else(|| anyhow::anyhow!("no tab {tab}"))?;

@@ -8,7 +8,7 @@ local Icons = require("./icons")
 local C, M = T.color, T.motion
 local Menu = {}
 
--- The look shared by menus and popovers: an elevated card, a hairline, the raised shadow, and the enter motion.
+-- The look shared by menus and popovers (a scroll inside takes the panel's whole width: give it the inner one): an elevated card, a hairline, the raised shadow, and the enter motion.
 function Menu.panel(props: { [string]: any }): { [string]: any }
 	local ref = props.ref or ui.ref()
 	props.ref = ref

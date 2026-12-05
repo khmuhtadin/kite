@@ -56,9 +56,11 @@ T.color = {
 	danger = ok(0.68, 0.17, 25),
 	danger_wash = ok(0.68, 0.17, 25, 0.10),
 	danger_line = ok(0.68, 0.17, 25, 0.38),
+	danger_surface = ok(0.235, 0.022, 25), -- a red-tinted elevated card
 	warning = ok(0.80, 0.13, 75),
 	warning_wash = ok(0.80, 0.13, 75, 0.09),
 	warning_line = ok(0.80, 0.13, 75, 0.36),
+	warning_surface = ok(0.24, 0.022, 75),
 	-- Agent status (the orb): working, waiting, question, done, error.
 	working = ok(0.80, 0.02, HUE),
 	waiting = ok(0.82, 0.13, 85),

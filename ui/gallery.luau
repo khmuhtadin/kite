@@ -135,7 +135,7 @@ local function kitPage(): any
 						id = "demo-menu",
 						open = menuOpen,
 						label = "Menu",
-						anchor = B.button { "Menu", icon = "chevron_down", id = "menu-trigger", on_click = function()
+						anchor = B.button { "Menu", id = "menu-trigger", on_click = function()
 							menuOpen:set(not menuOpen:peek())
 						end },
 						Menu.header("AGENTS"),
@@ -159,7 +159,7 @@ local function kitPage(): any
 					B.button { "Toast", id = "toast-trigger", on_click = function()
 						Toast.show("Saved OpenRouter", { kind = "success" })
 					end },
-					ui.div(Tip.add({ px = 10, h = 30, items = "center", rounded = T.radius.md, bg = C.raised, ui.text { "Hover me" } }, "A tooltip", "⌘K")),
+					ui.row(Tip.add({ px = 10, h = 30, items = "center", rounded = T.radius.md, bg = C.raised, ui.text { "Hover me" } }, "A tooltip", "⌘K")),
 				},
 				Dialog {
 					open = dialogOpen,
@@ -168,7 +168,7 @@ local function kitPage(): any
 					ui.column {
 						p = 18,
 						gap = 16,
-						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 1.5 },
+						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 20 },
 						ui.row { justify = "end", gap = 8, B.button { "Cancel", on_click = function()
 							dialogOpen:set(false)
 						end }, B.button { "Delete", tone = "danger", on_click = function()
@@ -192,7 +192,7 @@ local function stage(e: string): any
 	if e == "shell" then
 		return Shell.view()
 	elseif e == "settings" then
-		return ui.row { grow = 1, justify = "center", p = 24, frame(Settings.content(), 580) }
+		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 600, frame(Settings.content(), 720) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "kit" then
@@ -225,8 +225,6 @@ end
 
 Shell.commands()
 return Shell.root {
-	w_full = true,
-	h_full = true,
 	ui.column {
 		w = 190,
 		shrink = 0,

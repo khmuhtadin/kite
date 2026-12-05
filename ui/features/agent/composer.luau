@@ -138,7 +138,7 @@ function Composer.view(): any
 				end
 				local _, breaks = string.gsub(text, "\n", "")
 				lines += breaks
-				return math.clamp(lines, 1, 8) * LINE + 4
+				return math.clamp(lines, 2, 8) * LINE + 4
 			end,
 			px = 0,
 			py = 2,
@@ -148,7 +148,7 @@ function Composer.view(): any
 			color = C.text,
 			caret_color = C.accent,
 			text_size = T.type.body.size,
-			line_height = LINE / T.type.body.size,
+			line_height = LINE,
 			on_focus = function()
 				focused:set(true)
 			end,

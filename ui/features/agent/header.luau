@@ -106,6 +106,7 @@ local function chatsList(): any
 				local a = H.agent(c.agent)
 				table.insert(rows, B.pressable {
 					press_scale = 1,
+					min_w = 0,
 					h = 44,
 					px = 10,
 					gap = 10,
@@ -125,6 +126,7 @@ local function chatsList(): any
 					end,
 					ui.column {
 						grow = 1,
+						min_w = 0,
 						gap = 2,
 						ui.text { c.title, truncate = true },
 						ui.text { if a then a.name else c.agent, color = C.text_muted, text_size = T.type.small.size },
@@ -134,6 +136,7 @@ local function chatsList(): any
 			end
 			return ui.column {
 				gap = 2,
+				min_w = 0,
 				ui.row {
 					px = 10,
 					pt = 4,
@@ -145,7 +148,7 @@ local function chatsList(): any
 						Header.newChat()
 					end },
 				},
-				ui.scroll { max_h = 360, ui.column { gap = 2, table.unpack(rows) } },
+				ui.scroll { max_h = 360, w = 306, ui.column { gap = 2, min_w = 0, table.unpack(rows) } },
 			}
 		end,
 	}

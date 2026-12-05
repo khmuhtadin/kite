@@ -25,9 +25,9 @@ local CATEGORIES: { [string]: { label: string, icon: string, tint: string? } } =
 }
 
 local TINTS = {
-	danger = { ink = C.danger, wash = C.danger_wash, line = C.danger_line },
-	warning = { ink = C.warning, wash = C.warning_wash, line = C.warning_line },
-	none = { ink = C.text_secondary, wash = C.raised, line = C.line },
+	danger = { ink = C.danger, wash = C.danger_wash, line = C.danger_line, surface = C.danger_surface },
+	warning = { ink = C.warning, wash = C.warning_wash, line = C.warning_line, surface = C.warning_surface },
+	none = { ink = C.text_secondary, wash = C.raised, line = C.line, surface = C.elevated },
 }
 
 local function answer(a: Approval, allow: boolean, remember: string?)
@@ -60,7 +60,7 @@ function Card.card(a: Approval): any
 				wrap = true,
 				font = T.font.mono,
 				text_size = T.type.mono.size,
-				line_height = 1.45,
+				line_height = 17,
 				color = C.text,
 			},
 		})
@@ -72,11 +72,11 @@ function Card.card(a: Approval): any
 		p = 12,
 		gap = 12,
 		rounded = T.radius.xl,
-		bg = C.elevated,
+		bg = tint.surface,
 		border = 1,
 		border_color = tint.line,
 		shadow = T.shadow.raised,
-		role = "alertdialog",
+		role = "dialog",
 		label = a.headline,
 		focusable = true,
 		focus = { outline = 0 },

@@ -10,6 +10,7 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 		gap = 6,
 		grow = props.grow,
 		basis = if props.grow then 0 else nil,
+		min_w = 0,
 		ui.text { props.label, color = C.text_secondary, text_size = T.type.small.size, weight = T.type.label.weight },
 		ui.input {
 			label = props.label,

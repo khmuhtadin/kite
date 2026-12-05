@@ -11,7 +11,7 @@ return function(props: { [string]: any }): any
 	local ref = ui.ref()
 	local open = props.open
 	local title = props.title
-	local body: { [any]: any } = { grow = 1 }
+	local body: { [any]: any } = { grow = 1, w_full = true, min_h = 0 }
 	for i, child in props do
 		if type(i) == "number" then
 			table.insert(body, child)
@@ -35,6 +35,8 @@ return function(props: { [string]: any }): any
 		ui.column {
 			ref = ref,
 			grow = 1,
+			w_full = true,
+			min_h = 0,
 			on_mount = function()
 				if not M.reduced then
 					anime.animate(ref, { opacity = { 0, 1 }, scale = { 0.97, 1 }, duration = M.medium, ease = M.ease.enter })

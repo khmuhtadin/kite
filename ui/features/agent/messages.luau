@@ -28,7 +28,7 @@ local function caret(): any
 		ref = ref,
 		w = 7,
 		h = 14,
-		mt = 2,
+		mt = -2,
 		rounded = 1.5,
 		bg = C.text_secondary,
 		on_mount = function()
@@ -57,7 +57,7 @@ local function userRow(id: number): any
 				end,
 				wrap = true,
 				color = C.text,
-				line_height = 1.45,
+				line_height = 19,
 			},
 		},
 	}
@@ -77,7 +77,7 @@ local function assistantRow(id: number): any
 			end,
 			gap = 10,
 			text_size = T.type.body.size,
-			line_height = 1.55,
+			line_height = 21,
 			color = C.text,
 			breaks = false,
 		},
@@ -161,7 +161,7 @@ local function toolRow(id: number): any
 					wrap = true,
 					font = T.font.mono,
 					text_size = T.type.mono.size,
-					line_height = 1.5,
+					line_height = 18,
 					color = C.text_secondary,
 				},
 			}
@@ -189,7 +189,7 @@ local function errorRow(id: number): any
 			end,
 			grow = 1,
 			wrap = true,
-			line_height = 1.45,
+			line_height = 19,
 			selectable = true,
 		},
 	}
@@ -235,7 +235,7 @@ local function empty(): any
 				wrap = true,
 				align = "center",
 				color = C.text_muted,
-				line_height = 1.5,
+				line_height = 18,
 				max_w = 280,
 			},
 		},

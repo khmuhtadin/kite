@@ -18,6 +18,9 @@ return ui.component(function(props: { value: any, min: number, max: number, defa
 		z = 2,
 		cursor = "ew_resize",
 		role = "slider",
+		min = props.min,
+		max = props.max,
+		value = props.value,
 		label = "Panel width",
 		on_hover = function(inside: boolean)
 			hot:set(inside)

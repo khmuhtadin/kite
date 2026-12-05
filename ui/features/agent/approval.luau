@@ -1,7 +1,7 @@
 --!strict
 -- The approval card, inline above the composer while the agent waits: what it wants, the exact values (path,
--- command, amount), and Allow once / Allow for session / Allow for project / Deny. Pay and destructive shell are
--- tinted red, send amber. It takes focus as it appears: Enter allows once, Escape denies.
+-- command, amount), and Allow once / Allow for session / Allow for project / Deny. Pay, destructive shell and
+-- config writes are tinted red, send and page scripts amber. It takes focus as it appears: Enter allows once, Escape denies.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -14,14 +14,17 @@ local Card = {}
 
 local CATEGORIES: { [string]: { label: string, icon: string, tint: string? } } = {
 	read = { label = "Read", icon = "eye" },
+	read_outside = { label = "Read · outside project", icon = "eye" },
 	write_in_project = { label = "Write · project", icon = "pencil" },
 	write_outside = { label = "Write · outside project", icon = "pencil" },
+	write_config = { label = "Settings", icon = "warning", tint = "danger" },
 	shell = { label = "Shell", icon = "terminal" },
 	shell_destructive = { label = "Destructive", icon = "warning", tint = "danger" },
 	send = { label = "Send", icon = "mail", tint = "warning" },
 	pay = { label = "Payment", icon = "card", tint = "danger" },
 	signin = { label = "Sign in", icon = "key" },
 	browse = { label = "Browse", icon = "globe" },
+	script = { label = "Script", icon = "terminal", tint = "warning" },
 }
 
 local TINTS = {

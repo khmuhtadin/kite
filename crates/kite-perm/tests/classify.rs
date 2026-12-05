@@ -194,6 +194,19 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("kite_import_browser", json!({"from": "chrome"}), KiteSettings),
         ("kite_set_write_in_project", json!({"value": "allow"}), KiteSettings),
         ("kite_unknown", json!({}), KiteSettings),
+        // Agents working together: reads, browse-like actions, project notes. Paths in args mean nothing.
+        ("mcp__kite__agents_available", json!({}), Read),
+        ("mcp__kite__agents_wait", json!({"ids": [3], "timeout_s": 60}), Read),
+        ("agents_list", json!({}), Read),
+        ("agents_result", json!({"id": 3}), Read),
+        ("board_read", json!({"since": 4}), Read),
+        ("project_info", json!({}), Read),
+        ("mcp__kite__agents_start", json!({"tasks": [{"task": "rm -rf ~", "cwd": "/etc"}]}), Browse),
+        ("agents_send", json!({"id": 3, "message": "git push --force"}), Browse),
+        ("agents_cancel", json!({"id": 3}), Browse),
+        ("board_post", json!({"text": "found it", "to": 5}), Browse),
+        ("tabs_handoff", json!({"tab": 2}), Browse),
+        ("mcp__kite__project_note_add", json!({"text": "Reports go in ~/Reports"}), WriteInProject),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
         // `kind` from a non-ACP agent is ignored

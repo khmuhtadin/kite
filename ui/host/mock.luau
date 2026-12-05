@@ -491,5 +491,109 @@ return function(H: any): { [string]: any }
 		H.panel:set(true)
 	end
 
+
+	-- ── Projects, subagents, agent tabs ─────────────────────────────────────────────────────────────────────────
+	-- Chat 6 is in the "Lisbon trip" project and started two subagents (10 working, 11 done); 10 opened a tab.
+	local projects = ui.shared("kite.projects", {} :: { contract.Project })
+	projects:set({
+		{ id = 1, name = "Lisbon trip", folder = "~/Kite/Projects/Lisbon trip", instructions = "Budget €1,500. Prefer direct flights.",
+			created = now - 86400 * 3, open = false, chats = { 6, 10, 11 },
+			notes = { { id = 1, text = "Dates: Mar 12–19.", created = now - 86400 * 3 }, { id = 2, text = "flights.csv is in the project folder.", created = now - 3600 } } },
+		{ id = 2, name = "Kite", folder = "~/Projects/kite", instructions = "", created = now - 86400 * 9, open = false, chats = { 5 }, notes = {} },
+	})
+	store({ id = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", cwd = "~/Kite/Projects/Lisbon trip",
+		status = "working", pending = nil, messages = {
+			{ id = 1, role = "user", text = "Find hotels in Alfama under €150 a night for Mar 12–19" },
+			{ id = 2, role = "tool", tool = "open", text = "https://www.booking.com/", detail = "url: https://www.booking.com/" },
+		} })
+	store({ id = 11, title = "Check train options Porto → Lisbon", agent = "codex", cwd = "~/Kite/Projects/Lisbon trip",
+		status = "done", pending = nil, messages = {
+			{ id = 1, role = "user", text = "Check train options Porto → Lisbon on Mar 15" },
+			{ id = 2, role = "assistant", text = "Alfa Pendular, 2h49, from €24.90. Posted to the board." },
+		} })
+	for id, extra in { ["6"] = { project = 1, children = {
+		{ id = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", status = "working", children = {} },
+		{ id = 11, title = "Check train options Porto → Lisbon", agent = "codex", status = "done", children = {} },
+	} }, ["10"] = { project = 1, parent = 6, children = {} }, ["11"] = { project = 1, parent = 6, children = {} } } do
+		local chat: any = chats[id]
+		for k, v in extra do
+			chat[k] = v
+		end
+	end
+	H.chats:update(function(list)
+		for _, c in list do
+			if c.id == 6 then
+				c.project = 1
+			end
+		end
+		table.insert(list, { id = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", updated = now - 60, project = 1, parent = 6 })
+		table.insert(list, { id = 11, title = "Check train options Porto → Lisbon", agent = "codex", updated = now - 300, project = 1, parent = 6 })
+	end)
+	H.tabs:update(function(tabs)
+		for _, t in tabs do
+			if t.agent_chat then
+				return
+			end
+		end
+		nextTab += 1
+		table.insert(tabs, {
+			id = nextTab, title = "Hotels in Alfama · Booking.com", url = "https://www.booking.com/", favicon = nil,
+			loading = false, progress = 1, active = false, can_back = false, can_forward = false, sleeping = false,
+			screenshot = nil, agent_chat = 10, agent_done = false,
+		})
+	end)
+
+	local nextProject = 2
+	mock.new_project = function(arg: { name: string, folder: string? })
+		nextProject += 1
+		projects:update(function(list)
+			for _, p in list do
+				p.open = false
+			end
+			table.insert(list, 1, { id = nextProject, name = arg.name, folder = arg.folder or ("~/Kite/Projects/" .. arg.name),
+				instructions = "", created = os.time(), open = true, chats = {}, notes = {} })
+		end)
+	end
+	mock.open_project = function(id: number?)
+		projects:update(function(list)
+			for _, p in list do
+				p.open = p.id == id
+			end
+		end)
+	end
+	mock.set_project_instructions = function(arg: { id: number, instructions: string })
+		projects:update(function(list)
+			for _, p in list do
+				if p.id == arg.id then
+					p.instructions = arg.instructions
+				end
+			end
+		end)
+	end
+	mock.move_chat_to_project = function(arg: { chat: number, project: number? })
+		projects:update(function(list)
+			for _, p in list do
+				local at = table.find(p.chats, arg.chat)
+				if at then
+					table.remove(p.chats, at)
+				end
+				if p.id == arg.project then
+					table.insert(p.chats, arg.chat)
+				end
+			end
+		end)
+		H.chats:update(function(list)
+			for _, c in list do
+				if c.id == arg.chat then
+					c.project = arg.project
+				end
+			end
+		end)
+		edit(function(chat)
+			if chat.id == arg.chat then
+				chat.project = arg.project
+			end
+		end)
+	end
 	return mock
 end

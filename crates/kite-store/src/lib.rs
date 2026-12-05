@@ -5,6 +5,7 @@ mod chats;
 mod history;
 mod maintenance;
 mod memory;
+mod projects;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ pub use chats::{Chat, Message};
 pub use history::Visit;
 pub use maintenance::prune_dir;
 pub use memory::Memory;
+pub use projects::{Post, Project, ProjectNote};
 
 pub struct Store {
     conn: Connection,
@@ -82,6 +84,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        projects::migrate(&conn)?;
         Ok(Store { conn })
     }
 }

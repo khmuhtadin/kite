@@ -1,6 +1,6 @@
 ---
 name: kite-browser
-description: How to use Kite's browser and memory tools (the `kite` MCP server) well. Use for any task on the web inside Kite - reading pages, filling forms, comparing sites, logging what you found - and whenever the user's preferences matter.
+description: How to use Kite's browser, memory, subagent, board and project tools (the `kite` MCP server) well. Use for any task on the web inside Kite - reading pages, filling forms, comparing sites, logging what you found - whenever the user's preferences matter, and for big tasks worth splitting across parallel subagents.
 ---
 
 # Using Kite's tools
@@ -32,6 +32,21 @@ You run inside Kite, a web browser. The user watches the tabs you open. The `kit
 ## Permissions
 - Kite asks the user before sending, paying, signing in or anything outside the project folder. If the user denies, don't retry the same thing; say what you needed and stop.
 - Never ask for or type passwords; if a site needs a sign-in, tell the user to sign in in that tab and wait.
+
+## Subagents (big tasks in parallel)
+- Split a big task into independent parts (compare 5 sites, research 4 topics, check several repos) and run them with `agents_start {tasks: [{task}, ...]}`. Each runs in its own Kite chat, in the project folder, with the same agent as you unless you pass `agent` (ids from `agents_available`).
+- A subagent sees nothing of this conversation: write each task self-contained, with what to report back.
+- Collect with `agents_wait` (returns when one finishes, or after `timeout_s`; call again for the rest), then `agents_result {id}`. Steer one with `agents_send {id, message}`; stop it with `agents_cancel`.
+- Limits: 6 working subagents per chat; a subagent may start its own only one level deeper. Small tasks: do them yourself.
+- Subagents ask the user for approval like you do; a denial is final for that action.
+
+## Sharing findings
+- `board_post {text}` puts a short finding where your parent, siblings and subagents read it (`board_read {since}`); `to: <chat id>` posts for one agent. If you are a subagent, post what others need as soon as you find it.
+- In a project, `project_info` gives its folder, instructions and notes; `project_note_add` saves a lasting fact for later chats of the project (where files are, decisions). Project instructions and recent board posts come before your prompt in `<kite_project>`.
+
+## Your tabs
+- Tabs you `open` are yours (grouped under your chat in Kite). `tabs {mine: true}` lists only them.
+- When the user should look at or continue a page (a sign-in, a filled form to review, a result), `tabs_handoff {tab}` gives it to them.
 
 ## Finishing
 - Close tabs you opened only for yourself when done (`close`); leave the user's own tabs alone.

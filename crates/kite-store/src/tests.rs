@@ -287,3 +287,59 @@ fn prune_dir_deletes_oldest_first() {
     assert!(dir.path().join("mid.log").exists());
     assert!(dir.path().join("new.log").exists());
 }
+
+#[test]
+fn projects_notes_and_chat_links() {
+    let (_d, s) = store();
+    let p = s.create_project("Trip", "/tmp/trip").unwrap();
+    s.set_project_instructions(p, "Prefer trains.").unwrap();
+    let proj = s.project(p).unwrap();
+    assert_eq!((proj.name.as_str(), proj.folder.as_str(), proj.instructions.as_str()), ("Trip", "/tmp/trip", "Prefer trains."));
+    assert_eq!(s.list_projects().unwrap().len(), 1);
+
+    let parent = s.create_chat("Plan", "claude-code", "/tmp/trip").unwrap();
+    let child = s.create_chat("Find hotels", "claude-code", "/tmp/trip").unwrap();
+    assert_eq!(s.chat(parent).unwrap().project_id, None);
+    s.set_chat_project(parent, Some(p)).unwrap();
+    s.set_chat_project(child, Some(p)).unwrap();
+    s.set_chat_parent(child, parent).unwrap();
+    let c = s.chat(child).unwrap();
+    assert_eq!((c.project_id, c.parent_id), (Some(p), Some(parent)));
+    assert_eq!(s.child_chats(parent).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [child]);
+    s.set_chat_project(parent, None).unwrap();
+    assert_eq!(s.chat(parent).unwrap().project_id, None);
+
+    for i in 0..5 {
+        s.add_project_note(p, Some(child), &format!("note {i}")).unwrap();
+    }
+    let notes = s.project_notes(p, 3).unwrap();
+    assert_eq!(notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["note 2", "note 3", "note 4"]);
+}
+
+#[test]
+fn board_posts_and_direct_messages() {
+    let (_d, s) = store();
+    let a = s.board_post("project:1", 10, None, "found the API docs").unwrap();
+    s.board_post("project:1", 11, Some(12), "for 12 only").unwrap();
+    s.board_post("project:2", 10, None, "other project").unwrap();
+    let texts = |r: i64, since: i64| s.board_read("project:1", r, since, 50).unwrap().into_iter().map(|p| p.text).collect::<Vec<_>>();
+    assert_eq!(texts(10, 0), ["found the API docs"]);
+    assert_eq!(texts(12, 0), ["found the API docs", "for 12 only"]);
+    assert_eq!(texts(11, 0), ["found the API docs", "for 12 only"], "the author reads its own");
+    assert_eq!(texts(12, a), ["for 12 only"]);
+}
+
+#[test]
+fn old_chats_table_gets_the_new_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kite.db");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE chats (id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, cwd TEXT NOT NULL, created_at INTEGER NOT NULL);
+        INSERT INTO chats VALUES (1, 'Old', 'codex', '/tmp', 5);").unwrap();
+    drop(conn);
+    let s = Store::open(&path).unwrap();
+    let c = s.chat(1).unwrap();
+    assert_eq!((c.title.as_str(), c.project_id, c.parent_id), ("Old", None, None));
+    drop(s);
+    Store::open(&path).unwrap();
+}

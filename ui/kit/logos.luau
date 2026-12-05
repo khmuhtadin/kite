@@ -59,7 +59,7 @@ function Logos.logo(name: string, size: number?): any
 	end
 	local s = size or 16
 	return ui.svg {
-		src = "../assets/logos/" .. name .. ".svg",
+		src = "assets/logos/" .. name .. ".svg", -- relative to ui/, as the fonts
 		w = s,
 		h = s,
 		shrink = 0,

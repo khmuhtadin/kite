@@ -304,6 +304,14 @@ local function kitPage(): any
 					},
 				},
 			},
+			ui.column { gap = 12, label("LOGOS (kit/logos)"), ui.row { gap = 14, items = "center", color = C.text_secondary, (function()
+				local Logos = require("./kit/logos")
+				local marks = {}
+				for _, n in Logos.NAMES do
+					table.insert(marks, Logos.logo(n, 22))
+				end
+				return table.unpack(marks)
+			end)() } },
 			ui.column { gap = 12, label("ICONS"), ui.row { gap = 12, color = C.text_secondary, (function()
 				local icons = {}
 				for _, n in { "folder", "file", "pencil", "terminal", "globe", "search", "mail", "card", "key", "eye", "warning", "gear", "history", "compose", "panel", "copy", "check", "trash", "plug", "shield" } do

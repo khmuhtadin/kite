@@ -598,7 +598,7 @@ fn agent_id(kind: &AgentKind) -> String {
 
 /// One line for a tool row: the command, path or URL it acts on.
 fn summary(name: &str, input: &Json) -> String {
-    let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref"]
+    let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref", "skill", "text"]
         .iter()
         .find_map(|k| input[*k].as_str())
         .or(input["changes"][0]["path"].as_str());

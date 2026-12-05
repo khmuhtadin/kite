@@ -14,17 +14,29 @@
 //!   cmdkey <char>         ⌘<char> sent into the active page (CEF SendKeyEvent)
 //!   pagekey <char>        ⌘<char> as typed with the page focused (an NSEvent)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
+//!
+//! While a modal panel is up zgx's loop (and so this driver) waits; write
+//! `<dir>` or `cancel` to `/tmp/kite-panel` to answer the folder dialog
+//! (pick_folder) as a person would.
 //!   state <path.json>     the agent/chat keys as published (kite.chat, kite.agents, ...)
 use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
 
 const REQUEST: &str = "/tmp/kite-cmd";
+const PANEL: &str = "/tmp/kite-panel";
 
 pub fn start(host: &ScriptHost, cx: &mut zgx_desktop::WindowContext) {
     if std::env::var_os("KITE_DEBUG").is_none() {
         return;
     }
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Ok(text) = std::fs::read_to_string(PANEL) {
+            let _ = std::fs::remove_file(PANEL);
+            crate::main_thread::run_in_modal(move || answer_panel(text.trim()));
+        }
+    });
     let host = host.clone();
     cx.tasks.spawn(async move {
         loop {
@@ -231,5 +243,33 @@ fn snapshot(path: &str) {
         for value in [dest, kind, url, image] {
             CFRelease(value);
         }
+    }
+}
+
+/// Answer the modal NSOpenPanel `pick_folder` shows: point it at `dir` and
+/// end it with OK, or cancel it. (The panel runs in a macOS service process:
+/// its buttons can't be pressed from here, so this ends the modal session.)
+fn answer_panel(arg: &str) {
+    use objc2_app_kit::{NSApplication, NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(window) = app.modalWindow() else {
+        eprintln!("kite debug: no modal panel");
+        return;
+    };
+    let Ok(panel) = window.downcast::<NSOpenPanel>() else { return };
+    if arg == "cancel" {
+        app.stopModalWithCode(NSModalResponseCancel);
+    } else {
+        let url = objc2_foundation::NSURL::fileURLWithPath(&objc2_foundation::NSString::from_str(arg));
+        panel.setDirectoryURL(Some(&url));
+        // The service applies the folder asynchronously.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(1500));
+            crate::main_thread::run_in_modal(|| {
+                let mtm = objc2::MainThreadMarker::new().unwrap();
+                NSApplication::sharedApplication(mtm).stopModalWithCode(NSModalResponseOK);
+            });
+        });
     }
 }

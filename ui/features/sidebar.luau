@@ -139,10 +139,10 @@ local function toolbar()
 	}
 end
 
--- The active tab's URL, untracked.
+-- The active tab's URL, untracked ("" on a new tab: the field shows its placeholder).
 local function activeUrl(): string
 	for _, t in H.tabs:peek() do
-		if t.active then
+		if t.active and t.url ~= "about:blank" then
 			return t.url
 		end
 	end
@@ -240,7 +240,7 @@ local function omnibox()
 	local shownTab: number? = nil
 	ui.effect(function()
 		local t = H.active()
-		local id, url = if t then t.id else nil, if t then t.url else ""
+		local id, url = if t then t.id else nil, if t and t.url ~= "about:blank" then t.url else ""
 		if id ~= shownTab or not focused:peek() then
 			shownTab = id
 			text:set(if focused:peek() then url else display(url))

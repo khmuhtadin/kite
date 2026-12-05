@@ -67,7 +67,8 @@ pub enum Ev {
     Title(TabId, String),
     Url(TabId, String),
     FaviconUrl(TabId, String),
-    Favicon(TabId, u32, u32, Vec<u8>),
+    /// A page's favicon: RGBA pixels and the same as PNG.
+    Favicon(TabId, u32, u32, Vec<u8>, Vec<u8>),
     Progress(TabId, f64),
     Loading { tab: TabId, loading: bool, back: bool, forward: bool },
     /// A link opened in a new tab, from tab `.0` (the new tab joins its profile).
@@ -290,7 +291,11 @@ impl Tabs {
                     );
                 }
             }
-            Ev::Favicon(id, w, h, pixels) => {
+            Ev::Favicon(id, w, h, pixels, png) => {
+                // A bookmarked site's icon is kept (sidebar.rs), not a private tab's.
+                if let Some(t) = self.tabs.iter().find(|t| t.id == id && !crate::private::is_private(t.id)) {
+                    crate::sidebar::site_icon(&crate::pages::site(&t.url), &png);
+                }
                 let Ok(image) = zgx::image::ImageData::new(w, h, pixels) else { return };
                 let name = format!("fav{id}");
                 self.host.image(&name, Some(Arc::new(image)));
@@ -851,6 +856,11 @@ impl Tabs {
             _ => self.changed(),
         }
     }
+    /// Any awake tab's browser (sidebar.rs downloads bookmark favicons with it).
+    pub fn any_browser(&self) -> Option<Browser> {
+        self.tabs.iter().find_map(|t| t.live.as_ref().map(|l| l.browser.clone()))
+    }
+
     /// A tab's browser, for CDP (cdp.rs).
     pub fn browser(&self, id: TabId) -> Option<Browser> {
         self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
@@ -1325,8 +1335,9 @@ wrap_download_image_callback! {
             };
             let mut pixels = vec![0u8; bitmap.size()];
             bitmap.data(Some(&mut pixels), 0);
+            let png = crate::sidebar::png_bytes(image);
             if w > 0 && h > 0 {
-                send(Ev::Favicon(self.tab, w as u32, h as u32, pixels));
+                send(Ev::Favicon(self.tab, w as u32, h as u32, pixels, png));
             }
         }
     }

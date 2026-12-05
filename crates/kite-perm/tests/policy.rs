@@ -347,3 +347,32 @@ fn kite_permission_changes_are_never_remembered() {
     assert!(p.session.is_empty());
     assert_eq!(p.decide(&a).1, Decision::Ask);
 }
+
+#[test]
+fn request_remembered_per_site_and_method() {
+    let mut p = Policy::default();
+    let get = act("mcp__kite__request", json!({"url": "https://a.com/api/x", "method": "GET"}));
+    assert_eq!(p.decide(&get), (Category::Browse, Decision::Allow));
+    let post = act("mcp__kite__request", json!({"url": "https://a.com/api/x", "method": "POST", "body": {"a": 1}}));
+    assert_eq!(p.decide(&post), (Category::Request, Decision::Ask));
+    assert!(Policy::rememberable(&post));
+    p.remember(&post, true, Scope::Session);
+    let other_path = act("request", json!({"url": "https://a.com/api/y", "method": "post"}));
+    assert_eq!(p.decide(&other_path).1, Decision::Allow, "same site and method");
+    let delete = act("request", json!({"url": "https://a.com/api/x", "method": "DELETE"}));
+    assert_eq!(p.decide(&delete).1, Decision::Ask, "other method");
+    let other_site = act("request", json!({"url": "https://b.com/api/x", "method": "POST"}));
+    assert_eq!(p.decide(&other_site).1, Decision::Ask, "other site");
+    assert!(!Policy::rememberable(&act("request", json!({"method": "POST"}))), "no url, no rule");
+
+    let pay = act("request", json!({"url": "https://a.com/checkout", "method": "POST"}));
+    assert_eq!(p.decide(&pay), (Category::Pay, Decision::Ask), "payment paths ignore the POST rule");
+    assert!(!Policy::rememberable(&pay));
+
+    let c = describe(&post);
+    assert_eq!(c.headline, "Send a request with your session");
+    assert_eq!(row(&c.rows, "Method"), Some("POST"));
+    assert_eq!(row(&c.rows, "Body"), Some(r#"{"a":1}"#));
+    assert_eq!(p.decide(&act("network", json!({"url": "https://a.com"}))).1, Decision::Allow);
+    assert_eq!(p.decide(&act("web_read", json!({"url": "https://a.com"}))).1, Decision::Allow);
+}

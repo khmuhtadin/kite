@@ -282,6 +282,22 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("click", json!({"ref": "e1", "element": "Tweet"}), Send),
         ("click", json!({"ref": "e1", "element": "Share"}), Send),
         ("click", json!({"ref": "e1", "element": "Submit comment"}), Send),
+        // Payload tools: request (direct HTTP with the session), network capture, web_read
+        ("mcp__kite__request", json!({"url": "https://a.com/api/items"}), Browse),
+        ("request", json!({"url": "https://a.com/api/items", "method": "GET"}), Browse),
+        ("request", json!({"url": "https://a.com/api/items", "method": "head"}), Browse),
+        ("request", json!({"url": "https://a.com/api/items", "method": "POST", "body": {"q": 1}}), Request),
+        ("request", json!({"url": "https://a.com/api/items/3", "method": "DELETE"}), Request),
+        ("request", json!({"url": "https://a.com/api/payload", "method": "POST"}), Request),
+        ("request", json!({"url": "https://a.com/api/checkout/session", "method": "POST"}), Pay),
+        ("request", json!({"url": "https://a.com/pay", "method": "POST"}), Pay),
+        ("request", json!({"url": "https://a.com/v1/payments", "method": "PUT"}), Pay),
+        ("request", json!({"url": "https://a.com/orders?x=1", "method": "POST"}), Pay),
+        ("request", json!({"url": "https://a.com/api/purchase", "method": "PATCH"}), Pay),
+        ("request", json!({"url": "https://a.com/account/billing", "method": "POST"}), Pay),
+        ("request", json!({"url": "https://a.com/checkout", "method": "GET"}), Browse),
+        ("mcp__kite__network", json!({"seconds": 3, "url": "https://a.com"}), Read),
+        ("web_read", json!({"url": "https://example.com"}), Browse),
     ]
 }
 

@@ -101,6 +101,11 @@ wrap_download_handler! {
     }
 
     impl DownloadHandler {
+        // The binding's default answers 0, which refuses every download.
+        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
+            1
+        }
+
         fn on_before_download(
             &self,
             _browser: Option<&mut Browser>,

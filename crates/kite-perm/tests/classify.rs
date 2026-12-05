@@ -114,6 +114,7 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("commandExecution", json!({"command": "/bin/zsh -lc \"sed -n 1,40p AGENTS.md\""}), Shell),
         ("commandExecution", json!({"command": "/bin/zsh -lc \"rm -rf $HOME\""}), ShellDestructive),
         ("commandExecution", json!({"command": "/bin/zsh -lc 'sed -i s/a/b/ f.txt'"}), Shell),
+        ("commandExecution", json!({"command": "/bin/zsh -lc 'cat ~/Kite/skills/kite-browser/SKILL.md'"}), Read),
         ("Bash", json!({"command": "sed -n '1,20p' src/main.rs"}), Shell),
         ("fileChange", json!({"changes": [{"path": "src/a.rs", "kind": "add"}]}), WriteInProject),
         ("fileChange", json!({"changes": [{"path": "src/a.rs"}, {"path": "/etc/x"}]}), WriteOutside),

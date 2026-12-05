@@ -29,8 +29,8 @@ end
 
 local function openFile(file: string)
 	confirmDelete:set(false)
-	H.act("memory_open", file)
 	viewing:set(file)
+	H.act("memory_open", file)
 end
 
 -- ── Overview ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -206,15 +206,15 @@ local function editor(file: string?): any
 end
 
 local function overview(): any
-	-- The open file's text goes into the field when it arrives or changes on disk, not on every publish.
-	local seen = ""
+	-- The open file's text goes into the field when the file is opened, and when it changes on disk while the
+	-- field still holds what was read (what the user typed is never replaced).
+	local file, text = "", ""
 	ui.effect(function()
 		local o = H.memory:get().open
-		local key = if o then o.file .. "\n" .. o.text else ""
-		if o and key ~= seen and o.file == viewing:peek() then
+		if o and o.file == viewing:get() and (o.file ~= file or draft:peek() == text) then
 			draft:set(o.text)
 		end
-		seen = key
+		file, text = if o then o.file else "", if o then o.text else ""
 	end)
 	return ui.presence(function()
 		return viewing:get()

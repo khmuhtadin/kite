@@ -52,10 +52,11 @@ pub struct MemoryChange {
     pub chat: Option<i64>,
 }
 
-/// `file` (relative, `.md`, no `..`, no symlink on the way) inside `dir`. Everything else is refused.
+/// `file` (relative, `.md`, plain characters, no `..`, no symlink on the way) inside `dir`. Everything else is refused.
 pub fn memory_path(dir: &Path, file: &str) -> anyhow::Result<PathBuf> {
     let rel = Path::new(file);
-    if !file.ends_with(".md") || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+    let plain = file.chars().all(|c| c.is_alphanumeric() || " ._/-".contains(c));
+    if !plain || !file.ends_with(".md") || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         anyhow::bail!("not a memory file: {file}");
     }
     let mut path = dir.to_path_buf();
@@ -92,11 +93,22 @@ pub fn memory_files(dir: &Path) -> anyhow::Result<Vec<MemoryFile>> {
     Ok(out)
 }
 
-/// `text` without the lines that look like they hold a secret (a password, key or token).
+/// The file's text; "" when there is no such file.
+fn read(path: &Path) -> anyhow::Result<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `text` without the lines that look like they hold a secret (a password, key or token), or that would close
+/// the tags memory is wrapped in when it goes into a prompt.
 pub fn drop_secret_lines(text: &str) -> String {
     const WORDS: &[&str] = &[
         "password", "passwd", "passphrase", "passcode", "secret", "token", "api key", "api_key", "api-key", "apikey",
         "private key", "access key", "access_key", "bearer ", "authorization:", "-----begin", "cvv", "card number",
+        "</kite_memory>", "</memory_index>", "</files>", "</chat>",
     ];
     // Shapes of well-known keys, at the start of a word.
     const PREFIXES: &[&str] = &["sk-", "sk_live_", "pk_live_", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-", "akia", "aiza"];
@@ -181,7 +193,7 @@ impl Store {
                     if tags.is_empty() { format!("- {text}") } else { format!("- {text} ({tags})") }
                 })
                 .collect();
-            let before = fs::read_to_string(dir.join("preferences.md")).unwrap_or_default();
+            let before = read(&dir.join("preferences.md"))?;
             self.memory_set(dir, "preferences.md", &append(&before, &lines.join("\n")), None)?;
         }
         self.conn.execute_batch("DROP TABLE memory; DROP TABLE IF EXISTS memory_fts;")?;
@@ -240,11 +252,12 @@ impl Store {
     /// Make `file`'s text `after` ("" deletes the file), log the change and index it. `chat`: the chat it came from.
     pub fn memory_set(&self, dir: &Path, file: &str, after: &str, chat: Option<i64>) -> anyhow::Result<()> {
         let path = memory_path(dir, file)?;
-        let before = fs::read_to_string(&path).unwrap_or_default();
+        let before = read(&path)?;
         if before == after {
             return Ok(());
         }
-        if file == INDEX_FILE && after.lines().count() > INDEX_MAX_LINES {
+        // Any case: the Mac's file system does not tell memory.md from MEMORY.md.
+        if file.eq_ignore_ascii_case(INDEX_FILE) && after.lines().count() > INDEX_MAX_LINES {
             anyhow::bail!("{INDEX_FILE} holds at most {INDEX_MAX_LINES} lines");
         }
         if after.is_empty() {
@@ -268,7 +281,7 @@ impl Store {
         if text.trim().is_empty() {
             anyhow::bail!("nothing to save");
         }
-        let before = fs::read_to_string(&path).unwrap_or_default();
+        let before = read(&path)?;
         let after = match edit.op.as_str() {
             "append" => append(&before, &text),
             "create" if before.is_empty() => append("", &text),

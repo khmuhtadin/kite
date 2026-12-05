@@ -103,7 +103,13 @@ impl Session for CodexSession {
         proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 
+    fn stopper(&self) -> Box<dyn Fn() + Send> {
+        let pid = self.child.id();
+        Box::new(move || proc::kill_group(pid))
+    }
+
     fn stop(&mut self) {
+        proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -124,8 +130,10 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
         "model": cfg.model,
     });
     if !cfg.mcp_url.is_empty() {
+        // Kite's server checks every browser tool through kite-perm itself: Codex must not ask again.
         p["config"] = json!({"mcp_servers": {"kite": {
             "url": cfg.mcp_url,
+            "default_tools_approval_mode": "approve",
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }

@@ -5,7 +5,7 @@
 //! Threading: everything here runs on the main thread. CEF callbacks never
 //! touch `Tabs` directly; they queue an `Ev` and `zgx::native_view::post` a
 //! drain, which runs at a point where neither zgx nor `Tabs` is borrowed.
-use crate::browser_api::TabInfo;
+use kite_mcp::TabInfo;
 use cef::*;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
@@ -147,7 +147,16 @@ impl Tabs {
         match ev {
             Ev::Ready => {
                 if self.tabs.is_empty() {
-                    self.open(next_id(), NEW_TAB_URL);
+                    let (urls, active) = crate::store_glue::saved_session();
+                    let ids: Vec<TabId> = urls.iter().map(|url| {
+                        let id = next_id();
+                        self.open(id, url);
+                        id
+                    }).collect();
+                    match ids.get(active).or(ids.first()) {
+                        Some(&id) => self.select(id),
+                        None => self.open(next_id(), NEW_TAB_URL),
+                    }
                 }
             }
             Ev::Title(id, title) => self.update(id, |t| t.title = title),
@@ -171,14 +180,19 @@ impl Tabs {
                 self.update(id, |t| t.favicon = Some(format!("host:{name}")));
             }
             Ev::Progress(id, p) => self.update(id, |t| t.progress = p),
-            Ev::Loading { tab, loading, back, forward } => self.update(tab, |t| {
-                t.loading = loading;
-                t.can_back = back;
-                t.can_forward = forward;
-                if loading {
-                    t.progress = t.progress.min(0.1);
+            Ev::Loading { tab, loading, back, forward } => {
+                self.update(tab, |t| {
+                    t.loading = loading;
+                    t.can_back = back;
+                    t.can_forward = forward;
+                    if loading {
+                        t.progress = t.progress.min(0.1);
+                    }
+                });
+                if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading) {
+                    crate::store_glue::visit(&t.url, &t.title);
                 }
-            }),
+            }
             Ev::Popup(url) => self.open(next_id(), &url),
             Ev::Open(id, url) => self.open(id, &url),
             Ev::Close(id) => self.close(id),
@@ -288,6 +302,7 @@ impl Tabs {
     pub fn close(&mut self, id: TabId) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
+        crate::cdp::forget(id);
         tab.view.setHidden(true);
         tab.browser.host().unwrap().close_browser(1);
         if self.active == Some(id) {
@@ -303,6 +318,11 @@ impl Tabs {
             return;
         }
         self.publish();
+    }
+
+    /// A tab's browser, for CDP (cdp.rs).
+    pub fn browser(&self, id: TabId) -> Option<Browser> {
+        self.tabs.iter().find(|t| t.id == id).map(|t| t.browser.clone())
     }
 
     fn active_tab(&self) -> Option<&Tab> {

@@ -62,12 +62,15 @@ pub trait Session: Send {
     fn next_event(&mut self) -> Option<Event>;
     fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()>;
     fn stop(&mut self);
+    /// Stops the session from another thread while `next_event` blocks.
+    fn stopper(&self) -> Box<dyn Fn() + Send>;
 }
 
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {
     Ok(match kind {
-        AgentKind::ClaudeCode => Box::new(claude::ClaudeSession::start(&detect::find("claude")?, cfg)?),
-        AgentKind::Codex => Box::new(codex::CodexSession::start(&detect::find("codex")?, cfg)?),
+        // By name: the login shell resolves it, functions included (proc::spawn).
+        AgentKind::ClaudeCode => Box::new(claude::ClaudeSession::start(std::path::Path::new("claude"), cfg)?),
+        AgentKind::Codex => Box::new(codex::CodexSession::start(std::path::Path::new("codex"), cfg)?),
         AgentKind::Acp { name, command } => Box::new(acp::AcpSession::start(name, command, cfg)?),
         AgentKind::OpenAi { base_url, model } => Box::new(openai::OpenAiSession::start(base_url, model, cfg)?),
     })

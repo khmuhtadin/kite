@@ -55,6 +55,10 @@ H.mcp_servers = ui.shared("kite.mcp_servers", {} :: { { name: string, command: s
 H.skills = ui.shared("kite.skills", {} :: { { name: string, description: string, enabled: boolean, builtin: boolean } })
 H.memory = ui.shared("kite.memory", { enabled = true, retention = 0, files = {}, open = nil, changes = {} } :: contract.Memory)
 H.ai_enabled = ui.shared("kite.ai_enabled", true)
+H.awareness = ui.shared("kite.awareness", {
+	enabled = false, paused_until = 0, desktop = false, accessibility = "not_asked", summary = false, retention = 7,
+	blocklist = {}, skip_profiles = {}, today = 0, bytes = 0,
+} :: contract.Awareness)
 H.projects = ui.shared("kite.projects", {} :: { contract.Project })
 H.running = ui.shared("kite.running", {} :: { contract.RunningChat })
 H.pending_count = ui.shared("kite.pending_count", 0)

@@ -1,7 +1,8 @@
 --!strict
 -- Settings › Memory: what Kite remembers about the user, as Markdown files in ~/Kite/memory (`kite.memory`).
--- Three tabs: Overview (the files; open one to read, edit or delete it), History (every change, with the lines it
--- took out and put in, and Revert) and Configure (on/off, how long daily notes are kept, Forget everything).
+-- Four tabs: Overview (the files; open one to read, edit or delete it), History (every change, with the lines it
+-- took out and put in, and Revert), Awareness (context awareness, settings_awareness.luau) and Configure (on/off,
+-- how long daily notes are kept, Forget everything).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
@@ -11,11 +12,12 @@ local Icons = require("../kit/icons")
 local Segmented = require("../kit/segmented")
 local H = require("../host")
 local K = require("./settings_kit")
+local Awareness = require("./settings_awareness")
 
 local C = T.color
 local P = {}
 
-P.tab = ui.state("memory_tab", "overview") -- "overview" | "history" | "configure"
+P.tab = ui.state("memory_tab", "overview") -- "overview" | "history" | "awareness" | "configure"
 -- Overview: "" = the file list; "new" = a new file; else the open file's path.
 local viewing = ui.state("memory_viewing", "")
 local draft = ui.state("memory_draft", "")
@@ -355,9 +357,9 @@ local function configure(): any
 	}
 end
 
--- The gallery: a tab ("history" | "configure"), or "file" for Overview with MEMORY.md open.
+-- The gallery: a tab ("history" | "awareness" | "configure"), or "file" for Overview with MEMORY.md open.
 function P.show(tab: string?)
-	P.tab:set(if tab == "history" or tab == "configure" then tab else "overview")
+	P.tab:set(if tab == "history" or tab == "awareness" or tab == "configure" then tab else "overview")
 	if tab == "file" then
 		openFile("MEMORY.md")
 	else
@@ -380,7 +382,7 @@ function P.page(): any
 				value = function()
 					return P.tab:get()
 				end,
-				options = { { "overview", "Overview" }, { "history", "History" }, { "configure", "Configure" } },
+				options = { { "overview", "Overview" }, { "history", "History" }, { "awareness", "Awareness" }, { "configure", "Configure" } },
 				on_pick = function(tab: string)
 					P.tab:set(tab)
 				end,
@@ -389,7 +391,10 @@ function P.page(): any
 		ui.presence(function()
 			return P.tab:get()
 		end, function(tab: string)
-			return if tab == "history" then history() elseif tab == "configure" then configure() else overview()
+			return if tab == "history" then history()
+				elseif tab == "awareness" then Awareness.page()
+				elseif tab == "configure" then configure()
+				else overview()
 		end, { mode = "wait", enter = { opacity = { 0, 1 }, duration = T.motion.base }, exit = { opacity = { 1, 0 }, duration = T.motion.exit } })
 	)
 end

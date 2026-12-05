@@ -75,6 +75,10 @@ for _, e in { "settings:passwords", "page:autofill", "page:savelogin" } do
 	table.insert(ENTRIES, e)
 end
 local Passwords = require("./features/passwords")
+-- Context awareness: Settings › Memory › Awareness, on (desktop apps waiting for Accessibility) and off.
+for _, e in { "settings:awareness", "settings:awareness-off" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -112,6 +116,10 @@ ui.effect(function()
 		else {})
 	local pageName = string.match(e, "^settings:(.+)$")
 	local memoryTab = pageName and string.match(pageName, "^memory%-(.+)$")
+	if pageName and string.sub(pageName, 1, 9) == "awareness" then
+		H.mock.set_awareness(pageName == "awareness")
+		pageName, memoryTab = "memory", "awareness"
+	end
 	if pageName and string.sub(pageName, 1, 6) == "memory" then
 		pageName = "memory"
 		MemoryPage.show(memoryTab)

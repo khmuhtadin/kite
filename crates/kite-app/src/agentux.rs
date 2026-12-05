@@ -1,6 +1,6 @@
 //! The agent features beyond chatting (contract.luau "Agent UX"): page summary, automations, user MCP
 //! servers, skills, memory and the AI switch. Actions arrive through agent_runner::invoke.
-use crate::{ai, automations, mcp_servers, memory, page_summary, skills};
+use crate::{ai, automations, awareness, mcp_servers, memory, page_summary, skills};
 use serde_json::Value as Json;
 use zgx_script::ScriptHost;
 
@@ -28,7 +28,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 pub fn install(host: &ScriptHost) {
-    for name in ACTIONS {
+    for name in ACTIONS.iter().chain(awareness::ACTIONS) {
         host.action(*name, move |arg| crate::agent_runner::invoke(name, &arg));
     }
     skills::install();
@@ -36,6 +36,7 @@ pub fn install(host: &ScriptHost) {
     mcp_servers::publish();
     automations::install();
     memory::install();
+    awareness::install();
     ai::publish();
 }
 
@@ -58,6 +59,7 @@ pub fn invoke(name: &str, arg: &Json) {
         "set_skill_enabled" => skills::set_enabled(s("name"), arg["enabled"].as_bool().unwrap_or(true)),
         "set_ai_enabled" => ai::set(arg.as_bool().unwrap_or(true)),
         _ if memory::invoke(name, arg) => {}
+        _ if awareness::invoke(name, arg) => {}
         _ => eprintln!("kite: unknown action {name}"),
     }
 }

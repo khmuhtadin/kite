@@ -6,6 +6,7 @@ mod agent_runner;
 mod agentux;
 mod ai;
 mod automations;
+mod awareness;
 mod appearance;
 mod approval_edits;
 mod approvals;

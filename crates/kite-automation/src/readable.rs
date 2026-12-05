@@ -12,6 +12,21 @@ pub const SELECTION_WORLD: &str = "kite";
 pub const SELECTION_BINDING: &str = "kiteSelection";
 pub const SELECTION_JS: &str = include_str!("selection.js");
 
+/// `Page::capture`: null when a secret field is focused or filled, else {title, url, html}.
+const CAPTURE_JS: &str = r#"(() => {
+  const secret = el => el && el.tagName === 'INPUT' && (el.type === 'password' || /^cc-|one-time-code/.test(el.autocomplete || ''));
+  const exposed = d => {
+    let a = d.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    return secret(a) || [...d.querySelectorAll('input')].some(el => secret(el) && el.value);
+  };
+  if (exposed(document)) return null;
+  for (const f of document.querySelectorAll('iframe')) {
+    try { if (f.contentDocument && exposed(f.contentDocument)) return null; } catch (e) {}
+  }
+  return {title: document.title, url: location.href, html: document.documentElement ? document.documentElement.outerHTML : ''};
+})()"#;
+
 pub struct Readable {
     pub title: String,
     pub url: String,
@@ -178,6 +193,17 @@ impl Page<'_> {
         )?;
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Ok(Readable { title: s("title"), url: s("url"), text: readable_text(&s("html")), selection: s("selection").trim().to_string() })
+    }
+
+    /// What context awareness keeps of the page: title, url and readable text. None while a password, card or
+    /// one-time-code field is focused or filled (in the page or a same-origin frame): nothing of it is read then.
+    pub fn capture(&self) -> anyhow::Result<Option<Readable>> {
+        let v = self.eval(CAPTURE_JS)?;
+        if v.is_null() {
+            return Ok(None);
+        }
+        let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        Ok(Some(Readable { title: s("title"), url: s("url"), text: readable_text(&s("html")), selection: String::new() }))
     }
 
     /// The selection popup in the main frame's isolated world `SELECTION_WORLD`: selecting text shows Summarize and

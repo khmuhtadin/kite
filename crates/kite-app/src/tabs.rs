@@ -1339,8 +1339,10 @@ wrap_dev_tools_message_observer! {
 
 /// The browser process's context is up: the first tab can open.
 pub fn context_ready() {
-    CONTEXT_READY.store(true, Ordering::Release);
-    send(Ev::Ready);
+    crate::profiles::load_all(|| {
+        CONTEXT_READY.store(true, Ordering::Release);
+        send(Ev::Ready);
+    });
 }
 
 #[cfg(test)]

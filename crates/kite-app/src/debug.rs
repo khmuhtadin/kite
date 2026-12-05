@@ -138,7 +138,7 @@ fn run(host: &ScriptHost, line: &str) {
             }
         }
         "state" => {
-            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice"];
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private"];
             let parts: Vec<String> = keys
                 .iter()
                 .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))

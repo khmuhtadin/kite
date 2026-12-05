@@ -272,6 +272,10 @@ pub fn classify(a: &Action) -> Category {
         // Kite's self-control tools: reads are reads, everything else changes Kite.
         t if KITE_READ.contains(&t) => Category::Read,
         t if t.starts_with("kite_") => Category::KiteSettings,
+        // A boost is CSS/JS Kite injects into every page of a site: config, always asked.
+        "boost_save" => Category::WriteConfig,
+        // Reading or answering the page's alert/confirm/prompt.
+        "dialog" => Category::Browse,
         // Browser tools from kite-mcp
         "eval" => Category::Script,
         "request" => classify_request(&a.args),
@@ -792,6 +796,7 @@ pub fn describe(a: &Action) -> Card {
             "Read a sensitive file".to_string()
         }
         Category::ReadOutside => "Read files outside the project".to_string(),
+        Category::WriteConfig if tool == "boost_save" => "Save a boost (CSS/JS run on a site)".to_string(),
         Category::WriteConfig => "Change agent, git or shell settings".to_string(),
         Category::Script => "Run JavaScript in the page".to_string(),
         Category::WriteInProject if tool == "memory_write" => "Save to memory".to_string(),
@@ -841,6 +846,11 @@ pub fn describe(a: &Action) -> Card {
     if tool == "request" {
         push("Method", str_field(&a.args, &["method"]));
         push("Body", field(&a.args, "body").map(|b| b.as_str().map(str::to_string).unwrap_or_else(|| b.to_string())));
+    }
+    if tool == "boost_save" {
+        push("Site", str_field(&a.args, &["host"]));
+        push("CSS", str_field(&a.args, &["css"]).filter(|s| !s.is_empty()));
+        push("JS", str_field(&a.args, &["js"]).filter(|s| !s.is_empty()));
     }
     push("Element", str_field(&a.args, &["element", "label", "name", "title", "ref"]));
     push("Text", str_field(&a.args, &["text", "value"]));

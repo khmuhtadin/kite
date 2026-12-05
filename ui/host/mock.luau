@@ -562,6 +562,154 @@ return function(H: any): { [string]: any }
 		H.suggestions:set(found)
 	end
 
+	-- ── Pages: ad blocking, boosts, downloads, dialogs, zoom, private tabs ─────────────────────────────────────────
+	local function activeId(): number?
+		local t = H.active()
+		return if t then t.id else nil
+	end
+	local function site(url: string): string
+		local host = string.match(url, "^%a+://([^/?#]+)") or ""
+		return (string.gsub(string.lower(host), "^www%.", ""))
+	end
+	H.adblock:set({ off = {}, blocked = { { tab = 101, count = 23 } }, rules = 71240 })
+	H.boosts:set({ { host = "news.ycombinator.com", css = "body { font-size: 15px }", js = "", enabled = true } })
+	H.downloads:set({
+		{ id = 2, name = "kite-0.2.dmg", path = "~/Downloads/kite-0.2.dmg", url = "https://kite.dev/kite-0.2.dmg", received = 41e6, total = 96e6, state = "progress" },
+		{ id = 1, name = "Q3 report.pdf", path = "~/Downloads/Q3 report.pdf", url = "https://example.com/q3.pdf", received = 2.4e6, total = 2.4e6, state = "done" },
+	})
+	mock.toggle_adblock = function(host: string?)
+		local t = H.active()
+		local s = host or (if t then site(t.url) else "")
+		H.adblock:update(function(a)
+			local i = table.find(a.off, s)
+			if i then
+				table.remove(a.off, i)
+			else
+				table.insert(a.off, s)
+			end
+		end)
+	end
+	mock.save_boost = function(b: { host: string, css: string, js: string })
+		mock.remove_boost(b.host)
+		H.boosts:update(function(list)
+			table.insert(list, { host = b.host, css = b.css, js = b.js, enabled = true })
+		end)
+	end
+	mock.remove_boost = function(host: string)
+		H.boosts:update(function(list)
+			for i, b in list do
+				if b.host == host then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+	end
+	mock.toggle_boost = function(host: string)
+		H.boosts:update(function(list)
+			for _, b in list do
+				if b.host == host then
+					b.enabled = not b.enabled
+				end
+			end
+		end)
+	end
+	local function setDownload(id: number, state: string)
+		H.downloads:update(function(list)
+			for _, d in list do
+				if d.id == id then
+					d.state = state
+				end
+			end
+		end)
+	end
+	mock.cancel_download = function(id: number)
+		setDownload(id, "canceled")
+	end
+	mock.open_download = function(_id: number) end
+	mock.reveal_download = function(_id: number) end
+	mock.clear_downloads = function()
+		H.downloads:update(function(list)
+			for i = #list, 1, -1 do
+				if list[i].state ~= "progress" then
+					table.remove(list, i)
+				end
+			end
+		end)
+	end
+	mock.respond_dialog = function(arg: { tab: number, accept: boolean, text: string? })
+		H.dialogs:update(function(list)
+			for i, d in list do
+				if d.tab == arg.tab then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+	end
+	-- A sample dialog on the active tab (gallery: `H.mock.dialog("confirm")`).
+	function mock.dialog(kind: string)
+		local id = activeId()
+		if id then
+			H.dialogs:set({ { tab = id, kind = kind, message = "Leave this page? Changes you made may not be saved.", default = "", url = "https://example.com/" } })
+		end
+	end
+	local STEPS = { 25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500 }
+	local function zoomBy(dir: number)
+		local t = H.active()
+		if not t then
+			return
+		end
+		local s = site(t.url)
+		H.zoom:update(function(z)
+			local now = z.sites[s] or 100
+			local next = 100
+			if dir > 0 then
+				next = now
+				for _, p in STEPS do
+					if p > now then
+						next = p
+						break
+					end
+				end
+			elseif dir < 0 then
+				next = now
+				for i = #STEPS, 1, -1 do
+					if STEPS[i] < now then
+						next = STEPS[i]
+						break
+					end
+				end
+			end
+			z.sites[s] = if next == 100 then nil else next
+		end)
+	end
+	mock.zoom_in = function()
+		zoomBy(1)
+	end
+	mock.zoom_out = function()
+		zoomBy(-1)
+	end
+	mock.zoom_reset = function()
+		zoomBy(0)
+	end
+	mock.set_ui_zoom = function(z: number)
+		H.zoom:update(function(v)
+			v.ui = math.clamp(z, 0.25, 5)
+		end)
+	end
+	mock.new_private_tab = function(url: string?)
+		openTab(url, "Private tab")
+		H.private:update(function(p)
+			table.insert(p.tabs, nextTab)
+		end)
+	end
+	mock.unlock_private = function()
+		H.private:update(function(p)
+			p.locked = false
+		end)
+	end
+
 	-- ── Scenarios (gallery, snapshots) ──────────────────────────────────────────────────────────────────────────
 	function mock.scenario(name: string)
 		cancelAll()

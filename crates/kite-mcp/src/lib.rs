@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod agents;
 mod net;
+mod pages;
 mod tools;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -29,6 +30,18 @@ pub trait Browser: Send + Sync {
     fn open(&self, url: &str) -> anyhow::Result<TabId>;
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
     fn close(&self, tab: TabId) -> anyhow::Result<()>;
+    /// The alert/confirm/prompt the tab's page shows, as text (`pages.rs`), or None.
+    fn dialog(&self, _tab: TabId) -> Option<String> {
+        None
+    }
+    /// Answer the tab's dialog: OK (`accept`) or Cancel, with `text` for a prompt.
+    fn answer_dialog(&self, _tab: TabId, _accept: bool, _text: Option<String>) -> anyhow::Result<()> {
+        bail!("this browser has no page dialogs")
+    }
+    /// Save a boost: CSS and JS Kite injects into every page of `host`.
+    fn save_boost(&self, _host: &str, _css: &str, _js: &str) -> anyhow::Result<()> {
+        bail!("this browser has no boosts")
+    }
 }
 
 /// Blocks until the user answers. `chat` is the Kite chat the calling agent belongs to (`?chat=<id>` on

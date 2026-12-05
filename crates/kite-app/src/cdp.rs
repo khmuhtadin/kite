@@ -51,12 +51,22 @@ impl kite_automation::Cdp for TabCdp {
                 reply(id, Err("CEF refused the DevTools message".into()));
             }
         });
-        let result = rx.recv_timeout(Duration::from_secs(30));
+        // A page dialog freezes the page: report it instead of waiting out the timeout.
+        let mut result = Err(mpsc::RecvTimeoutError::Timeout);
+        for _ in 0..300 {
+            result = rx.recv_timeout(Duration::from_millis(100));
+            if result.is_ok() || crate::dialogs::open_dialog(tab).is_some() {
+                break;
+            }
+        }
         PENDING.lock().unwrap().remove(&id);
         match result {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => anyhow::bail!("{method}: {e}"),
-            Err(_) => anyhow::bail!("{method}: no reply in 30 s"),
+            Err(_) => match crate::dialogs::open_dialog(tab) {
+                Some(d) => anyhow::bail!("the page shows a dialog ({d}); answer it with the `dialog` tool"),
+                None => anyhow::bail!("{method}: no reply in 30 s"),
+            },
         }
     }
 }

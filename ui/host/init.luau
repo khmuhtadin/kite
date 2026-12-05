@@ -34,6 +34,12 @@ H.show_click_target = ui.shared("kite.show_click_target", false)
 H.appearance = ui.shared("kite.appearance", { theme = "auto", density = "comfortable", text_size = 13, dither = true, grain = true })
 H.shortcuts = ui.shared("kite.shortcuts", { preset = "kite", presets = { "kite" }, keys = {} :: { [string]: string } })
 H.dictation = ui.shared("kite.dictation", { state = "idle", text = "", final = false, error = nil :: string? })
+H.adblock = ui.shared("kite.adblock", { off = {}, blocked = {}, rules = 0 } :: { off: { string }, blocked: { { tab: number, count: number } }, rules: number })
+H.boosts = ui.shared("kite.boosts", {} :: { contract.Boost })
+H.downloads = ui.shared("kite.downloads", {} :: { contract.Download })
+H.dialogs = ui.shared("kite.dialogs", {} :: { contract.PageDialog })
+H.zoom = ui.shared("kite.zoom", { ui = 1, sites = {} } :: { ui: number, sites: { [string]: number } })
+H.private = ui.shared("kite.private", { tabs = {}, locked = false } :: { tabs: { number }, locked: boolean })
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.

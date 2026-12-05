@@ -98,3 +98,10 @@ One file `kite.db`: tables `history(url,title,visited_at)`, `bookmarks`, `tabs/s
 
 ## kite-app
 CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2). Implements `Browser` and `Approver`, owns the tab list, runs kite-mcp HTTP server on 127.0.0.1 random port (bound once) with random token, writes `mcp.json`. Provider API keys go to the Keychain through Security.framework (never argv).
+
+## Safety, import, dictation, appearance (feat/safety)
+- kite-perm: `Policy.checks: HashMap<Category, Check>` (`Always` | `FirstTime` | `Never`, rules.json `checks`); wins over `write_in_project` and defaults; `Never` allows, `FirstTime` keeps an allow per subject (even pay/send), `Policy::answer_scope(a, allow, picked)`. `delete_file` is a write.
+- kite-mcp `Approver`: `approve_edit(chat, a) -> Option<Value>` (edited args; Claude `updatedInput`) and `preview(chat, a) -> bool` (kite-mcp outlines the element, adds `args.preview` base64 JPEG). Both have defaults.
+- kite-automation: `Page::highlight(ref)`, `unhighlight()`, `capture_around(ref, pad) -> JPEG`.
+- kite-agents: `bin` (`~/Kite/.bin/<day>/`, 30 days: move_to_bin, list, restore, purge, empty, rm_paths, bin_command); OpenAI loop `delete_file`; `Session::respond_edited(id, allow, input)` (OpenAI loop; ACP fs/write_text_file content).
+- kite-store: `import_more` (Firefox/Zen places.sqlite, Safari History.db and Bookmarks XML), `cookies` (Chromium v10 decrypt with CommonCrypto).

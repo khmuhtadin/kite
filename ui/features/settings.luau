@@ -9,6 +9,7 @@ local Toggle = require("../kit/toggle")
 local Toast = require("../kit/toast")
 local Dialog = require("../kit/dialog")
 local H = require("../host")
+local Safety = require("./settings_safety")
 
 local C = T.color
 local Settings = {}
@@ -266,7 +267,7 @@ end
 
 -- ── Import ──────────────────────────────────────────────────────────────────────────────────────────────────────
 local function import(): any
-	local function browserRow(b: { id: string, name: string }): any
+	local function browserRow(b: { id: string, name: string, cookies: boolean? }): any
 		return ui.row {
 			h = 44,
 			px = 12,
@@ -274,6 +275,12 @@ local function import(): any
 			items = "center",
 			Icons.icon("globe", 15),
 			ui.text { b.name, weight = 500, grow = 1 },
+			if b.cookies
+				then B.button { "Import sign-ins", tone = "ghost", size = "sm", icon = "key", on_click = function()
+					H.act("import_cookies", { from = b.id })
+					Toast.show("macOS asks once for " .. b.name .. "'s Keychain password…")
+				end }
+				else nil,
 			B.button { "Import", tone = "ghost", size = "sm", icon = "download", on_click = function()
 				H.act("import_browser", { from = b.id })
 				Toast.show("Importing from " .. b.name .. "…")
@@ -306,6 +313,9 @@ local PAGES = {
 	{ id = "mcp", label = "MCP", icon = "terminal", build = mcp },
 	{ id = "permissions", label = "Permissions", icon = "shield", build = permissions },
 	{ id = "import", label = "Import", icon = "download", build = import },
+	{ id = "checks", label = "Checks", icon = "shield", build = Safety.checks },
+	{ id = "bin", label = "Bin", icon = "trash", build = Safety.bin },
+	{ id = "appearance", label = "Appearance", icon = "eye", build = Safety.appearance },
 }
 
 function Settings.content(): any

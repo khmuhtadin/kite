@@ -2,7 +2,9 @@
 
 mod bookmarks;
 mod chats;
+pub mod cookies;
 mod history;
+pub mod import_more;
 mod maintenance;
 mod memory;
 mod session;

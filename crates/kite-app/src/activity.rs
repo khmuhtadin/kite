@@ -163,6 +163,14 @@ pub fn casting(tab: TabId) -> bool {
     STATE.with(|s| s.borrow().casting.contains_key(&tab))
 }
 
+/// A page finished loading: a screencast started before a new tab's first page drew nothing, so it starts again
+/// (main thread).
+pub fn page_loaded(tab: TabId) {
+    if casting(tab) {
+        cdp::post(tab, "Page.startScreencast", screencast::params());
+    }
+}
+
 /// The tab's browser went (closed, asleep) and with it its screencast (main thread, from `cdp::forget`).
 pub fn forget(tab: TabId) {
     STATE.with(|s| s.borrow_mut().casting.remove(&tab));

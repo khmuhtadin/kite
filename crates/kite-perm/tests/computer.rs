@@ -143,10 +143,11 @@ fn opening_scripts_and_apps_is_refused() {
     assert!(opens("computer_click", &json!({"x": 1, "y": 2, "double": true})));
     assert!(!opens("computer_click", &json!({"x": 1, "y": 2})));
     assert!(opens("computer_press", &json!({"ref": "c3"})));
-    for k in ["return", "Enter", "cmd+o", "cmd+down", "tab return"] {
+    for k in ["return", "Enter", "cmd+o", "cmd+down", "tab return", "super+o", "meta+O", "o+cmd", "command+arrowdown", "shift+return"] {
         assert!(opens("computer_key", &json!({"keys": k})), "{k}");
     }
     assert!(!opens("computer_key", &json!({"keys": "cmd+c"})));
+    assert!(!opens("computer_key", &json!({"keys": "o down"})), "o and ↓ alone only move");
     assert!(opens("computer_type", &json!({"text": "x.command\n"})));
     assert!(!opens("computer_type", &json!({"text": "hello"})));
     assert!(opens("computer_menu", &json!({"path": ["File", "Open"]})));

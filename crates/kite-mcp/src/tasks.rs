@@ -191,7 +191,9 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
             "session_status" => {
                 let s = tasks.session(id()?)?;
                 let mut v = report(&s, args["since"].as_u64().unwrap_or(0) as usize);
-                if v["status"] == "error" {
+                // Another agent only for a task that failed before it did anything (a rate limit, a sign-in):
+                // running it again after steps could repeat what they did.
+                if v["status"] == "error" && !s.messages.iter().any(|(role, _)| role == "tool") {
                     v["next_agent"] = json!(tasks.next_agent(&s.agent));
                 }
                 v

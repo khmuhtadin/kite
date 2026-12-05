@@ -160,10 +160,10 @@ impl Hooks for AppHooks {
                 return;
             }
             Update::Event(Event::ToolCall { name, input, .. }) => {
-                crate::timeline::record(chat, name, &agent_runner::summary(name, input));
+                crate::timeline::record(chat, name, &agent_runner::summary(input));
                 flush();
                 let detail = serde_json::to_string_pretty(input).unwrap_or_default();
-                save("tool", json!({"role": "tool", "text": agent_runner::summary(name, input), "tool": name, "detail": detail}));
+                save("tool", json!({"role": "tool", "text": agent_runner::summary(input), "tool": agent_runner::short_tool(name), "detail": detail}));
             }
             Update::Event(Event::Error(e)) => {
                 flush();

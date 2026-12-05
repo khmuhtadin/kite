@@ -103,7 +103,7 @@ end
 
 -- "mcp__kite__click" → "click".
 function Activity.tool(name: string): string
-	return string.match(name, ".*__(.+)$") or name
+	return string.match(name, "^mcp__.-__(.+)$") or name
 end
 
 -- A card's hover: the chat's last steps, newest last.
@@ -135,7 +135,7 @@ local function stepsCard(tab: number): any
 				ui.text { clock(s.at), shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
 				ui.text { Activity.tool(s.tool), shrink = 0, weight = 500, text_size = T.type.small.size },
 				ui.text {
-					if s.summary == s.tool then "" else s.summary,
+					if s.summary == s.tool or s.summary == Activity.tool(s.tool) then "" else s.summary,
 					grow = 1,
 					truncate = true,
 					color = C.text_muted,

@@ -111,11 +111,7 @@ impl Timeline {
 
 /// "click e12" for a step: the tool without its MCP prefix, then what it acts on.
 pub fn line(step: &Step) -> String {
-    let tool = step.tool.rsplit("__").next().unwrap_or(&step.tool);
-    if step.summary == step.tool {
-        return tool.to_string();
-    }
-    format!("{tool} {}", step.summary)
+    crate::agent_runner::step_line(&step.tool, &step.summary)
 }
 
 static TIMELINE: LazyLock<Mutex<Timeline>> = LazyLock::new(|| Mutex::new(Timeline::new(crate::data_dir())));
@@ -173,6 +169,12 @@ mod tests {
         assert_eq!(again.json(8), json!([]));
         assert_eq!(line(&again.steps(7)[1]), "click e12");
         assert_eq!(line(&Step { id: 1, tool: "snapshot".into(), summary: "snapshot".into(), at: 0, shot: false }), "snapshot");
+        // Codex's MCP calls: the server prefix goes, the name is not said twice.
+        let codex = |tool: &str, summary: &str| line(&Step { id: 1, tool: tool.into(), summary: summary.into(), at: 0, shot: false });
+        assert_eq!(codex("mcp__kite__scroll", ""), "scroll");
+        assert_eq!(codex("mcp__kite__scroll", "mcp__kite__scroll"), "scroll");
+        assert_eq!(codex("mcp__my_server__do__it", "x"), "do__it x");
+        assert_eq!(codex("Bash", "ls"), "Bash ls");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -57,6 +57,13 @@ fn poll(host: ScriptHost) {
 fn run(host: &ScriptHost, line: &str) {
     let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
     match verb {
+        // A sleeping display draws nothing: the capture would be the last frame from before. Wake it first.
+        "snap" if unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } != 0 => {
+            eprintln!("kite debug: the display is asleep; waking it, the snap follows in 2 s");
+            let _ = std::process::Command::new("caffeinate").args(["-u", "-t", "5"]).spawn();
+            let path = arg.to_string();
+            crate::engine::run_after(Duration::from_secs(2), move || snapshot(&path));
+        }
         "snap" => snapshot(arg),
         "run" => {
             host.run_command(arg);
@@ -230,6 +237,8 @@ type CFTypeRef = *const c_void;
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowListCreateImage(bounds: CGRect, option: u32, window: u32, image_option: u32) -> CFTypeRef;
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
 }
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {

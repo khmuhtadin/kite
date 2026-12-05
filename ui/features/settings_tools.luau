@@ -186,6 +186,19 @@ function P.mcp(): any
 					off = K.pill("Not running", C.text_muted, C.raised),
 				}),
 			},
+			K.row {
+				lead = K.iconTile("terminal"),
+				title = "The kite command",
+				mono_note = true,
+				note = "kite \"task\"  ·  kite session list",
+				control = ui.show(H.cli_installed, function()
+					return K.pill("Installed", C.done, C.orb_done)
+				end, function()
+					return B.button { "Install kite command", size = "sm", icon = "terminal", on_click = function()
+						H.act("install_cli")
+					end }
+				end),
+			},
 			externalRow("claude-code", "Claude Code"),
 			externalRow("codex", "Codex"),
 			ui.column {

@@ -14,6 +14,8 @@ pub struct Chat {
     pub project_id: Option<i64>,
     /// The chat that started this one as a subagent.
     pub parent_id: Option<i64>,
+    /// Who started it from outside Kite ("CLI", "Claude Code", ...); None: the user, in Kite.
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,7 +27,7 @@ pub struct Message {
     pub created_at: i64,
 }
 
-pub(crate) const CHAT_COLUMNS: &str = "id, title, agent, cwd, created_at, project_id, parent_id";
+pub(crate) const CHAT_COLUMNS: &str = "id, title, agent, cwd, created_at, project_id, parent_id, origin";
 
 pub(crate) fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
     Ok(Chat {
@@ -36,6 +38,7 @@ pub(crate) fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
         created_at: r.get(4)?,
         project_id: r.get(5)?,
         parent_id: r.get(6)?,
+        origin: r.get(7)?,
     })
 }
 
@@ -47,6 +50,11 @@ impl Store {
             params![title, agent, cwd, now()],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn set_chat_origin(&self, chat_id: i64, origin: &str) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE chats SET origin = ?1 WHERE id = ?2", params![origin, chat_id])?;
+        Ok(())
     }
 
     pub fn update_chat(&self, chat_id: i64, title: &str, cwd: &str) -> anyhow::Result<()> {

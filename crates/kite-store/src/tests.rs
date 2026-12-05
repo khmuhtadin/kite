@@ -343,6 +343,9 @@ fn old_chats_table_gets_the_new_columns() {
     let s = Store::open(&path).unwrap();
     let c = s.chat(1).unwrap();
     assert_eq!((c.title.as_str(), c.project_id, c.parent_id), ("Old", None, None));
+    assert_eq!(c.origin, None);
+    s.set_chat_origin(1, "CLI").unwrap();
+    assert_eq!(s.chat(1).unwrap().origin.as_deref(), Some("CLI"));
     drop(s);
     Store::open(&path).unwrap();
 }

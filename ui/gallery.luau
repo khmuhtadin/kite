@@ -38,7 +38,7 @@ end
 -- The agent panel and Settings, redesigned (features/agent, features/settings*).
 for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich", "panel:takeover", "panel:summary",
 	"panel:working", "panel:dictation", "panel:newproject", "approval:click_preview", "approval:write_config",
-	"approval:read_outside", "approval:script", "approval:request", "approval:kite_settings", "settings:general",
+	"approval:read_outside", "approval:script", "approval:request", "approval:kite_settings", "approval:tasks", "settings:general",
 	"settings:automations", "settings:skills", "settings:memory", "settings:risky" } do
 	table.insert(ENTRIES, e)
 end

@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub mod agents;
+pub mod cli;
 mod net;
 pub use net::watch_text;
 mod pages;
 mod panel;
+pub mod tasks;
 mod tools;
 
 pub use panel::{set_panel, Panel};
@@ -103,6 +105,20 @@ The `kite_*` tools look at and change Kite itself (status, providers, imports, s
 For big tasks, run parts in parallel with `agents_start` / `agents_wait`; share findings with `board_post` / `board_read`; \
 `project_info` has the chat's project; `tabs_handoff` gives a tab you opened to the user.";
 
+thread_local! {
+    /// The `?client=` of the request this thread handles (each request has its own thread).
+    static CLIENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An MCP client's `clientInfo.name` as approval cards and chat labels show it.
+fn client_label(name: &str) -> String {
+    match name {
+        "codex-mcp-client" => "Codex".into(),
+        "claude-code" => "Claude Code".into(),
+        _ => name.to_string(),
+    }
+}
+
 pub struct Server {
     browser: Arc<dyn Browser>,
     approver: Arc<dyn Approver>,
@@ -126,8 +142,7 @@ impl Server {
         let result = match method {
             "initialize" => {
                 if let Some(name) = params["clientInfo"]["name"].as_str() {
-                    // Codex's MCP client calls itself "codex-mcp-client"; approval cards show this name.
-                    *self.agent.lock().unwrap() = if name == "codex-mcp-client" { "Codex".into() } else { name.to_string() };
+                    *self.agent.lock().unwrap() = client_label(name);
                 }
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
@@ -137,7 +152,11 @@ impl Server {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list()].concat())})),
+            "tools/list" => {
+                // Starting chats from outside is for agents outside Kite; a chat's own agent has `agents_start`.
+                let tasks = if chat.is_none() { tasks::list() } else { Vec::new() };
+                Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list(), tasks].concat())}))
+            }
             "tools/call" => match params["name"].as_str() {
                 None => Err((-32602, "missing tool name".to_string())),
                 Some(name) => {
@@ -163,8 +182,15 @@ impl Server {
         }
     }
 
-    fn agent(&self) -> String {
-        self.agent.lock().unwrap().clone()
+    /// `handle_text` for a caller that named itself on the url (`?client=`, the `kite mcp` bridge and the CLI).
+    fn handle_from(&self, body: &str, chat: Option<&str>, client: Option<&str>) -> Option<Value> {
+        CLIENT.with(|c| *c.borrow_mut() = client.map(client_label));
+        self.handle_text(body, chat)
+    }
+
+    /// The calling agent's name, for approval cards: this call's `?client=`, else the last `initialize`.
+    pub(crate) fn agent(&self) -> String {
+        CLIENT.with(|c| c.borrow().clone()).unwrap_or_else(|| self.agent.lock().unwrap().clone())
     }
 
     fn set_current(&self, tab: TabId) {
@@ -198,7 +224,8 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
 }
 
 /// Streamable HTTP on an already bound listener: POST /mcp with `Authorization: Bearer <token>`, JSON
-/// responses. `/mcp?chat=<id>` tells the Approver which chat the agent works for.
+/// responses. `/mcp?chat=<id>` tells the Approver which chat the agent works for; `/mcp?client=<name>`
+/// names an outside caller (the bridge passes its client's name, the CLI says "CLI").
 pub fn serve_http(
     listener: TcpListener,
     token: String,
@@ -214,7 +241,8 @@ pub fn serve_http(
         let (server, auth) = (server.clone(), auth.clone());
         std::thread::spawn(move || {
             let (path, query) = req.url().split_once('?').unwrap_or((req.url(), ""));
-            let chat = query.split('&').find_map(|kv| kv.strip_prefix("chat=")).map(str::to_string);
+            let param = |key: &str| query.split('&').find_map(|kv| kv.strip_prefix(key)).map(str::to_string);
+            let (chat, client) = (param("chat="), param("client="));
             let status = if path != "/mcp" {
                 404
             } else if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
@@ -226,9 +254,9 @@ pub fn serve_http(
                 if req.as_reader().read_to_string(&mut body).is_err() {
                     400
                 } else if body.contains("\"tools/call\"") {
-                    respond_stream(req, move || server.handle_text(&body, chat.as_deref()));
+                    respond_stream(req, move || server.handle_from(&body, chat.as_deref(), client.as_deref()));
                     return;
-                } else if let Some(resp) = server.handle_text(&body, chat.as_deref()) {
+                } else if let Some(resp) = server.handle_from(&body, chat.as_deref(), client.as_deref()) {
                     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
                     let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header));
                     return;
@@ -262,28 +290,44 @@ fn respond_stream(req: tiny_http::Request, work: impl FnOnce() -> Option<Value> 
     }
 }
 
+/// What `kite mcp --memory` exposes: reading the user's memory and history, nothing else.
+const MEMORY_TOOLS: &[&str] = &["memory_search", "kite_history_search"];
+
 /// `kite mcp`: relay stdio to a running Kite's HTTP server (port + token from `config`).
-pub fn bridge(config: &Path) -> anyhow::Result<()> {
-    bridge_io(config, std::io::stdin().lock(), std::io::stdout())
+/// `memory`: only [`MEMORY_TOOLS`] are listed and callable.
+pub fn bridge(config: &Path, memory: bool) -> anyhow::Result<()> {
+    bridge_io(config, memory, std::io::stdin().lock(), std::io::stdout())
 }
 
-pub fn bridge_io(config: &Path, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
+pub fn bridge_io(config: &Path, memory: bool, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(config).with_context(|| format!("is Kite running? cannot read {}", config.display()))?;
     let cfg: Arc<McpConfig> = Arc::new(serde_json::from_str(&text)?);
     let output = Arc::new(Mutex::new(output));
+    // The client's name from its `initialize`, sent with every later call: Kite's cards and chat labels name it.
+    let mut query = String::new();
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        let (cfg, output) = (cfg.clone(), output.clone());
+        let msg: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if let Some(name) = msg["params"]["clientInfo"]["name"].as_str() {
+            let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+            query = format!("?client={name}");
+        }
+        let (cfg, output, query) = (cfg.clone(), output.clone(), query.clone());
         std::thread::spawn(move || {
-            let resp = match post(&cfg, &line) {
-                Ok(body) if body.is_empty() => return,
-                Ok(body) => body,
-                Err(e) => {
-                    let Some(id) = serde_json::from_str::<Value>(&line).ok().and_then(|m| m.get("id").cloned()) else { return };
-                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("kite bridge: {e:#}")}}).to_string()
+            let error = |message: String| json!({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": message}}).to_string();
+            let blocked = memory && msg["method"] == "tools/call" && !MEMORY_TOOLS.iter().any(|t| msg["params"]["name"] == *t);
+            let resp = if blocked {
+                error("kite mcp --memory only has memory_search and kite_history_search".into())
+            } else {
+                match post(&cfg, &query, &line) {
+                    Ok(body) if body.is_empty() => return,
+                    Ok(body) if memory => memory_only(&body),
+                    Ok(body) => body,
+                    Err(_) if msg.get("id").is_none() => return,
+                    Err(e) => error(format!("kite bridge: {e:#}")),
                 }
             };
             let mut out = output.lock().unwrap();
@@ -294,12 +338,24 @@ pub fn bridge_io(config: &Path, input: impl BufRead, output: impl Write + Send +
     Ok(())
 }
 
-/// Minimal HTTP/1.1 POST to the local server. Returns the body ("" for 202).
-fn post(cfg: &McpConfig, body: &str) -> anyhow::Result<String> {
+/// A response as `kite mcp --memory` passes it on: `tools/list` keeps [`MEMORY_TOOLS`], `initialize` says what is here.
+fn memory_only(body: &str) -> String {
+    let Ok(mut resp) = serde_json::from_str::<Value>(body) else { return body.to_string() };
+    if let Some(tools) = resp["result"]["tools"].as_array_mut() {
+        tools.retain(|t| MEMORY_TOOLS.iter().any(|m| t["name"] == *m));
+    }
+    if resp["result"]["instructions"].is_string() {
+        resp["result"]["instructions"] = json!("Read-only: `memory_search` holds what the user told Kite to remember; `kite_history_search` searches their browsing history.");
+    }
+    resp.to_string()
+}
+
+/// Minimal HTTP/1.1 POST to the local server (`query`: "" or "?client=<name>"). Returns the body ("" for 202).
+pub(crate) fn post(cfg: &McpConfig, query: &str, body: &str) -> anyhow::Result<String> {
     let mut s = TcpStream::connect(("127.0.0.1", cfg.port))?;
     write!(
         s,
-        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /mcp{query} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         cfg.port,
         cfg.token,
         body.len()

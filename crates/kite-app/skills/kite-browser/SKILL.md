@@ -1,6 +1,6 @@
 ---
 name: kite-browser
-description: How to use Kite's browser, memory, subagent, board and project tools (the `kite` MCP server) well. Use for any task on the web inside Kite - reading pages, filling forms, comparing sites, logging what you found - whenever the user's preferences matter, and for big tasks worth splitting across parallel subagents.
+description: How to use Kite's browser, memory, subagent, board and project tools (the `kite` MCP server) well. Use for any task on the web inside Kite - reading pages, filling forms, comparing sites, logging what you found - whenever the user's preferences matter, for big tasks worth splitting across parallel subagents, and from outside Kite to hand it a whole task (`run_task`).
 ---
 
 # Using Kite's tools
@@ -43,6 +43,14 @@ You run inside Kite, a web browser. The user watches the tabs you open. The `kit
 ## Sharing findings
 - `board_post {text}` puts a short finding where your parent, siblings and subagents read it (`board_read {since}`); `to: <chat id>` posts for one agent. If you are a subagent, post what others need as soon as you find it.
 - In a project, `project_info` gives its folder, instructions and notes; `project_note_add` saves a lasting fact for later chats of the project (where files are, decisions). Project instructions and recent board posts come before your prompt in `<kite_project>`.
+
+## From outside Kite: hand over a whole task
+- If you run outside Kite (Claude Code or Codex in a terminal, through `kite mcp`), you can drive the browser yourself with the tools above, or give Kite the whole job: `run_task {task}` starts a chat in Kite run by one of the user's agents and returns a session id at once. Use it for long web jobs you don't need to watch step by step.
+- Write the task self-contained (that agent sees nothing of your conversation) and say what to report back. Optional: `agent` (`claude-code`, `codex`, `acp:<name>`, `openai:<provider>`), `model`, `profile`, `cwd` (an absolute folder; the user is asked per folder), `title`.
+- Follow it with `session_status {id, since}`: `status` is `working`, `waiting` (the user must answer an approval in Kite: tell them, don't retry), `done` (read `answer`), `error` or `stopped`. Pass the last `next` as `since` to get only new steps. Poll every few seconds, not in a tight loop.
+- `session_steer {id, message}` corrects the running turn, `session_queue {id, message}` adds a follow-up turn, `session_stop {id}` stops it, `session_list` shows the sessions started from outside.
+- The user sees the chat in Kite labelled with your name and is asked once whether you may run tasks. If they deny, stop asking.
+- From a shell the same is `kite "task"` (prints the answer; exit code 0 when done), `kite session status <id>`, `kite memory search "words"`.
 
 ## Your tabs
 - Tabs you `open` are yours (grouped under your chat in Kite). `tabs {mine: true}` lists only them.

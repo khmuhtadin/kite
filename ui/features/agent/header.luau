@@ -128,6 +128,9 @@ local function subtitle(c: any, a: any?): string
 	if c.parent then
 		table.insert(parts, "subagent")
 	end
+	if c.origin then
+		table.insert(parts, "via " .. c.origin)
+	end
 	return table.concat(parts, "  ·  ")
 end
 

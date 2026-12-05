@@ -96,7 +96,9 @@ fn sync() {
     let agent_tabs = tabs::with(|t| t.agent_tabs()).unwrap_or_default();
 
     // The visible page needs no screencast; a sleeping one has no page.
-    let wanted: HashSet<TabId> = agent_tabs.iter().filter(|t| t.awake && (open || !t.shown)).map(|t| t.id).collect();
+    // A finished agent's tab only while the view is open.
+    let wanted: HashSet<TabId> =
+        agent_tabs.iter().filter(|t| t.awake && (open || (!t.shown && !t.done))).map(|t| t.id).collect();
     let (start, stop, gone) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let stop: Vec<TabId> = s.casting.keys().filter(|t| !wanted.contains(t)).copied().collect();
@@ -108,6 +110,10 @@ fn sync() {
         s.framed.retain(|t| !gone.contains(t));
         (start, stop, gone)
     });
+    // A hidden page draws no frames: tabs.rs keeps the cast ones drawing (`casting`).
+    if !start.is_empty() || !stop.is_empty() {
+        tabs::with(|t| t.layout());
+    }
     for tab in stop {
         cdp::post(tab, "Page.stopScreencast", json!({}));
     }
@@ -150,6 +156,16 @@ fn sync() {
         agent_runner::set_shared("kite.activity", all[1].clone());
         agent_runner::set_shared("kite.timeline", all[2].clone());
     }
+}
+
+/// The tab is screencast: its page must keep drawing while hidden (main thread).
+pub fn casting(tab: TabId) -> bool {
+    STATE.with(|s| s.borrow().casting.contains_key(&tab))
+}
+
+/// The tab's browser went (closed, asleep) and with it its screencast (main thread, from `cdp::forget`).
+pub fn forget(tab: TabId) {
+    STATE.with(|s| s.borrow_mut().casting.remove(&tab));
 }
 
 /// A screencast frame (main thread, under a CEF callback): show it, and ask for the next one in a while.

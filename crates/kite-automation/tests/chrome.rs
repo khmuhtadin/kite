@@ -16,7 +16,15 @@ fn setup(page: &str) -> Option<(Chrome, WsCdp)> {
     let chrome = Chrome::launch(&bin).unwrap();
     let (_, ws) = chrome.new_tab(&fixture(page)).unwrap();
     let cdp = WsCdp::connect(&ws).unwrap();
-    Page::new(&cdp).wait(&Wait { load: true, ..Default::default() }).unwrap();
+    // The load wait alone can pass on the tab's first about:blank: wait for the fixture's URL too.
+    let page = Page::new(&cdp);
+    for _ in 0..100 {
+        if page.eval("location.protocol").unwrap() == "file:" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    page.wait(&Wait { load: true, ..Default::default() }).unwrap();
     Some((chrome, cdp))
 }
 

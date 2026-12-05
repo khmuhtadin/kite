@@ -25,7 +25,7 @@ end)
 
 -- "mcp__kite__click" → "click".
 local function tool(name: string): string
-	return string.match(name, "__([^_]+)$") or name
+	return string.match(name, ".*__(.+)$") or name
 end
 
 -- A step's picture at `w` x `h`; the mock has none to show: a stand-in.

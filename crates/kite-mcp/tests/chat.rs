@@ -1,6 +1,6 @@
 //! Chat routing without a browser: `?chat=<id>` on the MCP url reaches the Approver.
 mod common;
-use common::{Notes, Recorder};
+use common::{Kite, Notes, Recorder};
 use kite_mcp::{Browser, Server, TabId, TabInfo};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -32,7 +32,7 @@ fn approve_msg() -> Value {
 #[test]
 fn handle_passes_the_chat() {
     let rec = Arc::new(Recorder::default());
-    let server = Server::new(Arc::new(NoBrowser), rec.clone(), Arc::new(Notes::default()));
+    let server = Server::new(Arc::new(NoBrowser), rec.clone(), Arc::new(Notes::default()), Arc::new(Kite::default()));
     server.handle(&approve_msg(), Some("7"));
     server.handle(&approve_msg(), None);
     assert_eq!(*rec.chats.lock().unwrap(), [Some("7".to_string()), None]);
@@ -45,7 +45,7 @@ fn http_query_names_the_chat() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let ap = rec.clone();
-    std::thread::spawn(move || kite_mcp::serve_http(listener, "tok".into(), Arc::new(NoBrowser), ap, Arc::new(Notes::default())).unwrap());
+    std::thread::spawn(move || kite_mcp::serve_http(listener, "tok".into(), Arc::new(NoBrowser), ap, Arc::new(Notes::default()), Arc::new(Kite::default())).unwrap());
     let body = approve_msg().to_string();
     for path in ["/mcp?chat=42", "/mcp"] {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -55,4 +55,37 @@ fn http_query_names_the_chat() {
         assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
     }
     assert_eq!(*rec.chats.lock().unwrap(), [Some("42".to_string()), None]);
+}
+
+fn call(name: &str, args: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})
+}
+
+#[test]
+fn kite_tools_are_approved_then_run() {
+    let rec = Arc::new(Recorder { deny: vec!["kite_remove_provider".into()], ..Default::default() });
+    let kite = Arc::new(Kite::default());
+    let server = Server::new(Arc::new(NoBrowser), rec.clone(), Arc::new(Notes::default()), kite.clone());
+    let args = json!({"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-5"});
+    let r = server.handle(&call("kite_add_provider", args.clone()), Some("3")).unwrap();
+    assert_eq!(r["result"]["content"][0]["text"], "ran kite_add_provider");
+    let r = server.handle(&call("kite_remove_provider", json!({"name": "OpenRouter"})), Some("3")).unwrap();
+    assert_eq!(r["result"]["isError"], true, "denied: {r}");
+    assert_eq!(*kite.0.lock().unwrap(), [("kite_add_provider".to_string(), args)], "a denied tool never runs");
+    let seen: Vec<String> = rec.seen.lock().unwrap().iter().map(|a| a.tool.clone()).collect();
+    assert_eq!(seen, ["kite_add_provider", "kite_remove_provider"]);
+}
+
+#[test]
+fn kite_tools_never_touch_keys_or_permission_mode() {
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    let r = server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), None).unwrap();
+    let tools = r["result"]["tools"].as_array().unwrap();
+    let kite: Vec<&Value> = tools.iter().filter(|t| t["name"].as_str().unwrap().starts_with("kite_")).collect();
+    assert_eq!(kite.len(), 10);
+    for t in kite {
+        let text = t.to_string().to_lowercase();
+        assert!(t["inputSchema"]["properties"].get("api_key").is_none() && t["inputSchema"]["properties"].get("tab").is_none(), "{t}");
+        assert!(!text.contains("permission_mode") && !text.contains("\"rules\""), "{t}");
+    }
 }

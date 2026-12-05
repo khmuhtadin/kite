@@ -46,31 +46,46 @@ pub fn publish_browsers() {
     agent_runner::set_shared("kite.browsers", Json::Array(list));
 }
 
+/// For `kite_list_importable`: each browser with a profile on disk, and its profile folders.
+pub fn importable() -> Json {
+    let list: Vec<Json> = BROWSERS
+        .iter()
+        .map(|(id, name, _)| (id, name, profiles(id)))
+        .filter(|(.., found)| !found.is_empty())
+        .map(|(id, name, found)| {
+            let names: Vec<String> = found.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+            json!({"id": id, "name": name, "profiles": names})
+        })
+        .collect();
+    Json::Array(list)
+}
+
 /// Import every profile's bookmarks and history on a worker thread; a notice tells the counts.
 pub fn import(from: String) {
-    let name = BROWSERS.iter().find(|b| b.0 == from).map(|b| b.1).unwrap_or("?").to_string();
     std::thread::spawn(move || {
-        let (mut bookmarks, mut visits) = (0, 0);
-        let mut failed = None;
-        for dir in profiles(&from) {
-            let marks = dir.join("Bookmarks");
-            if marks.exists() {
-                match store_glue::with_mut(|s| s.import_chrome_bookmarks(&marks)) {
-                    Some(n) => bookmarks += n,
-                    None => failed = Some(marks),
-                }
-            }
-            match store_glue::with_mut(|s| s.import_chrome_history(&dir.join("History"))) {
-                Some(n) => visits += n,
-                None => failed = Some(dir.join("History")),
-            }
-        }
-        let notice = match failed {
-            Some(p) => json!({"text": format!("Could not import {}", p.display()), "kind": "error"}),
-            None => json!({"text": format!("Imported {bookmarks} bookmarks and {visits} history entries from {name}"), "kind": "success"}),
+        let notice = match import_now(&from) {
+            Ok(done) => json!({"text": done, "kind": "success"}),
+            Err(e) => json!({"text": format!("{e:#}"), "kind": "error"}),
         };
         main_thread::run(move || agent_runner::notice(notice));
     });
+}
+
+/// Import now (a worker thread). Returns "Imported N bookmarks and M history entries from <name>".
+pub fn import_now(from: &str) -> anyhow::Result<String> {
+    let Some((_, name, _)) = BROWSERS.iter().find(|b| b.0 == from) else { anyhow::bail!("Kite cannot import from {from}") };
+    let (mut bookmarks, mut visits) = (0, 0);
+    for dir in profiles(from) {
+        let marks = dir.join("Bookmarks");
+        if marks.exists() {
+            bookmarks += store_glue::with_mut(|s| s.import_chrome_bookmarks(&marks))
+                .ok_or_else(|| anyhow::anyhow!("Could not import {}", marks.display()))?;
+        }
+        let history = dir.join("History");
+        visits += store_glue::with_mut(|s| s.import_chrome_history(&history))
+            .ok_or_else(|| anyhow::anyhow!("Could not import {}", history.display()))?;
+    }
+    Ok(format!("Imported {bookmarks} bookmarks and {visits} history entries from {name}"))
 }
 
 /// `kite.suggestions` for what is typed in the omnibox: bookmarks, then history, one row per URL.
@@ -98,7 +113,9 @@ pub fn suggest(text: &str) {
 
 // --- Skills ---
 
-const KITE_BROWSER: &str = include_str!("../skills/kite-browser/SKILL.md");
+pub const KITE_BROWSER: &str = include_str!("../skills/kite-browser/SKILL.md");
+/// What Kite is and how to change it (the `kite_*` tools), for every agent Kite runs.
+const KITE: &str = include_str!("../skills/kite/SKILL.md");
 
 /// `~/Kite`: Claude Code loads it as a plugin (`--plugin-dir`), so its `skills/` folder.
 pub fn plugin_dir() -> PathBuf {
@@ -107,9 +124,11 @@ pub fn plugin_dir() -> PathBuf {
 
 /// Write the built-in skills (each launch: they ship with Kite).
 pub fn install_skills() {
-    let dir = plugin_dir().join("skills/kite-browser");
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), KITE_BROWSER)) {
-        eprintln!("kite: skills: {e}");
+    for (name, text) in [("kite-browser", KITE_BROWSER), ("kite", KITE)] {
+        let dir = plugin_dir().join("skills").join(name);
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), text)) {
+            eprintln!("kite: skills: {e}");
+        }
     }
 }
 

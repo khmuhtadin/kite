@@ -35,7 +35,65 @@ export type Tab = {
 -- While a page has the keyboard, CEF hands Kite's shortcuts to Rust first (tabs.rs `shortcut`), which runs the
 -- command with the same id: new_tab (⌘T), close_tab (⌘W), focus_omnibox (⌘L), reload (⌘R), back (⌘[), forward (⌘]).
 
+-- ── Agent, chat, approvals, settings (Phase integration; added before implementation) ───────────────────────────
+
+-- `kite.agents`: { AgentInfo }, what kite-agents `detect()` found plus configured OpenAI-compatible providers.
+export type AgentInfo = {
+	id: string,        -- "claude-code" | "codex" | "acp:<name>" | "openai:<provider name>"
+	name: string,      -- display name, e.g. "Claude Code"
+	version: string?,
+	signed_in: boolean?,
+	kind: string,      -- "claude" | "codex" | "acp" | "openai"
+}
+
+-- `kite.chat`: the open chat (one at a time in the side panel), or nil.
+export type Chat = {
+	id: number,
+	title: string,
+	agent: string,     -- AgentInfo.id
+	cwd: string,       -- project folder the agent works in (real file system)
+	status: string,    -- "idle" | "working" | "waiting" (approval pending) | "error"
+	messages: { Message },
+	pending: Approval?,
+}
+export type Message = {
+	id: number,
+	role: string,      -- "user" | "assistant" | "tool" | "error"
+	text: string,      -- markdown for assistant; for tool: one-line summary
+	tool: string?,     -- tool name for role "tool"
+	detail: string?,   -- tool input/output, shown when expanded
+	streaming: boolean?,
+}
+export type Approval = {
+	id: string,
+	category: string,  -- kite-perm Category in snake_case: read, write_in_project, write_outside, shell, shell_destructive, send, pay, signin, browse
+	headline: string,
+	rows: { { label: string, value: string } },
+	rememberable: boolean, -- false for pay
+}
+
+-- `kite.chats`: { { id: number, title: string, agent: string, updated: number } }, newest first.
+-- `kite.panel`: boolean, whether the agent side panel is open.
+-- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean } } OpenAI-compatible.
+-- `kite.mcp`: { port: number, running: boolean } the local MCP server other agents can use (`kite mcp`).
+-- `kite.write_in_project`: string, "allow" | "ask" (kite-perm default for writes inside the project folder).
+
+-- Actions:
+--   toggle_panel     no arg
+--   new_chat         arg: { agent: string, cwd: string? } (cwd nil = ~/Kite; opens the panel)
+--   open_chat        arg: number (chat id)
+--   send_message     arg: string (prompt; current tab ids/urls are added as context by Rust)
+--   stop_agent       no arg
+--   answer_approval  arg: { id: string, allow: boolean, remember: string? } remember: nil | "session" | "project"
+--   pick_folder      no arg; native folder dialog, sets the open chat's cwd (or the next new chat's)
+--   save_provider    arg: { name: string, base_url: string, model: string, api_key: string? } (key goes to Keychain)
+--   remove_provider  arg: string (name)
+--   set_write_in_project arg: "allow" | "ask"
+-- Commands: toggle_panel (⌘E), new_chat (⌘⇧E)
+
 local M = {}
-M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page" }
-M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward" }
+M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
+	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
+	"save_provider", "remove_provider", "set_write_in_project" }
+M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat" }
 return M

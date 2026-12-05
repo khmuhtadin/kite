@@ -69,7 +69,8 @@ pub enum Ev {
     Favicon(TabId, u32, u32, Vec<u8>),
     Progress(TabId, f64),
     Loading { tab: TabId, loading: bool, back: bool, forward: bool },
-    Popup(String),
+    /// A link opened in a new tab, from tab `.0` (the new tab joins its profile).
+    Popup(TabId, String),
     /// A link ⇧-clicked: open it in a peek over the page.
     Peek(String),
     ClosePeek,
@@ -297,7 +298,11 @@ impl Tabs {
                     crate::store_glue::visit(&t.url, &t.title);
                 }
             }
-            Ev::Popup(url) => self.open(next_id(), &url),
+            Ev::Popup(from, url) => {
+                let id = next_id();
+                crate::profiles::set_tab(id, &crate::profiles::of_tab(from));
+                self.open(id, &url);
+            }
             Ev::Peek(url) => self.open_peek(&url),
             Ev::ClosePeek => self.close_peek(),
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
@@ -367,6 +372,7 @@ impl Tabs {
                     "folded": !self.model.unfolded(t.id),
                     "used": place.map(|p| p.used),
                     "preview": t.preview.as_ref().filter(|_| Some(t.id) != self.active),
+                    "profile": crate::profiles::of_tab(t.id),
                 })
             })
             .collect();
@@ -376,11 +382,17 @@ impl Tabs {
             .tabs
             .iter()
             .filter(|t| !crate::private::is_private(t.id))
-            .map(|t| TabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), active: Some(t.id) == self.active })
+            .map(|t| TabInfo {
+                id: t.id,
+                url: t.url.clone(),
+                title: t.title.clone(),
+                active: Some(t.id) == self.active,
+                profile: crate::profiles::of_tab(t.id),
+            })
             .collect();
         if !self.quitting {
             // Private tabs are never saved.
-            let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title})).collect();
+            let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": crate::profiles::of_tab(t.id)})).collect();
             *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active});
         }
     }
@@ -434,6 +446,7 @@ impl Tabs {
                 self.model.add(id, now());
             }
             NEXT_ID.fetch_max(id + 1, Ordering::Relaxed);
+            crate::profiles::set_tab(id, t["profile"].as_str().unwrap_or(crate::profiles::DEFAULT));
             let mut tab = Tab::asleep(id, url);
             tab.title = t["title"].as_str().unwrap_or_default().to_string();
             self.tabs.push(tab);
@@ -480,7 +493,7 @@ impl Tabs {
             Some(&CefString::from(url)),
             Some(&settings),
             None,
-            crate::private::request_context(id).as_mut(),
+            crate::private::request_context(id).or_else(|| crate::profiles::request_context(id)).as_mut(),
         ) else {
             eprintln!("kite: could not create a browser for {url}");
             return None;
@@ -625,6 +638,7 @@ impl Tabs {
         let tab = self.tabs.remove(index);
         self.model.remove(id);
         crate::cdp::forget(id);
+        crate::profiles::forget_tab(id);
         if let Some(live) = &tab.live {
             live.view.setHidden(true);
             live.browser.host().unwrap().close_browser(1);
@@ -720,6 +734,9 @@ impl Tabs {
         }
         self.close_peek();
         let id = next_id();
+        // The peek shares the page's cookies: the active tab's profile.
+        let profile = self.active.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.into());
+        crate::profiles::set_tab(id, &profile);
         let Some(live) = self.create_browser(id, url) else { return };
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);
@@ -734,6 +751,7 @@ impl Tabs {
         let Some(peek) = self.peek.take() else { return };
         PEEK.store(0, Ordering::Release);
         crate::cdp::forget(peek.id);
+        crate::profiles::forget_tab(peek.id);
         if let Some(live) = &peek.live {
             live.view.setHidden(true);
             live.browser.host().unwrap().close_browser(1);
@@ -1107,7 +1125,7 @@ wrap_life_span_handler! {
                 }
                 // ⇧-click: a peek over the page, not a tab.
                 Some(url) if target_disposition == WindowOpenDisposition::NEW_WINDOW => send(Ev::Peek(url.to_string())),
-                Some(url) => send(Ev::Popup(url.to_string())),
+                Some(url) => send(Ev::Popup(self.tab, url.to_string())),
                 None => {}
             }
             1

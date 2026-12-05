@@ -24,8 +24,8 @@ fn keychain_password(service: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8(out.stdout)?.trim_end_matches('\n').to_string())
 }
 
-/// Read every profile's cookies on a worker thread, then set them in CEF on the main thread.
-pub fn import(from: String) {
+/// Read every profile's cookies on a worker thread, then set them in Kite profile `into` on the main thread.
+pub fn import(from: String, into: String) {
     let Some(&(id, name, _)) = library::BROWSERS.iter().find(|b| b.0 == from) else { return };
     std::thread::spawn(move || {
         let result = (|| -> anyhow::Result<Vec<ChromeCookie>> {
@@ -41,7 +41,7 @@ pub fn import(from: String) {
         })();
         main_thread::run(move || match result {
             Ok(cookies) => {
-                let n = set_all(&cookies);
+                let n = set_all(&cookies, &into);
                 agent_runner::notice(json!({"text": format!("Imported {n} cookies from {name}: sites stay signed in"), "kind": "success"}));
             }
             Err(e) => agent_runner::notice(json!({"text": format!("Could not import cookies from {name}: {e:#}"), "kind": "error"})),
@@ -56,8 +56,8 @@ fn now_1601() -> i64 {
 }
 
 /// Main thread. Returns how many CEF accepted. Expired cookies are skipped.
-fn set_all(cookies: &[ChromeCookie]) -> usize {
-    let Some(manager) = cookie_manager_get_global_manager(None) else { return 0 };
+fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
+    let Some(manager) = crate::profiles::cookie_manager(into) else { return 0 };
     let now = now_1601();
     let mut n = 0;
     for c in cookies.iter().filter(|c| c.expires_utc == 0 || c.expires_utc > now) {

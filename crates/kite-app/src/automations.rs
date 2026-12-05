@@ -3,6 +3,10 @@
 //! approvals wait as cards in the panel. Agents can propose one (kite-mcp `automation_propose`); it
 //! runs only after the user confirms it.
 //!
+//! With a `trigger`, the schedule is how often it is checked, and the task runs only when it fires: `page_change`
+//! when the page's text (or a selector's) hash differs from the last one seen, `check` when a cheap one-shot yes/no
+//! question turns to yes. The last hash or answer is kept in `trigger_state`.
+//!
 //! Schedules: "every 30 min", "every 2 hours", "hourly", "daily 08:00", "weekdays 09:30", "weekends 10:00",
 //! "mon 10:00" (any day name), or 5-field cron "0 8 * * 1-5" (numbers, `*`, `a-b`, lists, `/n`).
 use crate::{agent_runner, ai, approvals, library, main_thread, mcp_host, mcp_servers, store_glue};
@@ -178,6 +182,83 @@ fn next_run(schedule: &str, after: i64) -> Option<i64> {
     parse(schedule).ok().map(|s| next_after(&s, after, local_fields))
 }
 
+// --- Triggers ---
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Trigger {
+    /// The page's text (or `selector`'s) changed. `login`: read with the user's session, in a tab.
+    PageChange {
+        url: String,
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default)]
+        login: bool,
+    },
+    /// A yes/no question for a cheap model.
+    Check { prompt: String },
+}
+
+/// FNV-1a, stable across builds (it is saved).
+pub fn hash(text: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// What was observed (page text, or the model's answer) -> (fire, the new state to keep). A page fires when its
+/// hash differs from a known one (the first look only records it); a check fires when the answer turns to yes.
+pub fn fires(t: &Trigger, last: Option<&str>, observed: &str) -> (bool, String) {
+    match t {
+        Trigger::PageChange { .. } => {
+            let h = hash(observed);
+            (last.is_some_and(|l| l != h), h)
+        }
+        Trigger::Check { .. } => {
+            let yes = observed.trim().trim_start_matches(['*', '"']).to_lowercase().starts_with("yes");
+            (yes && last != Some("yes"), if yes { "yes" } else { "no" }.to_string())
+        }
+    }
+}
+
+/// Look at the trigger (off the main thread); run the task when it fires.
+fn poll(id: u64, t: Trigger, last: Option<String>, agent: Option<(AgentKind, Option<String>)>) {
+    std::thread::spawn(move || {
+        let observed = match &t {
+            Trigger::PageChange { url, selector, login } => {
+                kite_mcp::watch_text(&crate::browser_api::KiteBrowser, url, selector.as_deref(), *login)
+            }
+            Trigger::Check { prompt } => match &agent {
+                Some((kind, key)) => kite_agents::one_shot(
+                    kind,
+                    key.as_deref(),
+                    &format!("Answer with only yes or no. Local time now: {}.\n\n{prompt}", now_text()),
+                ),
+                None => Err(anyhow::anyhow!("no agent for checks")),
+            },
+        };
+        let observed = match observed {
+            Ok(o) => o,
+            Err(e) => return eprintln!("kite: automation {id}: trigger: {e:#}"),
+        };
+        let (fire, state) = fires(&t, last.as_deref(), &observed);
+        main_thread::run(move || {
+            edit(|l| l.iter_mut().filter(|a| a.id == id).for_each(|a| a.trigger_state = Some(state.clone())));
+            publish();
+            if fire {
+                run_now(id);
+            }
+        });
+    });
+}
+
+fn now_text() -> String {
+    let f = local_fields(now());
+    format!("{} {:02}-{:02} {:02}:{:02}", DAYS[f.wday as usize], f.mon, f.mday, f.hour, f.min)
+}
+
 // --- Persistence ---
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -203,6 +284,12 @@ pub struct Automation {
     pub last_status: Option<String>,
     #[serde(default)]
     pub last_chat: Option<i64>,
+    /// Run only when this fires; the schedule is how often it is looked at.
+    #[serde(default)]
+    pub trigger: Option<Trigger>,
+    /// The trigger's last page hash or check answer.
+    #[serde(default)]
+    pub trigger_state: Option<String>,
 }
 
 static LIST: Mutex<Option<Vec<Automation>>> = Mutex::new(None);
@@ -248,13 +335,19 @@ fn tick() {
         return;
     }
     let t = now();
-    let due: Vec<u64> = all()
-        .iter()
+    let due: Vec<Automation> = all()
+        .into_iter()
         .filter(|a| a.enabled && !a.proposed && a.last_status.as_deref() != Some("running") && a.next_run.is_some_and(|n| n <= t))
-        .map(|a| a.id)
         .collect();
-    for id in due {
-        run_now(id);
+    for a in due {
+        match a.trigger {
+            None => run_now(a.id),
+            Some(trigger) => {
+                edit(|l| l.iter_mut().filter(|x| x.id == a.id).for_each(|x| x.next_run = next_run(&x.schedule, t)));
+                let agent = agent_runner::cheapest_agent().map(|(kind, key, _)| (kind, key));
+                poll(a.id, trigger, a.trigger_state, agent);
+            }
+        }
     }
 }
 
@@ -301,6 +394,11 @@ pub fn save(arg: &Json) {
         if let Some(v) = arg["enabled"].as_bool() {
             a.enabled = v;
         }
+        // A trigger, or anything else (false) to clear it.
+        if let Some(t) = arg.get("trigger") {
+            a.trigger = serde_json::from_value(t.clone()).ok();
+            a.trigger_state = None;
+        }
     });
     publish();
 }
@@ -346,9 +444,10 @@ pub fn propose(chat: Option<i64>, spec: &Json) -> anyhow::Result<u64> {
     let row = chat.and_then(|c| store_glue::with(|s| s.chat(c)));
     let agent = Some(s("agent")).filter(|a| !a.is_empty()).or(row.as_ref().map(|r| r.agent.clone())).unwrap_or("claude-code".into());
     let cwd = row.map(|r| r.cwd);
+    let trigger = serde_json::from_value(spec["trigger"].clone()).ok();
     let id = edit(|l| {
         let id = l.iter().map(|a| a.id).max().unwrap_or(0) + 1;
-        l.push(Automation { id, name: name.clone(), prompt: prompt.clone(), agent, cwd, schedule: schedule.clone(), proposed: true, ..Default::default() });
+        l.push(Automation { id, name: name.clone(), prompt: prompt.clone(), agent, cwd, schedule: schedule.clone(), proposed: true, trigger, ..Default::default() });
         id
     });
     main_thread::run(move || {
@@ -428,15 +527,23 @@ pub fn run_now(id: u64) {
             edit(|l| l.iter_mut().filter(|x| x.id == id).for_each(|x| x.last_status = Some(if ok { "done" } else { "error" }.into())));
             publish();
             match result {
-                Ok(_) => notice(format!("Automation \"{name}\" finished"), "success"),
-                Err(e) => notice(format!("Automation \"{name}\" failed: {e:#}"), "error"),
+                Ok(text) => {
+                    notice(format!("Automation \"{name}\" finished"), "success");
+                    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                    crate::notify::post(&format!("{name} finished"), &agent_runner::clip(first, 200), Some(chat));
+                }
+                Err(e) => {
+                    notice(format!("Automation \"{name}\" failed: {e:#}"), "error");
+                    crate::notify::post(&format!("{name} failed"), &format!("{e:#}"), Some(chat));
+                }
             }
         });
     });
 }
 
 /// One unattended run; its transcript goes to kite.db (chat `chat`) when it ends.
-fn headless(id: u64, chat: i64, kind: AgentKind, cfg: SessionConfig, prompt: &str) -> anyhow::Result<()> {
+/// Returns the last assistant text.
+fn headless(id: u64, chat: i64, kind: AgentKind, cfg: SessionConfig, prompt: &str) -> anyhow::Result<String> {
     let mut s = kite_agents::start(&kind, cfg)?;
     RUNNING.lock().unwrap().push((id, s.stopper()));
     s.send(prompt)?;
@@ -474,7 +581,7 @@ fn headless(id: u64, chat: i64, kind: AgentKind, cfg: SessionConfig, prompt: &st
     }
     match failed {
         Some(e) => anyhow::bail!(e),
-        None => Ok(()),
+        None => Ok(msgs.iter().rev().find(|m| m["role"] == "assistant").and_then(|m| m["text"].as_str()).unwrap_or("").to_string()),
     }
 }
 
@@ -496,6 +603,26 @@ mod tests {
         assert_eq!(utc_fields(MON), Tm { min: 0, hour: 0, mday: 7, mon: 12, wday: 1 });
         assert_eq!(utc_fields(0), Tm { min: 0, hour: 0, mday: 1, mon: 1, wday: 4 });
         assert_eq!(utc_fields(951_782_400 + 3600 * 13 + 60 * 5), Tm { min: 5, hour: 13, mday: 29, mon: 2, wday: 2 }); // 2000-02-29
+    }
+
+    #[test]
+    fn trigger_hashes_and_firing() {
+        assert_eq!(hash(""), "cbf29ce484222325");
+        assert_eq!(hash("a"), "af63dc4c8601ec8c");
+        let page = Trigger::PageChange { url: "https://a.com".into(), selector: None, login: false };
+        let (fire, h1) = fires(&page, None, "price 10");
+        assert!(!fire, "the first look only records");
+        assert_eq!(fires(&page, Some(&h1), "price 10"), (false, h1.clone()));
+        let (fire, h2) = fires(&page, Some(&h1), "price 9");
+        assert!(fire && h2 != h1);
+        let check = Trigger::Check { prompt: "Is it the weekend?".into() };
+        assert_eq!(fires(&check, None, "Yes."), (true, "yes".into()));
+        assert_eq!(fires(&check, Some("yes"), "yes"), (false, "yes".into()), "fires once per turn to yes");
+        assert_eq!(fires(&check, Some("yes"), "No"), (false, "no".into()));
+        assert_eq!(fires(&check, Some("no"), "**Yes**"), (true, "yes".into()));
+        let saved: Trigger = serde_json::from_value(json!({"kind": "page_change", "url": "https://a.com", "login": true})).unwrap();
+        assert_eq!(saved, Trigger::PageChange { url: "https://a.com".into(), selector: None, login: true });
+        assert!(serde_json::from_value::<Trigger>(json!(false)).is_err(), "false clears");
     }
 
     #[test]

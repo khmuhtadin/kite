@@ -172,6 +172,11 @@ impl Hooks for AppHooks {
                 if s != Status::Working {
                     chat_done(chat);
                 }
+                if matches!(s, Status::Done | Status::Error) {
+                    let title = store_glue::with(|st| st.chat(chat)).map(|r| r.title).unwrap_or_default();
+                    let head = if s == Status::Done { "Subagent finished" } else { "Subagent failed" };
+                    main_thread::run(move || crate::notify::post(head, &title, Some(chat)));
+                }
             }
         }
         main_thread::run(move || {

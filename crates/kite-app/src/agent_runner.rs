@@ -345,7 +345,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
 }
 
 /// Show chat `id`; the chat that was open keeps running.
-fn open_chat(id: i64) {
+pub fn open_chat(id: i64) {
     with(|st| st.panel = true);
     if with(|st| st.chats.contains_key(&id)) != Some(true) {
         load_chat(id);

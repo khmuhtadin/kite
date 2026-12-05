@@ -36,6 +36,8 @@ Categories and defaults:
 - `shell_destructive`, `send`, `pay` (always ask, never remembered). The destructive check also runs on the command with all quotes and backslashes stripped and splits on subshells/substitutions.
 - `kite_settings` (ask): the mutating `kite_*` tools; remembered per tool, for the session only (a "project" answer is kept for the session). `kite_set_write_in_project` is never remembered. Read-only `kite_*` tools are `read`.
 - `browse` (allow; WebFetch and ACP fetch too), `script` (`eval`, ask), `signin` (ask): rules match the site origin of the action's `url` (kite-mcp adds the tab's url), never the element label. Enter / submit in a message, comment, reply, post, tweet or chat field is `send`.
+- `upload` {ref, paths}: files all in the project (none sensitive) are `upload` (ask, remembered per site origin); otherwise `send`. The card lists the paths.
+- `submit_new_site` (ask, remembered per site): a click/press with `submits: true` (kite-mcp: a form's submit button, or Enter in a form's text field) and `new_site: true` (kite-app's approver: kite-store has no visit to the origin before local midnight; it overwrites any `new_site` the agent sent). Pay/Send labels win.
 - `request` (kite-mcp `request`, HTTP with the user's session): GET/HEAD (or no method) is `browse`; any other method is `request` (ask, remembered per site origin + method, e.g. `https://a.com POST`); a non-GET to a path with a word like checkout, pay, payment(s), order(s), purchase or billing is `pay`. `network` is `read`, `web_read` is `browse`. kite-mcp passes `url` and the upper-cased `method` in args.
 - Rules with an empty subject are never made, and stored rules are ignored for actions that are not rememberable. ACP's `kind` in args is only honoured for agents named `acp:<name>`.
 - Paths: `~` expanded, relative to the project (or the command's `cwd`), symlinks resolved by canonicalizing the deepest existing ancestor; a `..` after it means outside.
@@ -50,6 +52,8 @@ pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyh
 pub struct Page<'a> { cdp: &'a dyn Cdp, refs: RefMap }
 // snapshot (Accessibility.getFullAXTree -> compact text tree with refs "e12"), click/type/fill/select/press/
 // scroll/hover/wait/eval/text/screenshot/navigate(with load wait + one retry). Input via Input.dispatch* (trusted).
+// upload(ref, paths): DOM.setFileInputFiles on the ref's file input (itself, its label's control, or the nearest one
+//   around it). submits(ref?, enter) -> bool: the click / Enter would submit a form.
 // net.rs: request(&net::Request) -> Value  // fetch(url, {credentials:"include"}) in the page via Runtime.evaluate:
 //          {status, url, redirected, headers, body (json | text | base64, cut at 100 KB), truncated}
 //          network(seconds, reload) -> Vec<Value> // hooks fetch/XHR in the page (Cdp has no events), returns and
@@ -78,6 +82,7 @@ pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memo
 pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: .., kite: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
 ```
 Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), Kite itself: `kite_status`, `kite_list_providers`, `kite_list_importable`, `kite_open_settings`, `kite_bookmarks`, `kite_history_search` (read) and `kite_add_provider` (no API key argument), `kite_remove_provider`, `kite_import_browser`, `kite_set_write_in_project` (kite_settings). No tool changes the permission mode or rules, or reads API keys.
+`kite_mcp::watch_text(browser, url, selector?, login)`: what automations' page_change trigger hashes (web_read text, or the selector's text fetched from a tab on the site, with the session when `login`).
 payload tools in `net.rs`: `request` {url, method?, headers?, body? (string or JSON), as?: text|json|base64, tab?} runs in `tab`, else a tab already on the url's origin (current first), else a new tab opened on that origin; `network` {seconds? (default 2), reload?, tab?}; `web_read` {url} (ureq GET, no cookies, title + JSON-LD + text from HTML, cut at 50 KB), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Page tools in `src/pages.rs`: `dialog` (kite-perm: browse), `boost_save` (kite-perm: write_config, always asked).
 Panel tools: `show {kind: comparison|products|sources|checklist|table, data}` and `automation_propose {name, prompt, schedule, agent?}` (to the Panel; kite-perm: Read).
@@ -124,6 +129,8 @@ pub struct Orchestra;  // new(hooks, idle); check(parent, n); start(Spec); send(
 // turn until reaped; stop() drops what the old process still sends (generations).
 pub trait Hooks: Send + Sync { fn start(..) -> Result<Box<dyn Session>>; fn approve(&self, chat: i64, a: Action) -> bool;
                                fn approve_edited(..) -> (bool, Option<Value>) /* default: approve */; fn event(&self, chat: i64, e: Option<Event>); }
+// Queue: queue(chat, prompt) -> Option<id> (None: no turn runs), queued(chat), unqueue(chat, id); when a turn ends the
+// oldest goes to Hooks::run_queued(chat, prompt) (default no-op), which starts it as a new turn. stop() drops the queue.
 pub struct Sessions;   // new(hooks); send(chat, kind, cfg, prompt); steer(chat, prompt) -> bool (false: no turn runs);
                        // stop(chat); forget(chat); stop_all(); reap(limit) -> Vec<i64>; working(chat); alive(chat); resume(chat); running()
 ```

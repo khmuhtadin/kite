@@ -9,9 +9,12 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
 - Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.
 - Detects Claude Code, Codex and ACP agents. OpenAI-compatible providers (base URL, model, API key in the Keychain) use a small built-in loop with `read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` and the browser tools.
+- A message sent while the agent works steers it; Queue (⌥↵) runs it after the current turn instead.
+- Automations can have a trigger: a page change (public or with your session) or a yes/no check, polled on the schedule.
+- macOS notifications while Kite is in the background (Settings › General).
 - Chats are saved. Idle agents are stopped after 5 minutes and resume the conversation on the next message.
 - One approval card for every agent, with an option to remember the answer for the session or the project.
-- Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.
+- Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `upload`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.
 - Memory: `memory_search` and `memory_write` MCP tools, stored in SQLite with FTS5.
 - Skills in Claude's `SKILL.md` format under `~/Kite/skills`. The `kite-browser` and `kite` skills are installed on every launch; agents that don't read the folder get a skills index in their first prompt.
 - Agents know Kite: the `kite` skill and `kite_*` MCP tools let them check status, add or remove providers (the API key is pasted by the user in Settings, never in chat), import from other browsers, open Settings and search bookmarks and history. They cannot change the permission mode, rules or keys.
@@ -87,7 +90,9 @@ Kite must be running. The agent sees Kite's real tabs, including sites you are s
 | `write_outside` | writes outside the chat's folder | ask |
 | `shell` | other shell commands | ask |
 | `shell_destructive` | `rm -rf`, `git push --force`, `sudo`, ... | ask |
-| `send` | send, upload, clicking Send, Post, Reply | ask |
+| `send` | send, uploading files from outside the project, clicking Send, Post, Reply | ask |
+| `upload` | uploading files from the project to a site | ask, remembered per site |
+| `submit_new_site` | submitting a form on a site with no visit in your history before today | ask, remembered per site |
 | `kite_settings` | `kite_add_provider`, `kite_import_browser`, ... | ask (remembered for the session at most) |
 | `signin` | sign in, clicking Log in | ask |
 | `pay` | pay, clicking Pay, Buy, Checkout, Place order | ask, can never be remembered |

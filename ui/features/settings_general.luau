@@ -157,6 +157,18 @@ function G.page(): any
 					end,
 				},
 			},
+			K.row {
+				lead = K.iconTile("info"),
+				title = "Notifications",
+				note = "While Kite is in the background: an automation finished, an approval waits, a subagent finished.",
+				control = Toggle {
+					label = "Notifications",
+					on = H.notifications,
+					on_change = function(v: boolean)
+						H.act("set_notifications", v)
+					end,
+				},
+			},
 		},
 		K.label("Appearance"),
 		K.card({

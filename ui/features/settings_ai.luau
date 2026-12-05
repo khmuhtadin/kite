@@ -27,6 +27,12 @@ local draft = {
 	schedule = ui.state("auto_schedule", "daily 08:00"),
 	agent = ui.state("auto_agent", "claude-code"),
 	cwd = ui.state("auto_cwd", nil :: string?),
+	-- "none" | "page_change" | "check"
+	trigger = ui.state("auto_trigger", "none"),
+	url = ui.state("auto_url", ""),
+	selector = ui.state("auto_selector", ""),
+	login = ui.state("auto_login", false),
+	question = ui.state("auto_question", ""),
 }
 
 local function edit(a: any?)
@@ -36,6 +42,24 @@ local function edit(a: any?)
 	draft.schedule:set(if a then a.schedule else "daily 08:00")
 	draft.agent:set(if a then a.agent else "claude-code")
 	draft.cwd:set(if a then a.cwd else nil)
+	local t = if a then a.trigger else nil
+	draft.trigger:set(if t then t.kind else "none")
+	draft.url:set(if t and t.url then t.url else "")
+	draft.selector:set(if t and t.selector then t.selector else "")
+	draft.login:set(if t and t.login then true else false)
+	draft.question:set(if t and t.prompt then t.prompt else "")
+end
+
+-- The trigger to save: a table, or false to clear.
+local function trigger(): any
+	local kind = draft.trigger:peek()
+	if kind == "page_change" then
+		local sel = draft.selector:peek()
+		return { kind = kind, url = draft.url:peek(), selector = if sel == "" then nil else sel, login = draft.login:peek() }
+	elseif kind == "check" then
+		return { kind = kind, prompt = draft.question:peek() }
+	end
+	return false
 end
 
 local function chip(label: string, on: () -> boolean, pick: () -> (), lead: any?): any
@@ -100,6 +124,52 @@ local function editor(): any
 			},
 			ui.column {
 				gap = 7,
+				caption("Run when"),
+				ui.row {
+					gap = 6,
+					flex_wrap = "wrap",
+					chip("Every time", function()
+						return draft.trigger:get() == "none"
+					end, function()
+						draft.trigger:set("none")
+					end),
+					chip("A page changes", function()
+						return draft.trigger:get() == "page_change"
+					end, function()
+						draft.trigger:set("page_change")
+					end),
+					chip("A check says yes", function()
+						return draft.trigger:get() == "check"
+					end, function()
+						draft.trigger:set("check")
+					end),
+				},
+				ui.show(function()
+					return draft.trigger:get() == "page_change"
+				end, function()
+					return ui.column {
+						gap = 8,
+						Field { label = "Page", value = draft.url, placeholder = "https://shop.example.com/item", mono = true },
+						Field { label = "Part of the page (optional)", value = draft.selector, placeholder = "CSS selector, e.g. .price", mono = true },
+						ui.row {
+							gap = 8,
+							items = "center",
+							Toggle { label = "Needs sign-in", on = draft.login, on_change = function(v: boolean)
+								draft.login:set(v)
+							end },
+							ui.text { "Needs sign-in: read with your session, in a tab", color = C.text_muted, text_size = T.type.small.size },
+						},
+					}
+				end),
+				ui.show(function()
+					return draft.trigger:get() == "check"
+				end, function()
+					return Field { label = "Yes/no question", value = draft.question, placeholder = "Is it Friday after 17:00?" }
+				end),
+				ui.text { "With a trigger the schedule is how often Kite checks.", color = C.text_faint, text_size = 11.5 },
+			},
+			ui.column {
+				gap = 7,
 				caption("Agent"),
 				ui.row {
 					gap = 6,
@@ -158,6 +228,7 @@ local function editor(): any
 					schedule = draft.schedule:peek(),
 					agent = draft.agent:peek(),
 					cwd = draft.cwd:peek(),
+					trigger = trigger(),
 				}
 				local id = draft.editing:peek()
 				if id == 0 then
@@ -175,6 +246,9 @@ end
 
 local function statusLine(a: any): string
 	local parts = {}
+	if a.trigger then
+		table.insert(parts, if a.trigger.kind == "check" then "When: " .. (a.trigger.prompt or "") else "When " .. (a.trigger.url or "") .. " changes")
+	end
 	if a.last_status == "running" then
 		table.insert(parts, "Running now")
 	elseif a.last_run then

@@ -259,6 +259,66 @@ fn denied(app: &str, bundle_id: &str, pid: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What an action would open: the element it clicks or presses and the app's focused element and selected items
+/// (their names, values and paths). In the Finder, which hides extensions, also the files a name stands for in the
+/// front window's folder or on the Desktop.
+fn acted_on(pid: i32, finder: bool, tool: &str, args: &Json) -> Vec<String> {
+    let app = mac::El::app(pid);
+    let mut els = Vec::new();
+    if tool == "computer_click" {
+        if let (Ok((x, y)), Ok((_, frame))) = (point(args), front(pid)) {
+            els.extend(cu::to_screen(frame, x, y).and_then(|(sx, sy)| app.at(sx, sy)));
+        }
+    }
+    if let (Some(r), "computer_press") = (args["ref"].as_str(), tool) {
+        els.extend(element(pid, r).ok());
+    }
+    if let Some(focused) = app.el("AXFocusedUIElement") {
+        els.extend(focused.els("AXSelectedChildren"));
+        els.extend(focused.els("AXSelectedRows"));
+        els.push(focused);
+    }
+    // An item's name is often a child's (a row's cell, an icon's text field): two levels down, a few each.
+    let mut names = Vec::new();
+    let mut todo: Vec<(mac::El, usize)> = els.into_iter().map(|e| (e, 0)).collect();
+    while let Some((el, depth)) = todo.pop() {
+        names.extend([el.label(), el.value(), el.string("AXFilename"), el.path("AXURL")]);
+        if depth < 2 && names.len() < 400 {
+            todo.extend(el.children().into_iter().take(12).map(|c| (c, depth + 1)));
+        }
+    }
+    names.retain(|n| !n.trim().is_empty());
+    names.sort();
+    names.dedup();
+    if finder {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let folder = app.front_window().map(|w| w.path("AXDocument")).unwrap_or_default();
+        let mut found = Vec::new();
+        for dir in [folder, format!("{home}/Desktop")].iter().filter(|d| !d.is_empty()) {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let file = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                if names.iter().any(|n| *n == stem || *n == file) {
+                    found.push(path.to_string_lossy().to_string());
+                }
+            }
+        }
+        names.extend(found);
+    }
+    names
+}
+
+/// Refuse an action that would open or run a script, an app or an installer (kite-perm `computer::runs_file`).
+fn check_open(a: &mac::RunningApp, tool: &str, args: &Json) -> anyhow::Result<()> {
+    let finder = a.bundle_id.eq_ignore_ascii_case("com.apple.finder");
+    let names = if kite_perm::computer::opens(tool, args) { acted_on(a.pid, finder, tool, args) } else { Vec::new() };
+    match kite_perm::computer::runs_file(tool, &a.bundle_id, args, &names) {
+        Some(why) => anyhow::bail!(why),
+        None => Ok(()),
+    }
+}
+
 /// The running app named `app` (name or bundle id), when agents may control it.
 fn find(app: &str) -> anyhow::Result<mac::RunningApp> {
     let a = mac::running_apps()
@@ -333,6 +393,9 @@ impl cu::Computer for KiteComputer {
             if tool == "computer_open_app" {
                 let (bundle_id, name) = (args["bundle_id"].as_str(), args["name"].as_str());
                 anyhow::ensure!(bundle_id.is_some() || name.is_some(), "give the app's name or bundle_id");
+                if let Some(why) = kite_perm::computer::runs_file(tool, "", args, &[]) {
+                    anyhow::bail!(why);
+                }
                 let running = mac::running_apps().into_iter().find(|a| {
                     bundle_id.is_some_and(|b| a.bundle_id.eq_ignore_ascii_case(b)) || name.is_some_and(|n| a.name.eq_ignore_ascii_case(n))
                 });
@@ -350,6 +413,7 @@ impl cu::Computer for KiteComputer {
                 return Ok(Target { app, bundle_id: bundle, label: String::new(), pid: 0, preview: None });
             }
             let a = find(str_arg(args, "app")?)?;
+            check_open(&a, tool, args)?;
             let (label, around) = match (args["ref"].as_str(), tool) {
                 (Some(r), "computer_press" | "computer_type" | "computer_scroll") => {
                     let el = element(a.pid, r)?;
@@ -397,6 +461,8 @@ impl cu::Computer for KiteComputer {
             if let (Some(r), true) = (args["ref"].as_str(), matches!(tool, "computer_press" | "computer_type" | "computer_scroll")) {
                 anyhow::ensure!(element(a.pid, r)?.name() == label, "{r} is no longer {label:?}; take a new snapshot");
             }
+            // Again right before acting: the selection may have changed since the card.
+            check_open(&a, tool, args)?;
             anyhow::ensure!(go_on(), "stopped by the user");
             acting(chat, &a, format!("{} {}", tool.trim_start_matches("computer_"), label).trim().to_string());
             let out = run_tool(&a, tool, args, &go_on);

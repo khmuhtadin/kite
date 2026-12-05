@@ -113,3 +113,68 @@ fn card_names_the_app_and_the_target() {
     let menu = describe(&act("computer_menu", json!({"app": "TextEdit", "bundle_id": "com.apple.TextEdit", "path": ["File", "Save…"]})));
     assert!(menu.rows.contains(&("Menu".into(), "File › Save…".into())));
 }
+
+#[test]
+fn opening_scripts_and_apps_is_refused() {
+    use kite_perm::computer::{denied, opens, runnable, runs_file};
+    let none: Vec<String> = Vec::new();
+    for (bundle, name) in [("com.apple.ScriptEditor2", "Script Editor"), ("com.apple.Automator", "Automator"), ("com.apple.shortcuts", "Shortcuts"), ("x.y", "Folder Actions Setup")] {
+        assert!(denied(bundle, name, &none), "{name}");
+    }
+    for f in ["run.command", "install.SH", "x.tool", "Evil.app", "Evil.app/", "a.scpt", "a.workflow", "Shell.terminal", "Setup.pkg", "/tmp/a b/x.command"] {
+        assert!(runnable(f), "{f}");
+    }
+    for f in ["notes.txt", "Documents", "photo.jpg", "", "report.pdf", "/no/such/file"] {
+        assert!(!runnable(f), "{f}");
+    }
+    // An executable file without an extension.
+    let dir = std::env::temp_dir().join(format!("kite-perm-exec-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("payload");
+    std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(runnable(exe.to_str().unwrap()));
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!runnable(exe.to_str().unwrap()));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // What opens: a double click, a press, Return / Enter / ⌘O / ⌘↓ (or a typed line break), an Open menu item.
+    assert!(opens("computer_click", &json!({"x": 1, "y": 2, "double": true})));
+    assert!(!opens("computer_click", &json!({"x": 1, "y": 2})));
+    assert!(opens("computer_press", &json!({"ref": "c3"})));
+    for k in ["return", "Enter", "cmd+o", "cmd+down", "tab return"] {
+        assert!(opens("computer_key", &json!({"keys": k})), "{k}");
+    }
+    assert!(!opens("computer_key", &json!({"keys": "cmd+c"})));
+    assert!(opens("computer_type", &json!({"text": "x.command\n"})));
+    assert!(!opens("computer_type", &json!({"text": "hello"})));
+    assert!(opens("computer_menu", &json!({"path": ["File", "Open"]})));
+    assert!(opens("computer_menu", &json!({"path": ["File", "Open With", "Terminal"]})));
+    assert!(!opens("computer_menu", &json!({"path": ["Edit", "Copy"]})));
+    assert!(!opens("computer_scroll", &json!({})));
+
+    let finder = "com.apple.finder";
+    let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // Finder: double click, Return, ⌘O on a script or an app.
+    assert!(runs_file("computer_click", finder, &json!({"x": 1, "y": 1, "double": true}), &names(&["run.command"])).is_some());
+    assert!(runs_file("computer_key", finder, &json!({"keys": "return"}), &names(&["", "/Users/a/Downloads/Installer.app"])).is_some());
+    assert!(runs_file("computer_key", finder, &json!({"keys": "cmd+o"}), &names(&["deploy.sh"])).is_some());
+    assert!(runs_file("computer_menu", finder, &json!({"path": ["File", "Open"]}), &names(&["x.workflow"])).is_some());
+    // Finder, but nothing Kite can name: refused; a folder or a document: allowed.
+    assert!(runs_file("computer_click", finder, &json!({"x": 1, "y": 1, "double": true}), &none).is_some());
+    assert!(runs_file("computer_click", finder, &json!({"x": 1, "y": 1, "double": true}), &names(&["Documents"])).is_none());
+    assert!(runs_file("computer_key", finder, &json!({"keys": "return"}), &names(&["notes.txt"])).is_none());
+    // Not an opening gesture, or another app with nothing runnable: allowed.
+    assert!(runs_file("computer_click", finder, &json!({"x": 1, "y": 1}), &names(&["run.command"])).is_none());
+    assert!(runs_file("computer_key", "com.apple.mail", &json!({"keys": "return"}), &none).is_none());
+    // Another app opening a script (a Mail attachment): refused.
+    assert!(runs_file("computer_press", "com.apple.mail", &json!({"ref": "c9"}), &names(&["invoice.command"])).is_some());
+    // open_app takes names and bundle ids only.
+    for args in [json!({"name": "/tmp/x.command"}), json!({"name": "~/Downloads/Evil"}), json!({"name": "x.command"}), json!({"bundle_id": "/Applications/Utilities/Terminal.app"})] {
+        assert!(runs_file("computer_open_app", "", &args, &none).is_some(), "{args}");
+    }
+    assert!(runs_file("computer_open_app", "", &json!({"name": "Mail"}), &none).is_none());
+    assert!(runs_file("computer_open_app", "", &json!({"name": "Mail.app"}), &none).is_none());
+    assert!(runs_file("computer_open_app", "", &json!({"bundle_id": "com.apple.mail"}), &none).is_none());
+}

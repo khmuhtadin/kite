@@ -4,7 +4,7 @@ use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -29,9 +29,11 @@ pub trait Browser: Send + Sync {
     fn close(&self, tab: TabId) -> anyhow::Result<()>;
 }
 
-/// Blocks until the user answers.
+/// Blocks until the user answers. `chat` is the Kite chat the calling agent belongs to (`?chat=<id>` on
+/// its MCP url); the app takes that chat's folder as the action's project_root. None: an outside agent
+/// (`kite mcp`), which has no project.
 pub trait Approver: Send + Sync {
-    fn approve(&self, a: kite_perm::Action) -> bool;
+    fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool;
 }
 
 /// The user's long-term memory (kite-store's FTS5 notes), for `memory_search` / `memory_write`.
@@ -72,8 +74,9 @@ impl Server {
         Server { browser, approver, memory, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
     }
 
-    /// Handle one JSON-RPC message. Returns the response, or None for notifications and responses.
-    pub fn handle(&self, msg: &Value) -> Option<Value> {
+    /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for
+    /// notifications and responses.
+    pub fn handle(&self, msg: &Value, chat: Option<&str>) -> Option<Value> {
         let method = msg["method"].as_str()?;
         let id = msg.get("id")?.clone();
         let params = &msg["params"];
@@ -95,7 +98,7 @@ impl Server {
                 None => Err((-32602, "missing tool name".to_string())),
                 Some(name) => {
                     let args = if params["arguments"].is_object() { params["arguments"].clone() } else { json!({}) };
-                    Ok(match self.call_tool(name, args) {
+                    Ok(match self.call_tool(name, args, chat) {
                         Ok(content) => json!({"content": content}),
                         Err(e) => json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true}),
                     })
@@ -109,9 +112,9 @@ impl Server {
         })
     }
 
-    fn handle_text(&self, body: &str) -> Option<Value> {
+    fn handle_text(&self, body: &str, chat: Option<&str>) -> Option<Value> {
         match serde_json::from_str::<Value>(body) {
-            Ok(msg) => self.handle(&msg),
+            Ok(msg) => self.handle(&msg, chat),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}})),
         }
     }
@@ -140,7 +143,7 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
         }
         let (server, output) = (server.clone(), output.clone());
         std::thread::spawn(move || {
-            if let Some(resp) = server.handle_text(&line) {
+            if let Some(resp) = server.handle_text(&line, None) {
                 let mut out = output.lock().unwrap();
                 let _ = writeln!(out, "{resp}");
                 let _ = out.flush();
@@ -150,15 +153,18 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
     Ok(())
 }
 
-/// Streamable HTTP: POST /mcp with `Authorization: Bearer <token>`, JSON responses.
-pub fn serve_http(addr: SocketAddr, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
-    let http = tiny_http::Server::http(addr).map_err(|e| anyhow::anyhow!("listen on {addr}: {e}"))?;
+/// Streamable HTTP on an already bound listener: POST /mcp with `Authorization: Bearer <token>`, JSON
+/// responses. `/mcp?chat=<id>` tells the Approver which chat the agent works for.
+pub fn serve_http(listener: TcpListener, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
+    let http = tiny_http::Server::from_listener(listener, None).map_err(|e| anyhow::anyhow!("mcp http server: {e}"))?;
     let server = Arc::new(Server::new(b, ap, mem));
     let auth = format!("Bearer {token}");
     for mut req in http.incoming_requests() {
         let (server, auth) = (server.clone(), auth.clone());
         std::thread::spawn(move || {
-            let status = if req.url().split('?').next() != Some("/mcp") {
+            let (path, query) = req.url().split_once('?').unwrap_or((req.url(), ""));
+            let chat = query.split('&').find_map(|kv| kv.strip_prefix("chat=")).map(str::to_string);
+            let status = if path != "/mcp" {
                 404
             } else if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
                 401
@@ -168,7 +174,7 @@ pub fn serve_http(addr: SocketAddr, token: String, b: Arc<dyn Browser>, ap: Arc<
                 let mut body = String::new();
                 if req.as_reader().read_to_string(&mut body).is_err() {
                     400
-                } else if let Some(resp) = server.handle_text(&body) {
+                } else if let Some(resp) = server.handle_text(&body, chat.as_deref()) {
                     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
                     let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header));
                     return;

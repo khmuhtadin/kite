@@ -17,6 +17,10 @@ pub trait Hooks: Send + Sync {
     fn start(&self, kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
     /// Blocks until allowed or denied.
     fn approve(&self, chat: i64, action: kite_perm::Action) -> bool;
+    /// `approve`, with the user's edited input (see `Session::respond_edited`).
+    fn approve_edited(&self, chat: i64, action: kite_perm::Action) -> (bool, Option<serde_json::Value>) {
+        (self.approve(chat, action), None)
+    }
     /// An event of the chat's turn (never `Permission`). None: the process ended. The turn ends at `Done` or None.
     fn event(&self, chat: i64, event: Option<Event>);
 }
@@ -205,8 +209,8 @@ impl Sessions {
         loop {
             match s.next_event() {
                 Some(Event::Permission { id, action }) => {
-                    let allow = self.hooks.approve(chat, action);
-                    if let Err(e) = s.respond(&id, allow) {
+                    let (allow, input) = self.hooks.approve_edited(chat, action);
+                    if let Err(e) = s.respond_edited(&id, allow, input) {
                         eprintln!("kite: chat {chat}: respond {id}: {e:#}");
                     }
                 }

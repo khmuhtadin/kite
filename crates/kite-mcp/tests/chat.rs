@@ -89,3 +89,26 @@ fn kite_tools_never_touch_keys_or_permission_mode() {
         assert!(!text.contains("permission_mode") && !text.contains("\"rules\""), "{t}");
     }
 }
+/// Approves with the user's edit: the content they typed on the card.
+struct Editor;
+
+impl kite_mcp::Approver for Editor {
+    fn approve(&self, _: Option<&str>, _: kite_perm::Action) -> bool {
+        true
+    }
+    fn approve_edit(&self, _: Option<&str>, a: kite_perm::Action) -> Option<Value> {
+        let mut args = a.args;
+        args["content"] = json!("edited");
+        Some(args)
+    }
+}
+
+#[test]
+fn approve_returns_the_edited_input() {
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Editor), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "approve",
+        "arguments": {"tool_name": "Write", "input": {"file_path": "a.txt", "content": "original"}}}});
+    let resp = server.handle(&msg, None).unwrap();
+    let v: Value = serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v, json!({"behavior": "allow", "updatedInput": {"file_path": "a.txt", "content": "edited"}}));
+}

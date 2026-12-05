@@ -22,6 +22,8 @@ kite-perm = { path = "../kite-perm" }
 kite-agents = { path = "../kite-agents" }
 kite-store = { path = "../kite-store" }
 security-framework = "3"
+base64 = "0.22"
+block2 = "0.6.2"
 cef = { version = "=158.0.0", default-features = false }
 zgx = "0.2.0"
 zgx-desktop = "0.2.0"

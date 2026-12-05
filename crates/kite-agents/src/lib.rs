@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 mod acp;
+pub mod bin;
 mod claude;
 mod codex;
 mod detect;
@@ -75,6 +76,12 @@ pub trait Session: Send {
     /// Blocking. None when the agent process (or loop) ended.
     fn next_event(&mut self) -> Option<Event>;
     fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()>;
+    /// Allow with the user's edited input (Kite runs the tool itself: the OpenAI loop, ACP fs writes).
+    /// Agents that run their own tools ignore `input`; Kite marks rows editable only where it is used.
+    fn respond_edited(&mut self, permission_id: &str, allow: bool, input: Option<Value>) -> anyhow::Result<()> {
+        let _ = input;
+        self.respond(permission_id, allow)
+    }
     fn stop(&mut self);
     /// Stops the session from another thread while `next_event` blocks.
     fn stopper(&self) -> Box<dyn Fn() + Send>;

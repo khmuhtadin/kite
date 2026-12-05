@@ -12,11 +12,12 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 const MAX_ROUNDS: usize = 50;
 const MAX_OUTPUT: usize = 50_000;
-const BUILTIN: [&str; 6] = ["read_file", "write_file", "edit_file", "list", "grep", "bash"];
+const BUILTIN: [&str; 7] = ["read_file", "write_file", "edit_file", "delete_file", "list", "grep", "bash"];
 
 enum Cmd {
     Prompt(String),
-    Respond(String, bool),
+    /// Permission id, allow, the user's edited input.
+    Respond(String, bool, Option<Value>),
     Stop,
 }
 
@@ -70,7 +71,11 @@ impl Session for OpenAiSession {
     }
 
     fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()> {
-        self.cmds.send(Cmd::Respond(permission_id.into(), allow)).map_err(|_| anyhow::anyhow!("agent loop ended"))
+        self.respond_edited(permission_id, allow, None)
+    }
+
+    fn respond_edited(&mut self, permission_id: &str, allow: bool, input: Option<Value>) -> anyhow::Result<()> {
+        self.cmds.send(Cmd::Respond(permission_id.into(), allow, input)).map_err(|_| anyhow::anyhow!("agent loop ended"))
     }
 
     fn stop(&mut self) {
@@ -194,7 +199,8 @@ impl Loop {
                 let input: Value = serde_json::from_str(&args).unwrap_or(json!({}));
                 self.emit(Event::ToolCall { id: id.clone(), name: name.clone(), input: input.clone() });
                 self.emit(Event::Permission { id: id.clone(), action: action("openai", &name, input.clone(), &self.cfg) });
-                let Some(allow) = self.wait_respond(&id) else { return false };
+                let Some((allow, edited)) = self.wait_respond(&id) else { return false };
+                let input = edited.unwrap_or(input);
                 let (mut output, is_error) = if allow { self.run_tool(&name, &input) } else { ("denied by user".into(), true) };
                 truncate(&mut output);
                 self.emit(Event::ToolResult { id: id.clone(), output: output.clone(), is_error });
@@ -206,10 +212,10 @@ impl Loop {
     }
 
     /// None when stopped. Prompts sent meanwhile run after this turn.
-    fn wait_respond(&mut self, id: &str) -> Option<bool> {
+    fn wait_respond(&mut self, id: &str) -> Option<(bool, Option<Value>)> {
         loop {
             match self.cmds.recv() {
-                Ok(Cmd::Respond(i, allow)) if i == id => return Some(allow),
+                Ok(Cmd::Respond(i, allow, input)) if i == id => return Some((allow, input)),
                 Ok(Cmd::Respond(..)) => {}
                 Ok(Cmd::Prompt(p)) => self.queued.push_back(p),
                 Ok(Cmd::Stop) | Err(_) => return None,
@@ -289,6 +295,7 @@ pub fn builtin_tools() -> Vec<Value> {
             json!({"path": s, "old_string": s, "new_string": s}),
             &["path", "old_string", "new_string"],
         ),
+        f("delete_file", "Delete a file or folder (it goes to Kite's Bin for 30 days).", json!({"path": s}), &["path"]),
         f("list", "List a directory (default: project folder).", json!({"path": s}), &[]),
         f("grep", "Search files for a regex (grep -rnE).", json!({"pattern": s, "path": s}), &["pattern"]),
         f("bash", "Run a shell command in the project folder.", json!({"command": s}), &["command"]),
@@ -323,6 +330,10 @@ pub fn builtin(cwd: &Path, name: &str, a: &Value) -> Result<String, String> {
             }
             std::fs::write(&p, s.replacen(old, a["new_string"].as_str().unwrap_or(""), 1)).map_err(e)?;
             Ok(format!("edited {}", p.display()))
+        }
+        "delete_file" => {
+            let dest = crate::bin::move_to_bin(&crate::bin::root(), &resolve(cwd, &a["path"])).map_err(|e| e.to_string())?;
+            Ok(format!("moved to Kite's Bin: {}", dest.display()))
         }
         "list" => {
             let mut names: Vec<String> = std::fs::read_dir(resolve(cwd, &a["path"]))

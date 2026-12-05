@@ -6,7 +6,8 @@
 //! the chat's profile (kite-mcp `open` / `request`). Private tabs are apart
 //! from all of this (private.rs).
 //!
-//! `profiles.json`: { profiles: [{id, name, color}], chats: {"<chat id>": "<profile id>"} }.
+//! `profiles.json`: { profiles: [{id, name, color}], chats: {"<chat id>": "<profile id>"},
+//! spaces: {"<space id>": "<profile id>"} } (`spaces`: the profile new tabs of that space open in).
 //! The session keeps each tab's profile (tabs.rs). A deleted profile's tabs
 //! close; its folder goes at the next launch (CEF holds it open until then).
 //! Publishes `kite.profiles`: [{id, name, color}], `default` first.
@@ -38,11 +39,18 @@ pub struct Profiles {
     pub profiles: Vec<Profile>,
     /// Chats not in `default`.
     pub chats: BTreeMap<i64, String>,
+    /// Spaces whose new tabs open in a profile other than `default` (the sidebar's profile switcher).
+    #[serde(default)]
+    pub spaces: BTreeMap<u64, String>,
 }
 
 impl Default for Profiles {
     fn default() -> Self {
-        Self { profiles: vec![Profile { id: DEFAULT.into(), name: "Default".into(), color: "gray".into() }], chats: BTreeMap::new() }
+        Self {
+            profiles: vec![Profile { id: DEFAULT.into(), name: "Default".into(), color: "gray".into() }],
+            chats: BTreeMap::new(),
+            spaces: BTreeMap::new(),
+        }
     }
 }
 
@@ -109,11 +117,25 @@ impl Profiles {
         }
         self.profiles.retain(|p| p.id != id);
         self.chats.retain(|_, p| p != id);
+        self.spaces.retain(|_, p| p != id);
         true
     }
 
     pub fn chat(&self, chat: i64) -> &str {
         self.chats.get(&chat).map_or(DEFAULT, String::as_str)
+    }
+
+    /// The profile new tabs of `space` open in.
+    pub fn space(&self, space: u64) -> &str {
+        self.spaces.get(&space).map_or(DEFAULT, String::as_str)
+    }
+
+    pub fn set_space(&mut self, space: u64, profile: &str) {
+        if profile == DEFAULT || !self.exists(profile) {
+            self.spaces.remove(&space);
+        } else {
+            self.spaces.insert(space, profile.into());
+        }
     }
 
     pub fn set_chat(&mut self, chat: i64, profile: &str) {
@@ -202,6 +224,15 @@ pub fn install(host: &ScriptHost) {
 
 fn publish() {
     crate::pages::publish("kite.profiles", json!(list()));
+    let spaces: BTreeMap<String, String> =
+        STATE.lock().unwrap().saved.spaces.iter().map(|(s, p)| (s.to_string(), p.clone())).collect();
+    crate::pages::publish("kite.space_profiles", json!(spaces));
+}
+
+/// The profile a new tab opens in: the current space's (main thread).
+pub fn for_new_tab() -> String {
+    let space = tabs::with(|t| t.model.space).unwrap_or(0);
+    STATE.lock().unwrap().saved.space(space).to_string()
 }
 
 /// Any thread.
@@ -314,7 +345,8 @@ pub fn open(profile: &str, url: &str) {
     tabs::with(|t| t.open(id, url));
 }
 
-pub const ACTIONS: &[&str] = &["new_profile", "edit_profile", "delete_profile", "new_tab_in_profile", "set_chat_profile"];
+pub const ACTIONS: &[&str] =
+    &["new_profile", "edit_profile", "delete_profile", "new_tab_in_profile", "set_chat_profile", "set_space_profile"];
 
 /// contract.luau "Profiles".
 pub fn invoke(name: &str, a: &Json) {
@@ -369,6 +401,15 @@ pub fn invoke(name: &str, a: &Json) {
             let profile = a.as_str().or(s("profile")).unwrap_or(DEFAULT).to_string();
             let url = s("url").map(tabs::fix_url).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
             open(&profile, &url);
+        }
+        "set_space_profile" => {
+            let Some(profile) = a.as_str() else { return };
+            let Some(space) = tabs::with(|t| t.model.space) else { return };
+            let mut st = STATE.lock().unwrap();
+            st.saved.set_space(space, profile);
+            save(&st.saved);
+            drop(st);
+            publish();
         }
         "set_chat_profile" => {
             let Some(profile) = a.as_str() else { return };
@@ -442,6 +483,21 @@ mod tests {
         assert!(p.delete("work"));
         assert_eq!(p.chat(1), DEFAULT, "a deleted profile's chats go to default");
         assert!(!p.exists("work"));
+    }
+
+    #[test]
+    fn spaces_pick_the_profile_of_new_tabs() {
+        let mut p = Profiles::default();
+        let work = p.create("Work", "blue", |_| false);
+        assert_eq!(p.space(1), DEFAULT);
+        p.set_space(1, &work);
+        p.set_space(2, "nope");
+        assert_eq!((p.space(1), p.space(2)), ("work", DEFAULT));
+        // An older profiles.json has no `spaces`.
+        let old: Profiles = serde_json::from_str(r#"{"profiles": [{"id": "default", "name": "Default", "color": "gray"}], "chats": {}}"#).unwrap();
+        assert!(old.spaces.is_empty());
+        p.delete(&work);
+        assert_eq!(p.space(1), DEFAULT, "a deleted profile's spaces go back to default");
     }
 
     #[test]

@@ -4,7 +4,10 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 
 ## Features
 
-- Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload.
+- Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload. Drag the sidebar's right edge to resize it (200 to 480 points, kept; a double click resets it).
+- Pinned tabs as a grid of favicons with the page's unread count ("(12) Inbox"); pin from a tab's menu or by dragging a tab onto the grid. Bookmarks in the sidebar (⌘D or the omnibox's star), with folders, drag to reorder, and site favicons.
+- The sidebar's foot picks the profile new tabs of the current space open in.
+- The strip's sliders button: copy link, share, a screenshot of the page (to Downloads), reader mode, extensions, Developer tools, and the site's security and permissions (camera, microphone, location, notifications) with reset.
 - Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
 - Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
 - Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.
@@ -196,7 +199,7 @@ kite-app ──> kite-agents ──> kite-perm
 ## Known limitations
 
 - No Widevine, so DRM video (Netflix, Spotify web, ...) does not play.
-- Chrome extensions are not supported yet. There is no ad blocker.
+- Chrome extensions are partial. CEF 158 has no extension API (`CefRequestContext::LoadExtension` went with the Alloy runtime), so Kite loads unpacked extensions from `Kite/Extensions/` with Chromium's `--load-extension` at launch, into the Default profile only; changes apply after a restart. Kite's tabs are Alloy-style views, which Chrome's extension UI does not serve: an extension's popup opens as a page over the tab, and `chrome.tabs` may not see Kite's tabs. Extensions imported from other browsers are copied from their `Extensions/` folders.
 - With ad-hoc signing (the default), macOS asks once per build whether Kite may read its "Kite Safe Storage" keychain item. Click Always Allow. With a real `SIGN_ID` it asks at most once.
 - Builds are not notarized and there is no auto-update.
 - Only one Kite can run at a time.

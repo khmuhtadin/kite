@@ -15,6 +15,7 @@ local Timeline = require("@self/timeline")
 local Projects = require("@self/projects")
 local Page = require("@self/pagecard")
 local Settings = require("./settings")
+local Computer = require("./computer")
 
 local S, M = T.size, T.motion
 local Panel = {}
@@ -66,6 +67,7 @@ function Panel.content(): any
 				Timeline.view(),
 				Messages.view(),
 				Page.summary(),
+				Computer.panel(),
 				Approval.view(),
 				Composer.view(),
 			}

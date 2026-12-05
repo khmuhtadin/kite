@@ -1908,5 +1908,6 @@ return function(H: any): { [string]: any }
 			end)
 		end
 	end
+	require("./mock_computer")(H, mock)
 	return mock
 end

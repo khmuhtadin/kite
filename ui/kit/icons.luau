@@ -90,6 +90,8 @@ local PATHS = {
 	compass = svg('<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'),
 	activity = svg('<path d="M3 12h4l3-7 4 14 3-7h4"/>'),
 	sparkle = svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'),
+	pointer = svg('<path d="M5 3.5l6.2 16 2.2-6.6 6.6-2.2z"/>'),
+	monitor = svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/>'),
 }
 
 local M = {}

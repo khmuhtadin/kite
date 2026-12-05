@@ -34,7 +34,7 @@ fn provider_list() -> Value {
 }
 
 /// `kite.open_settings`: the UI opens Settings on `section` (and the provider, if any). A new id each time.
-fn open_settings(section: &str, provider: Option<String>) {
+pub(crate) fn open_settings(section: &str, provider: Option<String>) {
     let section = section.to_string();
     main_thread::run(move || {
         let id = OPENED.fetch_add(1, Ordering::Relaxed);

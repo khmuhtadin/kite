@@ -38,8 +38,8 @@ pub type TabId = u64;
 
 pub const NEW_TAB_URL: &str = "https://www.google.com/";
 const SEARCH_URL: &str = "https://www.google.com/search?q=";
-/// The page background before content paints (matches tokens.luau `bg.page`).
-const PAGE_BACKGROUND: u32 = 0xFF_19_14_11;
+/// The background of a page that sets none (Chromium's white: dark text on Kite's dark color was unreadable).
+const PAGE_BACKGROUND: u32 = 0xFF_FF_FF_FF;
 
 pub static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 /// Browsers created and not yet destroyed (quit waits for zero).
@@ -520,16 +520,7 @@ impl Tabs {
         };
         let handle = browser.host().unwrap().window_handle() as *mut NSView;
         let view = unsafe { Retained::retain(handle) }.expect("browser view");
-        // Every margin flexible too: split panes keep their shares as the
-        // container resizes (a full-size view has no margins to grow).
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable
-                | NSAutoresizingMaskOptions::ViewMinXMargin
-                | NSAutoresizingMaskOptions::ViewMaxXMargin
-                | NSAutoresizingMaskOptions::ViewMinYMargin
-                | NSAutoresizingMaskOptions::ViewMaxYMargin,
-        );
+        view.setAutoresizingMask(FULL_SIZE);
         view.setFrame(bounds);
         let devtools = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id)))?;
         Some(Live { browser, view, _devtools: devtools })
@@ -605,12 +596,12 @@ impl Tabs {
                 None => bounds,
             };
             let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active);
-            show(live, frame, shown, shown || crate::activity::casting(tab.id));
+            show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
             let (x, y) = PEEK_INSET;
             let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
-            show(live, frame, !covered, !covered);
+            show(live, frame, !covered, !covered, false);
         }
     }
 
@@ -951,9 +942,20 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
+/// A page's view follows the container's size (its margins stay as they are: a view made while the container
+/// was still empty would otherwise grow to a third of it, centered).
+const FULL_SIZE: NSAutoresizingMaskOptions =
+    NSAutoresizingMaskOptions::ViewWidthSizable.union(NSAutoresizingMaskOptions::ViewHeightSizable);
+
 /// Place a browser's view and tell CEF whether it shows.
 /// `drawing`: the page keeps rendering (a screencast needs it) even when not `shown`.
-fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool) {
+/// `pane`: a split pane, whose margins grow too so the panes keep their shares as the container resizes.
+fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool, pane: bool) {
+    let flexible = NSAutoresizingMaskOptions::ViewMinXMargin
+        | NSAutoresizingMaskOptions::ViewMaxXMargin
+        | NSAutoresizingMaskOptions::ViewMinYMargin
+        | NSAutoresizingMaskOptions::ViewMaxYMargin;
+    live.view.setAutoresizingMask(if pane { FULL_SIZE | flexible } else { FULL_SIZE });
     live.view.setFrame(frame);
     live.view.setHidden(!shown);
     live.browser.host().unwrap().was_hidden(!drawing as i32);

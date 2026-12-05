@@ -58,7 +58,7 @@ pub fn run(kind: &str, text: &str) {
         text.replace("</selection", "</ selection")
     );
     let shown = format!("{ask}:\n\n“{}”", agent_runner::clip(&text, 600));
-    let chip = json!({"kind": "selection", "title": agent_runner::clip(text.lines().next().unwrap_or(""), 60)});
+    let chip = json!({"kind": "selection", "title": "Selected text"});
     let Some(chat) = agent_runner::local_chat(&format!("{ask}: {}", text.lines().next().unwrap_or("")), shown, chip) else { return };
     std::thread::spawn(move || {
         let reply = page_summary::one_shot(agent, &prompt);

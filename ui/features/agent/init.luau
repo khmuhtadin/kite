@@ -29,6 +29,15 @@ function Panel.commands()
 	ui.command { id = "stop_agent", title = "Stop Agent", menu = "View", key = "cmd+.", run = function()
 		H.act("stop_agent")
 	end }
+	ui.command { id = "take_over", title = "Take Over From Agent", menu = "View", run = function()
+		H.act("take_over")
+	end }
+	ui.command { id = "hand_back", title = "Hand Back to Agent", menu = "View", run = function()
+		H.act("hand_back", nil)
+	end }
+	ui.command { id = "summarize_page", title = "Summarize Page", menu = "View", run = function()
+		H.act("summarize_page")
+	end }
 	ui.command { id = "settings", title = "Settings…", menu = "App", key = "cmd+,", run = function()
 		Settings.open:set(true)
 	end }

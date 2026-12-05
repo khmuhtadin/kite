@@ -59,10 +59,12 @@ pub trait Browser: Send + Sync {            // implemented by kite-app on CEF ta
 }
 pub trait Approver: Send + Sync { fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool; } // blocks until user answers; chat from `?chat=<id>`
 pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<(String, String)>>; fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>; }
+pub trait Panel: Send + Sync { fn show(&self, chat: Option<&str>, kind: &str, data: Value) -> anyhow::Result<()>; fn propose_automation(&self, chat: Option<&str>, spec: Value) -> anyhow::Result<String>; }
+pub fn set_panel(p: Arc<dyn Panel>);   // once, by the app; `show` / `automation_propose` fail without it
 pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()>;
 pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
 ```
-Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), `show {kind: comparison|products|sources|checklist|table, data}` and `automation_propose {name, prompt, schedule, agent?}` (to the Panel; kite-perm: Read), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 
@@ -72,7 +74,10 @@ pub enum AgentKind { ClaudeCode, Codex, Acp { name: String, command: Vec<String>
 pub struct Installed { pub kind: AgentKind, pub path: PathBuf, pub version: String, pub signed_in: Option<bool> }
 pub fn detect() -> Vec<Installed>;
 pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String>,
-                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf, pub full_access: bool }  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
+                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf, pub full_access: bool,
+                          pub mcp_servers: Vec<McpServer> }
+pub struct McpServer { pub name: String, pub command: Vec<String>, pub url: String, pub env: Vec<(String, String)> } // user's; stdio when command non-empty
+pub type Sender = Box<dyn Fn(&str) -> anyhow::Result<()> + Send>;  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
 pub fn codex_models() -> anyhow::Result<Vec<String>>;   // codex app-server model/list, default first
 pub enum Event { Text(String), Thinking(String), ToolCall { id, name, input: Value }, ToolResult { id, output: String, is_error: bool },
                  Permission { id: String, action: kite_perm::Action }, Done { cost_usd: Option<f64> }, Error(String) }
@@ -83,6 +88,8 @@ pub trait Session: Send {
   fn stop(&mut self);
   fn stopper(&self) -> Box<dyn Fn() + Send>;           // stop from another thread while next_event blocks
   fn resume_id(&self) -> Option<String> { None }      // Claude session id, Codex thread id
+  fn sender(&self) -> Sender;   // prompts from any thread; mid-turn they steer: Claude stdin user message, Codex turn/steer
+                                // (expectedTurnId), ACP session/cancel + session/prompt (extra Done), OpenAI loop before its next round
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 ```
@@ -91,6 +98,7 @@ Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`
 - Claude: `claude -p --permission-mode default --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <session_dir>/claude-mcp.json (0600, deleted on stop) --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
 - Codex: `codex app-server` JSON-RPC (initialize, thread/start with cwd + mcp server config, turn/start); approval requests → Event::Permission.
 - ACP (agent name `acp:<name>` in actions; terminal/create classified with its `cwd` and `env`): `session/new {cwd, mcpServers}`, `session/prompt`, `session/request_permission` → Event::Permission; implement client `fs/read_text_file`, `fs/write_text_file` (each through kite-perm) and `terminal/*`.
+- User MCP servers: Claude `--mcp-config` (merged with kite), Codex `config.mcp_servers.<name>` (its approvals: elicitation as `mcp__<server>`), ACP `mcpServers`, OpenAI loop connects itself (stdio or HTTP; tools `<server>__<tool>`, approvals as `mcp__<server>__<tool>`). kite-perm: unknown tool → Shell/Ask, remembered per tool name.
 - OpenAi: minimal loop on `/v1/chat/completions` with streaming + tools (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` rooted at cwd, plus browser tools fetched from the MCP server via `tools/list` / `tools/call`), max 50 rounds; each tool call emits Event::Permission when kite-perm says Ask.
 
 ## kite-store (rusqlite, bundled)

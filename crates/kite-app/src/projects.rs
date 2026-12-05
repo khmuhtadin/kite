@@ -4,7 +4,7 @@
 use crate::{agent_runner, store_glue};
 use anyhow::Context;
 use serde_json::{json, Value as Json};
-use std::{path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 use zgx_script::ScriptHost;
 
 /// The open project (new chats join it).
@@ -145,4 +145,23 @@ pub fn publish() {
         })
         .collect();
     agent_runner::set_shared("kite.projects", Json::Array(list));
+    publish_board();
+}
+
+/// `kite.board`: the newest 100 posts of the open chat's project's board, else of the open project's.
+pub fn publish_board() {
+    let chat_project = agent_runner::open_id().and_then(|c| store_glue::with(|s| s.chat(c))).and_then(|c| c.project_id);
+    let project = chat_project.or(*OPEN.lock().unwrap());
+    let posts = project.and_then(|p| store_glue::with(|s| s.board_all(&format!("project:{p}"), 100))).unwrap_or_default();
+    let mut agents: HashMap<i64, String> = HashMap::new();
+    let list: Vec<Json> = posts
+        .iter()
+        .map(|p| {
+            let agent = agents
+                .entry(p.chat_id)
+                .or_insert_with(|| store_glue::with(|s| s.chat(p.chat_id)).map(|c| c.agent).unwrap_or_default());
+            json!({"id": p.id, "chat": p.chat_id, "agent": agent, "to": p.to_chat, "text": p.text, "at": p.created_at})
+        })
+        .collect();
+    agent_runner::set_shared("kite.board", json!({"project": project, "posts": list}));
 }

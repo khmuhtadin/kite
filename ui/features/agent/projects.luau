@@ -214,6 +214,22 @@ local function page(id: number): any
 			},
 		})
 	end
+	local board = H.board:peek()
+	local posts = {}
+	for i = #board.posts, 1, -1 do
+		local post = board.posts[i]
+		local a = H.agent(post.agent)
+		local who = (if a then Names.name(a) else post.agent) .. " · chat " .. post.chat
+		if post.to then
+			who ..= " → chat " .. post.to
+		end
+		table.insert(posts, ui.column {
+			gap = 2,
+			ui.text { who, text_size = 11.5, weight = 500, color = C.text_muted },
+			ui.text { post.text, wrap = true, line_height = 20, text_size = T.type.label.size, selectable = true },
+			ui.text { ago(post.at) .. " ago", text_size = 11.5, color = C.text_faint },
+		})
+	end
 	local chats = {}
 	for _, cid in project.chats do
 		table.insert(chats, chatRow(cid))
@@ -285,6 +301,19 @@ local function page(id: number): any
 				line_height = 21,
 			},
 			section("Board"),
+			if board.project ~= id
+				then ui.text { "The board shows for the open chat's project. Open a chat here to see it.", color = C.text_muted, text_size = T.type.small.size, wrap = true }
+				elseif #posts > 0 then ui.column {
+					gap = 12,
+					p = 14,
+					rounded = T.radius.lg,
+					bg = C.card,
+					border = 1,
+					border_color = C.line_subtle,
+					table.unpack(posts),
+				}
+				else ui.text { "Agents post here as they work: findings, questions, messages to each other.", color = C.text_muted, text_size = T.type.small.size, wrap = true },
+			if #notes > 0 then section("Notes") else nil,
 			if #notes > 0
 				then ui.column {
 					gap = 12,
@@ -295,7 +324,7 @@ local function page(id: number): any
 					border_color = C.line_subtle,
 					table.unpack(notes),
 				}
-				else ui.text { "Agents post notes here as they work: findings, decisions, where they put things.", color = C.text_muted, text_size = T.type.small.size, wrap = true },
+				else nil,
 			section("Chats  ·  " .. #project.chats),
 			if #chats > 0 then ui.column { gap = 1, mx = -10, table.unpack(chats) } else ui.text { "No chats yet.", color = C.text_muted, text_size = T.type.small.size },
 		},
@@ -308,9 +337,12 @@ function Projects.view(): any
 		if id == 0 then
 			return nil
 		end
-		-- Rebuilt when the project changes (a note, a chat, its instructions saved).
+		-- Rebuilt when the project changes (a note, a chat, its instructions saved) or its board gets a post.
 		local p = H.project(id) :: any
-		return if p then id .. ":" .. #p.notes .. ":" .. #p.chats .. ":" .. tostring(p.open) .. ":" .. #p.instructions else nil
+		local board = H.board:get()
+		local last = board.posts[#board.posts]
+		local posts = tostring(board.project) .. ":" .. (if last then last.id else 0)
+		return if p then id .. ":" .. #p.notes .. ":" .. #p.chats .. ":" .. tostring(p.open) .. ":" .. #p.instructions .. ":" .. posts else nil
 	end, function(key: string)
 		return page(tonumber(string.match(key, "^(%d+)")) :: number)
 	end, {

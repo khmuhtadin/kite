@@ -160,6 +160,19 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Every post in `scope`, direct ones included (what the person sees): the newest `limit`, oldest of them first.
+    pub fn board_all(&self, scope: &str, limit: usize) -> anyhow::Result<Vec<Post>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, scope, chat_id, to_chat, text, created_at FROM board WHERE scope = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![scope, limit as i64], |r| {
+            Ok(Post { id: r.get(0)?, scope: r.get(1)?, chat_id: r.get(2)?, to_chat: r.get(3)?, text: r.get(4)?, created_at: r.get(5)? })
+        })?;
+        let mut posts: Vec<Post> = rows.collect::<Result<_, _>>()?;
+        posts.reverse();
+        Ok(posts)
+    }
+
     /// What `reader` may read in `scope` after post `since`: the newest `limit`, oldest of them first.
     pub fn board_read(&self, scope: &str, reader: i64, since: i64, limit: usize) -> anyhow::Result<Vec<Post>> {
         let mut stmt = self.conn.prepare(

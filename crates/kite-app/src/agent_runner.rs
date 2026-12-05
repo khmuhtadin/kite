@@ -129,6 +129,7 @@ pub const ACTIONS: &[&str] = &[
     "open_chat",
     "send_message",
     "stop_agent",
+    "cancel_subagent",
     "answer_approval",
     "pick_folder",
     "save_provider",
@@ -237,6 +238,11 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "stop_agent" => stop_agent(),
+        "cancel_subagent" => {
+            if let Some(chat) = arg["chat"].as_i64() {
+                cancel_subagent(chat);
+            }
+        }
         "answer_approval" => {
             if let Some(id) = s(&arg["id"]) {
                 let to_bin = arg["to_bin"].as_bool().unwrap_or(false);
@@ -313,6 +319,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
     });
     publish();
     publish_chats();
+    projects::publish_board();
 }
 
 /// Show chat `id`; the chat that was open keeps running.
@@ -328,6 +335,12 @@ fn open_chat(id: i64) {
         st.tidy();
     });
     publish();
+    projects::publish_board();
+}
+
+/// The open chat, if any.
+pub fn open_id() -> Option<i64> {
+    with(|st| st.open).flatten()
 }
 
 /// A chat run elsewhere (a subagent) saved new messages: show them when it is the open chat.
@@ -445,6 +458,13 @@ pub fn stop_agent() {
             c.persist();
         }
     });
+    publish();
+}
+
+/// Stop subagent `chat` and its subagents from the tree; what they wait for is refused.
+fn cancel_subagent(chat: i64) {
+    let stopped = orchestra::stop(chat);
+    approvals::deny(&stopped);
     publish();
 }
 

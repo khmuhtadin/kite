@@ -284,13 +284,14 @@ local function empty(): any
 			ui.text {
 				function()
 					local chat = H.chat:get()
-					return "What should " .. Names.name(H.agent(if chat then chat.agent else nil)) .. " do?"
+					return "What should\n" .. Names.name(H.agent(if chat then chat.agent else nil)) .. " do?"
 				end,
 				font = T.font.display,
 				text_size = T.type.display.size,
 				weight = T.type.display.weight,
 				align = "center",
 				wrap = true,
+				line_height = 34,
 			},
 			ui.text {
 				"It reads and edits files in the project folder, runs commands and uses your tabs. Anything risky asks first.",

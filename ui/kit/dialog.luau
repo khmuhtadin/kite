@@ -1,7 +1,8 @@
 --!strict
 -- Dialogs: zgx's `ui.modal` (centred over a dimmed window, focus trapped, Escape closes) with a title bar and the
 -- overlay elevation, scaling in over 200 ms. The title is set in the display face.
---   Dialog { open = state, title = "Settings", w = 560, …children }
+--   Dialog { open = state, title = "Settings", w = 560, bare = true?, …children }   bare: no title bar (the content
+--   draws its own and its close)
 local T = require("./tokens")
 local B = require("./button")
 
@@ -42,7 +43,7 @@ return function(props: { [string]: any }): any
 					anime.animate(ref, { opacity = { 0, 1 }, scale = { 0.97, 1 }, duration = M.medium, ease = M.ease.enter })
 				end
 			end,
-			ui.row {
+			if props.bare then nil else ui.row {
 				h = 60,
 				pl = 22,
 				pr = 12,

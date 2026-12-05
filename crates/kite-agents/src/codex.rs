@@ -300,6 +300,12 @@ mod tests {
         let a = approval_action("item/commandExecution/requestApproval", &req["params"], &items, &cfg).unwrap();
         assert_eq!(a.tool, "commandExecution");
         assert_eq!(a.args["command"], "/bin/zsh -lc 'echo hi > hello.txt'");
+        // The command runs in /tmp/kite-cx/work, outside the project /p: its redirect writes outside.
+        assert_eq!(kite_perm::classify(&a), kite_perm::Category::ShellDestructive);
+        let mut ls = a.clone();
+        ls.args["command"] = json!("/bin/zsh -lc 'ls'");
+        assert_eq!(kite_perm::classify(&ls), kite_perm::Category::Shell, "cwd outside the project is not a read");
+        assert_eq!(kite_perm::describe(&ls).rows.iter().find(|(l, _)| l == "Cwd").map(|(_, v)| v.as_str()), Some("/tmp/kite-cx/work"));
         assert!(approval_action("item/tool/call", &Value::Null, &items, &cfg).is_none());
 
         assert_eq!(approval_result("item/commandExecution/requestApproval", &Value::Null, true), json!({"decision": "accept"}));

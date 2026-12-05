@@ -7,15 +7,15 @@ static SERVER: OnceLock<(u16, String)> = OnceLock::new();
 
 /// Start the server (once). Returns the port.
 pub fn start() -> u16 {
-    // A free port: bind, read it, let go (tiny_http binds it right after).
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // Bound once and handed to the server: no window for another process to take the port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     let mut bytes = [0u8; 24];
     std::fs::File::open("/dev/urandom").unwrap().read_exact(&mut bytes).unwrap();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let server_token = token.clone();
     std::thread::spawn(move || {
-        if let Err(e) = kite_mcp::serve_http(addr, server_token, Arc::new(KiteBrowser), Arc::new(KiteApprover), Arc::new(KiteMemory)) {
+        if let Err(e) = kite_mcp::serve_http(listener, server_token, Arc::new(KiteBrowser), Arc::new(KiteApprover), Arc::new(KiteMemory)) {
             eprintln!("kite: mcp server: {e:#}");
         }
     });

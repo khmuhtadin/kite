@@ -21,6 +21,7 @@ kite-mcp = { path = "../kite-mcp" }
 kite-perm = { path = "../kite-perm" }
 kite-agents = { path = "../kite-agents" }
 kite-store = { path = "../kite-store" }
+security-framework = "3"
 cef = { version = "=158.0.0", default-features = false }
 zgx = "0.2.0"
 zgx-desktop = "0.2.0"

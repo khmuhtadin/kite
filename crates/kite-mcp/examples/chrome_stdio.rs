@@ -8,7 +8,7 @@ use std::sync::Arc;
 struct LogApprover;
 
 impl kite_mcp::Approver for LogApprover {
-    fn approve(&self, a: kite_perm::Action) -> bool {
+    fn approve(&self, _chat: Option<&str>, a: kite_perm::Action) -> bool {
         eprintln!("approve {} {} {}", a.agent, a.tool, a.args);
         true
     }

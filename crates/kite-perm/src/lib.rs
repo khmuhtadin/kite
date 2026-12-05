@@ -5,7 +5,23 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Category { Read, WriteInProject, WriteOutside, Shell, ShellDestructive, Send, Pay, Signin, Browse }
+pub enum Category {
+    Read,
+    /// Reading files outside the project (or sensitive files anywhere).
+    ReadOutside,
+    WriteInProject,
+    WriteOutside,
+    /// Writing agent / shell / git config, where a change can switch approvals off or run code later.
+    WriteConfig,
+    Shell,
+    ShellDestructive,
+    Send,
+    Pay,
+    Signin,
+    Browse,
+    /// JavaScript in a page (`eval`).
+    Script,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Action {
@@ -79,13 +95,12 @@ impl Policy {
         if c == Category::Read {
             return (c, Decision::Allow);
         }
-        if c == Category::Pay {
-            return (c, Decision::Ask);
-        }
-        let s = subject(a, c);
-        let rule = self.session.iter().chain(self.rules.iter()).find(|r| r.category == c && r.subject == s);
-        if let Some(r) = rule {
-            return (c, if r.allow { Decision::Allow } else { Decision::Deny });
+        if Policy::rememberable(a) {
+            let s = subject(a, c);
+            let rule = self.session.iter().chain(self.rules.iter()).find(|r| r.category == c && r.subject == s);
+            if let Some(r) = rule {
+                return (c, if r.allow { Decision::Allow } else { Decision::Deny });
+            }
         }
         let d = match c {
             Category::WriteInProject => self.write_in_project,
@@ -95,12 +110,26 @@ impl Policy {
         (c, d)
     }
 
-    /// Remember the user's answer. Once remembers nothing. Pay and Read are never remembered.
-    pub fn remember(&mut self, a: &Action, allow: bool, scope: Scope) {
+    /// Whether an answer may be kept for the session or project. Destructive commands, Send, Pay,
+    /// config writes and sensitive files are asked every time; so is anything without a subject.
+    pub fn rememberable(a: &Action) -> bool {
         let c = classify(a);
-        if c == Category::Pay || c == Category::Read {
+        let ok = match c {
+            Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
+            Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
+            Category::Shell => !command(&a.args)
+                .is_some_and(|cmd| unquote(&cmd).split_whitespace().any(|w| sensitive(w, a.project_root.as_deref()))),
+            _ => true,
+        };
+        ok && !subject(a, c).is_empty()
+    }
+
+    /// Remember the user's answer. Once remembers nothing; neither does anything not `rememberable`.
+    pub fn remember(&mut self, a: &Action, allow: bool, scope: Scope) {
+        if !Policy::rememberable(a) {
             return;
         }
+        let c = classify(a);
         let rule = Rule { category: c, subject: subject(a, c), allow };
         let list = match scope {
             Scope::Once => return,
@@ -114,18 +143,38 @@ impl Policy {
 
 /// The exact thing a remembered rule matches on.
 fn subject(a: &Action, c: Category) -> String {
+    let root = a.project_root.as_deref();
     match c {
-        Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_default(),
-        Category::WriteInProject | Category::WriteOutside => paths(&a.args).join("\n"),
-        _ => format!("{} {}", tool_name(&a.tool), target(&a.args).unwrap_or_default()),
+        Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
+        Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
+        // The folder read from: a directory itself, else the file's parent.
+        Category::ReadOutside => paths(&a.args)
+            .iter()
+            .filter_map(|p| resolve(p, root))
+            .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) })
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        // Browser actions: the site, from the tab's url (never the agent-supplied label).
+        _ => origin(&str_field(&a.args, &["url"]).unwrap_or_default()),
     }
+}
+
+/// `https://mail.google.com/x?y` -> `https://mail.google.com`. Empty when there is no `scheme://host`.
+fn origin(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return String::new() };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return String::new();
+    }
+    format!("{}://{}", scheme.to_lowercase(), host.to_lowercase())
 }
 
 // ---------------------------------------------------------------- classify
 
 const BROWSER_READ: &[&str] = &["tabs", "snapshot", "text", "screenshot", "wait"];
 const BROWSER_ACT: &[&str] = &[
-    "open", "navigate", "type", "fill", "select", "scroll", "hover", "eval", "close", "back", "forward", "download",
+    "open", "navigate", "type", "fill", "select", "scroll", "hover", "close", "back", "forward", "download",
 ];
 
 /// `mcp__kite__click` -> `click`.
@@ -138,20 +187,22 @@ pub fn classify(a: &Action) -> Category {
     let tool = tool_name(&a.tool);
     match tool {
         // Claude Code
-        "Read" | "Glob" | "Grep" | "LS" | "WebFetch" | "WebSearch" | "TodoWrite" | "Task" | "BashOutput" | "Skill" => {
-            Category::Read
-        }
+        "Read" | "Glob" | "Grep" | "LS" => classify_read(&a.args, root),
+        "WebFetch" => Category::Browse,
+        "WebSearch" | "TodoWrite" | "Task" | "BashOutput" | "Skill" => Category::Read,
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => classify_write(&a.args, root),
         "Bash" => classify_shell(&a.args, root),
         // Codex
         "commandExecution" => classify_shell(&a.args, root),
         "fileChange" => classify_write(&a.args, root),
         // ACP kinds
-        "read" | "search" | "think" | "fetch" => Category::Read,
+        "read" | "search" => classify_read(&a.args, root),
+        "think" => Category::Read,
+        "fetch" => Category::Browse,
         "edit" | "delete" | "move" => classify_write(&a.args, root),
         "execute" => classify_shell(&a.args, root),
         // Kite's own tools
-        "read_file" | "list" | "grep" => Category::Read,
+        "read_file" | "list" | "grep" => classify_read(&a.args, root),
         "write_file" | "edit_file" => classify_write(&a.args, root),
         "bash" => classify_shell(&a.args, root),
         "send" | "upload" => Category::Send,
@@ -161,19 +212,26 @@ pub fn classify(a: &Action) -> Category {
         "memory_write" => Category::WriteInProject,
         "sign_in" | "signin" => Category::Signin,
         // Browser tools from kite-mcp
-        "click" | "press" => classify_click(&a.args),
+        "eval" => Category::Script,
+        "click" => classify_click(&a.args),
+        "press" if field(&a.args, "key").and_then(Value::as_str) == Some("Enter") && message_field(&a.args) => Category::Send,
+        "press" => classify_click(&a.args),
+        "type" | "fill" if field(&a.args, "submit").and_then(Value::as_bool) == Some(true) && message_field(&a.args) => {
+            Category::Send
+        }
         t if BROWSER_READ.contains(&t) => Category::Read,
         t if BROWSER_ACT.contains(&t) => Category::Browse,
-        _ => match a.args.get("kind").and_then(Value::as_str) {
-            // ACP tool call whose tool is a title and whose kind is in args.
+        // ACP tool call whose tool is a title and whose kind is in args. Only ACP agents send `kind`.
+        _ if a.agent.starts_with("acp:") => match a.args.get("kind").and_then(Value::as_str) {
             Some(k) if k != tool => classify(&Action { tool: k.to_string(), ..a.clone() }),
             _ => Category::Shell,
         },
+        _ => Category::Shell,
     }
 }
 
-/// Clicking a button labelled "Pay" or "Send" is not plain browsing.
-fn classify_click(args: &Value) -> Category {
+/// The element's label as ` word word ` (lowercase, single spaces), so phrases match whole words.
+fn label_words(args: &Value) -> String {
     let label = ["element", "label", "name", "title"]
         .iter()
         .filter_map(|k| args.get(*k).and_then(Value::as_str))
@@ -181,32 +239,86 @@ fn classify_click(args: &Value) -> Category {
         .join(" ")
         .to_lowercase();
     let words: Vec<&str> = label.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let has = |list: &[&str]| list.iter().any(|w| words.contains(w));
-    if has(&["pay", "buy", "purchase", "checkout", "donate", "subscribe"]) || label.contains("place order") {
+    format!(" {} ", words.join(" "))
+}
+
+fn has_any(words: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| words.contains(&format!(" {p} ")))
+}
+
+const PAY: &[&str] = &[
+    "pay", "buy", "purchase", "checkout", "donate", "subscribe", "place order", "place your order", "complete purchase",
+    "confirm payment", "buy now", "pay now",
+];
+const SEND: &[&str] = &["send", "post", "publish", "reply", "tweet", "share", "submit comment"];
+const SIGNIN: &[&str] = &["login", "signin", "sign in", "log in"];
+const MESSAGE_FIELD: &[&str] = &[
+    "message", "messages", "comment", "comments", "reply", "post", "tweet", "chat",
+];
+
+/// A field where Enter sends what was typed.
+fn message_field(args: &Value) -> bool {
+    has_any(&label_words(args), MESSAGE_FIELD)
+}
+
+/// Clicking a button labelled "Pay" or "Send" is not plain browsing.
+fn classify_click(args: &Value) -> Category {
+    let words = label_words(args);
+    if has_any(&words, PAY) {
         Category::Pay
-    } else if has(&["send", "post", "publish", "tweet", "reply"]) {
+    } else if has_any(&words, SEND) {
         Category::Send
-    } else if has(&["login", "signin"]) || label.contains("sign in") || label.contains("log in") {
+    } else if has_any(&words, SIGNIN) {
         Category::Signin
     } else {
         Category::Browse
     }
 }
 
+/// Inside the project (or Kite's own ~/Kite) is a plain read; elsewhere, or a sensitive file, asks.
+fn classify_read(args: &Value, root: Option<&Path>) -> Category {
+    let mut ps = paths(args);
+    // A Glob pattern can be a path of its own.
+    if let Some(pat) = field(args, "pattern").and_then(Value::as_str).filter(|p| p.starts_with('/') || p.starts_with('~')) {
+        ps.push(pat.to_string());
+    }
+    let kite = home().join("Kite");
+    let ok = |p: &String| !sensitive(p, root) && (inside(p, root) || inside(p, Some(&kite)));
+    if ps.iter().all(ok) {
+        Category::Read
+    } else {
+        Category::ReadOutside
+    }
+}
+
 fn classify_write(args: &Value, root: Option<&Path>) -> Category {
     let ps = paths(args);
-    if !ps.is_empty() && ps.iter().all(|p| inside(p, root)) {
+    if ps.iter().any(|p| config(p, root)) {
+        Category::WriteConfig
+    } else if !ps.is_empty() && ps.iter().all(|p| inside(p, root)) {
         Category::WriteInProject
     } else {
         Category::WriteOutside
     }
 }
 
+/// `cwd` outside the project or any `env` makes a command more than a plain read.
 fn classify_shell(args: &Value, root: Option<&Path>) -> Category {
     let Some(cmd) = command(args) else { return Category::Shell };
-    if is_destructive(&cmd, root) {
+    let cwd = str_field(args, &["cwd"]).filter(|d| !d.is_empty());
+    let base = match &cwd {
+        Some(d) => resolve(d, root),
+        None => root.map(Path::to_path_buf),
+    };
+    let cwd_inside = cwd.as_deref().is_none_or(|d| inside(d, root));
+    let has_env = match field(args, "env") {
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        _ => false,
+    };
+    if destructive(&cmd, root, base.as_deref()) {
         Category::ShellDestructive
-    } else if is_read_only(&cmd) {
+    } else if cwd_inside && !has_env && is_read_only(&cmd) && words_inside(&cmd, root, base.as_deref()) {
         Category::Read
     } else {
         Category::Shell
@@ -279,34 +391,16 @@ fn paths(args: &Value) -> Vec<String> {
     out
 }
 
-/// URL or element label, whichever the action has.
-fn target(args: &Value) -> Option<String> {
-    str_field(args, &["url", "element", "label", "name", "title", "ref", "to"])
-}
-
 // ---------------------------------------------------------------- paths
 
 fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// Lexical cleanup: drop `.`, apply `..`.
-fn normalize(p: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Absolute, normalized path with symlinks resolved on the part that exists.
-fn resolve(p: &str, root: Option<&Path>) -> Option<PathBuf> {
+/// Absolute path with symlinks resolved: the deepest ancestor that exists goes through
+/// fs::canonicalize, the rest is appended. A `..` in the part that does not exist gives None.
+/// A relative path is taken from `base`.
+fn resolve(p: &str, base: Option<&Path>) -> Option<PathBuf> {
     let p = if p == "~" {
         home()
     } else if let Some(rest) = p.strip_prefix("~/") {
@@ -314,12 +408,14 @@ fn resolve(p: &str, root: Option<&Path>) -> Option<PathBuf> {
     } else {
         PathBuf::from(p)
     };
-    let abs = if p.is_absolute() { p } else { root?.join(p) };
-    let abs = normalize(&abs);
-    let mut existing = abs.clone();
+    let mut existing = if p.is_absolute() { p } else { base?.join(p) };
     let mut rest = Vec::new();
     while !existing.exists() {
-        rest.push(existing.file_name()?.to_os_string());
+        match existing.components().next_back()? {
+            Component::Normal(name) => rest.push(name.to_os_string()),
+            Component::CurDir => {}
+            _ => return None,
+        }
         existing.pop();
     }
     let mut real = std::fs::canonicalize(&existing).ok()?;
@@ -330,21 +426,66 @@ fn resolve(p: &str, root: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn inside(p: &str, root: Option<&Path>) -> bool {
+    inside_from(p, root, root)
+}
+
+/// `p` (relative to `base`) is in `root`.
+fn inside_from(p: &str, root: Option<&Path>, base: Option<&Path>) -> bool {
     let Some(root) = root.and_then(|r| resolve(&r.to_string_lossy(), None)) else { return false };
-    resolve(p, Some(&root)).is_some_and(|p| p.starts_with(&root))
+    resolve(p, base).is_some_and(|p| p.starts_with(&root))
+}
+
+/// The path as resolved, or as written when it cannot be.
+fn real(p: &str, root: Option<&Path>) -> PathBuf {
+    resolve(p, root).unwrap_or_else(|| PathBuf::from(p))
+}
+
+/// Keys, credentials, browser profiles: reading them always asks and is never remembered.
+fn sensitive(p: &str, root: Option<&Path>) -> bool {
+    let path = real(p, root);
+    let home = real("~", None);
+    let has = |name: &str| path.components().any(|c| c.as_os_str() == name);
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let support = home.join("Library/Application Support");
+    has(".ssh")
+        || has(".aws")
+        || has(".gnupg")
+        || has("Keychains")
+        || path.starts_with(home.join(".config/gh"))
+        || name == ".netrc"
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.starts_with(".env")
+        || ["Google", "Arc", "Aside", "AskBrowser", "Kite", "BraveSoftware"].iter().any(|b| path.starts_with(support.join(b)))
+}
+
+/// Agent, git, editor and shell config, launch agents: a write here can switch approvals off or run
+/// code later, so it always asks and is never remembered. Sensitive files count too.
+fn config(p: &str, root: Option<&Path>) -> bool {
+    let path = real(p, root);
+    let dirs = [".claude", ".git", ".codex", ".gemini", ".opencode", ".vscode", "LaunchAgents"];
+    let rc = [".mcp.json", ".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile"];
+    path.components().any(|c| dirs.iter().any(|d| c.as_os_str() == *d))
+        || path.file_name().is_some_and(|n| rc.iter().any(|r| n == *r))
+        || sensitive(p, root)
 }
 
 // ---------------------------------------------------------------- shell
 
-/// Remove quotes; operators inside quotes become `_` so they are not mistaken for real ones.
+/// Remove quotes and backslash escapes; operators that are quoted or escaped become `_` so they are
+/// not mistaken for real ones. `$(` and backticks stay live inside double quotes, as in the shell.
 fn unquote(cmd: &str) -> String {
     let mut out = String::new();
     let mut quote: Option<char> = None;
-    for ch in cmd.chars() {
+    let mut chars = cmd.chars();
+    let literal = |ch: char| if ";|&<>()\n`".contains(ch) { '_' } else { ch };
+    while let Some(ch) = chars.next() {
         match quote {
             Some(q) if ch == q => quote = None,
-            Some(_) if ";|&<>\n".contains(ch) => out.push('_'),
-            Some(_) => out.push(ch),
+            Some('"') if ch == '\\' => out.extend(chars.next().map(literal)),
+            Some('"') if "$()`".contains(ch) => out.push(ch),
+            Some(_) => out.push(literal(ch)),
+            None if ch == '\\' => out.extend(chars.next().map(literal)),
             None if ch == '\'' || ch == '"' => quote = Some(ch),
             None => out.push(ch),
         }
@@ -352,7 +493,8 @@ fn unquote(cmd: &str) -> String {
     out
 }
 
-/// Split on `;`, `&&`, `||`, `|`, `&`, newline. Returns (segment, piped into from the previous one).
+/// Split on `;`, `&&`, `||`, `|`, `&`, newline, and the parentheses / backticks of subshells and
+/// substitutions. Returns (segment, piped into from the previous one).
 fn segments(cmd: &str) -> Vec<(String, bool)> {
     let chars: Vec<char> = cmd.chars().collect();
     let mut out = Vec::new();
@@ -365,7 +507,7 @@ fn segments(cmd: &str) -> Vec<(String, bool)> {
         let prev = if i > 0 { Some(chars[i - 1]) } else { None };
         // `2>&1` and `&>` are redirects, not separators.
         let is_sep = match ch {
-            ';' | '\n' | '|' => true,
+            ';' | '\n' | '|' | '(' | ')' | '`' | '{' | '}' => true,
             '&' => prev != Some('>') && next != Some('>'),
             _ => false,
         };
@@ -393,8 +535,11 @@ fn words(seg: &str) -> Vec<String> {
         w.remove(0);
     }
     if let Some(first) = w.first_mut() {
-        *first = first.rsplit('/').next().unwrap_or("").to_string();
+        // `<(rm` and `$(rm` leave a `<` / `$` behind; the program is what follows.
+        let prog = first.trim_start_matches(['<', '>', '$']);
+        *first = prog.rsplit('/').next().unwrap_or("").to_string();
     }
+    w.retain(|x| !x.is_empty());
     w
 }
 
@@ -450,7 +595,7 @@ fn redirect_targets(cmd: &str) -> Vec<String> {
         }
         let mut t = String::new();
         while let Some(&c) = chars.get(i) {
-            if c.is_whitespace() || ";|&<>".contains(c) {
+            if c.is_whitespace() || ";|&<>()".contains(c) {
                 break;
             }
             t.push(c);
@@ -463,43 +608,81 @@ fn redirect_targets(cmd: &str) -> Vec<String> {
     out
 }
 
-/// rm -rf, git push --force, sudo, curl | sh, `>` to a path outside the project, ...
+/// rm -rf, git push --force, sudo, curl | sh, `>` to a path outside the project or into config, ...
 pub fn is_destructive(cmd: &str, root: Option<&Path>) -> bool {
+    destructive(cmd, root, root)
+}
+
+/// The command is checked twice: as the shell parses it, and with every quote and backslash simply
+/// removed, so quoting tricks can only make it look more dangerous, never less.
+fn destructive(cmd: &str, root: Option<&Path>, base: Option<&Path>) -> bool {
     let plain = unquote(cmd);
-    if segments(&plain).iter().any(|(s, piped)| segment_destructive(&words(s), *piped)) {
+    let bare: String = cmd.chars().filter(|c| !"'\"\\".contains(*c)).collect();
+    if [&plain, &bare].iter().any(|c| segments(c).iter().any(|(s, piped)| segment_destructive(&words(s), *piped))) {
         return true;
     }
-    redirect_targets(&plain).iter().any(|t| !t.starts_with("/dev/") && !inside(t, root))
+    redirect_targets(&plain)
+        .iter()
+        .any(|t| !t.starts_with("/dev/") && (!inside_from(t, root, base) || config(t, base)))
 }
 
 const READ_ONLY: &[&str] = &[
     "ls", "cat", "pwd", "echo", "head", "tail", "wc", "grep", "rg", "which", "whoami", "date", "file", "stat",
-    "du", "df", "tree", "find", "git", "uname", "cd", "true",
+    "du", "df", "find", "git", "uname", "cd", "true",
 ];
 const GIT_READ_ONLY: &[&str] = &["status", "diff", "log", "show", "rev-parse", "ls-files", "blame"];
 
-/// Commands that only look at things. They count as Read so they are never asked.
+/// Commands that only look at things. They count as Read so they are never asked (when their paths
+/// are in the project, see `words_inside`). Anything the parser here might misread is not read-only:
+/// backslashes, `$` (variables, env, substitution), backticks, `<`, `>`, process substitution,
+/// newlines, a leading `VAR=` (e.g. GIT_EXTERNAL_DIFF) and flags that run or write something.
 pub fn is_read_only(cmd: &str) -> bool {
-    if cmd.contains("$(") || cmd.contains('`') {
+    if cmd.contains(['\\', '$', '`', '\n', '<', '>']) {
         return false;
     }
     let plain = unquote(cmd);
-    if plain.contains('>') {
-        return false;
-    }
     let segs = segments(&plain);
     !segs.is_empty()
         && segs.iter().all(|(s, _)| {
+            if s.split_whitespace().next().is_some_and(|w| w.contains('=')) {
+                return false;
+            }
             let w = words(s);
+            let flag = |names: &[&str]| w.iter().any(|x| names.iter().any(|n| x == n || x.starts_with(&format!("{n}="))));
             match w.first().map(String::as_str) {
-                Some("git") => w.get(1).is_some_and(|s| GIT_READ_ONLY.contains(&s.as_str())),
-                Some("find") => !w.iter().any(|x| x.starts_with("-exec") || x == "-delete" || x == "-ok" || x.starts_with("-fprint")),
-                // sed only reads with -n and no in-place edit.
-                Some("sed") => w.iter().any(|x| x == "-n") && !w.iter().any(|x| x.starts_with("-i") || x.starts_with("--in-place")),
+                Some("git") => {
+                    w.get(1).is_some_and(|s| GIT_READ_ONLY.contains(&s.as_str()))
+                        && !flag(&["-c", "--output", "--ext-diff", "--textconv", "--exec", "--upload-pack"])
+                }
+                Some("find") => !w
+                    .iter()
+                    .any(|x| x.starts_with("-exec") || x == "-delete" || x == "-ok" || x.starts_with("-fprint") || x == "-fls"),
+                Some("rg") => !flag(&["--pre", "--pre-glob"]),
+                Some("file") => !flag(&["-C", "--compile"]),
                 Some(c) => READ_ONLY.contains(&c),
                 None => false,
             }
         })
+}
+
+/// Every argument that could be a path stays in the project and is not sensitive.
+fn words_inside(cmd: &str, root: Option<&Path>, base: Option<&Path>) -> bool {
+    segments(&unquote(cmd)).iter().all(|(s, _)| {
+        words(s).iter().skip(1).all(|w| {
+            let w = if w.starts_with('-') {
+                match w.split_once('=') {
+                    Some((_, v)) => v,
+                    None => return true,
+                }
+            } else {
+                w.as_str()
+            };
+            if w.starts_with('~') && w != "~" && !w.starts_with("~/") {
+                return false;
+            }
+            inside_from(w, root, base) && !sensitive(w, base)
+        })
+    })
 }
 
 // ---------------------------------------------------------------- describe
@@ -509,6 +692,12 @@ pub fn describe(a: &Action) -> Card {
     let tool = tool_name(&a.tool);
     let headline = match c {
         Category::Read => "Read".to_string(),
+        Category::ReadOutside if paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())) => {
+            "Read a sensitive file".to_string()
+        }
+        Category::ReadOutside => "Read files outside the project".to_string(),
+        Category::WriteConfig => "Change agent, git or shell settings".to_string(),
+        Category::Script => "Run JavaScript in the page".to_string(),
         Category::WriteInProject if tool == "memory_write" => "Save to memory".to_string(),
         Category::WriteInProject => "Change files in the project".to_string(),
         Category::WriteOutside => "Change files outside the project".to_string(),
@@ -526,12 +715,16 @@ pub fn describe(a: &Action) -> Card {
             rows.push((label.to_string(), v));
         }
     };
-    if matches!(c, Category::WriteInProject | Category::WriteOutside) {
+    if matches!(c, Category::ReadOutside | Category::WriteInProject | Category::WriteOutside | Category::WriteConfig) {
         for p in paths(&a.args) {
             push("Path", Some(p));
         }
     }
     push("Command", command(&a.args));
+    push("Cwd", str_field(&a.args, &["cwd"]).filter(|d| !d.is_empty()));
+    if c == Category::Script {
+        push("Script", str_field(&a.args, &["expression", "script"]));
+    }
     push("URL", str_field(&a.args, &["url"]));
     push("Element", str_field(&a.args, &["element", "label", "name", "title", "ref"]));
     push("Text", str_field(&a.args, &["text", "value"]));

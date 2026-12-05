@@ -72,10 +72,10 @@ export type Message = {
 }
 export type Approval = {
 	id: string,
-	category: string,  -- kite-perm Category in snake_case: read, write_in_project, write_outside, shell, shell_destructive, send, pay, signin, browse
+	category: string,  -- kite-perm Category in snake_case: read, read_outside, write_in_project, write_outside, write_config, shell, shell_destructive, send, pay, signin, browse, script
 	headline: string,
 	rows: { { label: string, value: string } },
-	rememberable: boolean, -- false for pay
+	rememberable: boolean, -- kite-perm Policy::rememberable: false for shell_destructive, send, pay, write_config, sensitive files
 }
 
 -- `kite.chats`: { { id: number, title: string, agent: string, updated: number } }, newest first.

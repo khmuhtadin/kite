@@ -1,6 +1,6 @@
 --!strict
 -- Subagents at the top of a chat: the way up to the chat that started this one, and the tree of the ones this chat's
--- agent started (status, open, cancel). Cancelling opens the child and stops it (`stop_agent` acts on the open chat).
+-- agent started (status, open, cancel).
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -53,8 +53,7 @@ local function child(c: any, depth: number, rows: { any })
 		},
 		if c.status == "working"
 			then B.icon { icon = "square", size = 11, tooltip = "Cancel this subagent", on_click = function()
-				H.act("open_chat", c.id)
-				H.act("stop_agent")
+				H.act("cancel_subagent", { chat = c.id })
 			end }
 			else nil,
 		ui.div { color = C.text_faint, Icons.icon("chevron_right", 13) },

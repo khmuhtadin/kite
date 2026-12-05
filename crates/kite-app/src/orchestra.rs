@@ -294,6 +294,7 @@ impl kite_mcp::agents::Orchestra for AppOrchestra {
             "board_post" => {
                 let scope = scope(chat)?;
                 let id = store_glue::with(|s| s.board_post(&scope, chat, args["to"].as_i64(), text("text")?)).context("cannot post")?;
+                main_thread::run(projects::publish_board);
                 format!("posted #{id}")
             }
             "board_read" => {

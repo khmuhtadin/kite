@@ -327,6 +327,9 @@ fn board_posts_and_direct_messages() {
     assert_eq!(texts(12, 0), ["found the API docs", "for 12 only"]);
     assert_eq!(texts(11, 0), ["found the API docs", "for 12 only"], "the author reads its own");
     assert_eq!(texts(12, a), ["for 12 only"]);
+    let all: Vec<_> = s.board_all("project:1", 1).unwrap().into_iter().map(|p| p.text).collect();
+    assert_eq!(all, ["for 12 only"], "the newest, direct ones included");
+    assert_eq!(s.board_all("project:1", 50).unwrap().len(), 2);
 }
 
 #[test]

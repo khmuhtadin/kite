@@ -1236,6 +1236,34 @@ return function(H: any): { [string]: any }
 		end)
 	end
 
+	-- Board of project 1 (the open chat 6 is in it); a cancelled subagent and its subagents stop.
+	H.board:set({ project = 1, posts = {
+		{ id = 1, chat = 11, agent = "codex", to = nil, text = "Alfa Pendular Porto → Lisbon on Mar 15: 2h49, from €24.90.", at = now - 300 },
+		{ id = 2, chat = 10, agent = "claude-code", to = 11, text = "Which station does it arrive at? I'm picking hotels near it.", at = now - 120 },
+		{ id = 3, chat = 11, agent = "codex", to = 10, text = "Santa Apolónia, 10 minutes' walk from Alfama.", at = now - 60 },
+	} })
+	mock.cancel_subagent = function(arg: { chat: number })
+		local function mark(list: { any }, under: boolean)
+			for _, c in list do
+				local hit = under or c.id == arg.chat
+				if hit and c.status == "working" then
+					c.status = "cancelled"
+				end
+				mark(c.children or {}, hit)
+			end
+		end
+		edit(function(chat)
+			mark(chat.children or {}, false)
+		end)
+		H.running:update(function(list)
+			for i = #list, 1, -1 do
+				if list[i].chat == arg.chat then
+					table.remove(list, i)
+				end
+			end
+		end)
+	end
+
 	-- ── Outside agents, more scenarios (agent panel redesign) ───────────────────────────────────────────────────
 	H.external:set({ ["claude-code"] = false, codex = false })
 	mock.connect_external = function(arg: { agent: string })

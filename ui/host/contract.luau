@@ -422,4 +422,19 @@ for _, name in { "switch_tab", "switch_tab_back", "space_1", "space_2", "space_3
 	"space_8", "space_9" } do
 	table.insert(M.commands, name)
 end
+
+-- ── Board and subagent cancel ───────────────────────────────────────────────────────────────────────────────────
+-- `kite.board`: { project: number?, posts: { BoardPost } } the board of the open chat's project, else of the open
+--   project (project nil: no board, posts empty). The newest 100 posts, oldest first, direct ones included; live.
+export type BoardPost = {
+	id: number,
+	chat: number,   -- the chat whose agent posted it
+	agent: string,  -- AgentInfo.id of that chat
+	to: number?,    -- a direct message to this chat; nil = to everyone
+	text: string,
+	at: number,     -- unix seconds
+}
+-- Actions:
+--   cancel_subagent  arg: { chat: number } stops that subagent and its subagents; their approvals are refused
+table.insert(M.actions, "cancel_subagent")
 return M

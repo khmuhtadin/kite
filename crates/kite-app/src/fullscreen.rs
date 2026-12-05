@@ -30,6 +30,15 @@ pub fn invoke(name: &str, arg: &Json) -> bool {
     true
 }
 
+/// Chat `to` opens while `from` is open: when `from` is full-screen, `to` is too (the view stays).
+pub fn carry(from: Option<i64>, to: i64) {
+    let list = chats();
+    if from.is_some_and(|f| list.contains(&f)) && !list.contains(&to) {
+        prefs::set("fullscreen_chats", json!(set(&list, to, Some(true))));
+        publish();
+    }
+}
+
 /// The full-screen chats.
 fn chats() -> Vec<i64> {
     prefs::get("fullscreen_chats").as_array().into_iter().flatten().filter_map(Json::as_i64).collect()

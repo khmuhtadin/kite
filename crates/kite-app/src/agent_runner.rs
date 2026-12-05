@@ -364,6 +364,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
     let _ = std::fs::create_dir_all(&cwd);
     let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
     projects::attach_new_chat(id);
+    crate::fullscreen::carry(open_id(), id);
     with(|st| {
         st.chats.insert(id, Chat::new(id, "New chat".into(), agent, cwd));
         if let Some(left) = st.open {
@@ -383,6 +384,9 @@ pub fn open_chat(id: i64) {
     with(|st| st.panel = true);
     if with(|st| st.chats.contains_key(&id)) != Some(true) {
         load_chat(id);
+    }
+    if with(|st| st.chats.contains_key(&id)) == Some(true) {
+        crate::fullscreen::carry(open_id(), id);
     }
     with(|st| {
         if st.chats.contains_key(&id) {

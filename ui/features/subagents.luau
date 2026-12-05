@@ -84,7 +84,19 @@ local function row(item: { c: any, depth: number }, onPick: (() -> ())?): any
 	for _, id in c.tabs or {} do
 		table.insert(tabs, Sub.tabChip(id, onPick))
 	end
-	local line = if c.status == "working" and c.step then c.step else WORD[c.status] or c.status
+	-- The step changes without a rebuild (the list keeps its scroll).
+	local function now(): any
+		for _, it in Sub.flat() do
+			if it.c.id == c.id then
+				return it.c
+			end
+		end
+		return c
+	end
+	local function line(): string
+		local cur = now()
+		return if cur.status == "working" and cur.step then cur.step else WORD[cur.status] or cur.status
+	end
 	return ui.row {
 		pl = 10 + item.depth * 20,
 		pr = 8,
@@ -107,7 +119,7 @@ local function row(item: { c: any, depth: number }, onPick: (() -> ())?): any
 					line,
 					truncate = true,
 					min_w = 0,
-					font = if c.status == "working" and c.step then T.font.mono else nil,
+					font = if c.status == "working" then T.font.mono else nil,
 					text_size = T.type.small.size,
 					color = if c.status == "error" then C.danger_text elseif c.status == "working" then C.accent_text else C.text_muted,
 				},
@@ -130,7 +142,7 @@ local function signature(): string
 	local out = ""
 	for _, item in Sub.flat() do
 		local c = item.c
-		out ..= c.id .. c.status .. (c.step or "") .. table.concat(c.tabs or {}, ",") .. ";"
+		out ..= c.id .. c.status .. table.concat(c.tabs or {}, ",") .. ";"
 	end
 	return out
 end

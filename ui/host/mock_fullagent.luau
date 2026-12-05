@@ -21,6 +21,22 @@ return function(H: any, mock: { [string]: any })
 		end)
 	end
 
+	-- A chat opened from a full-screen chat is full-screen too.
+	for _, name in { "open_chat", "new_chat" } do
+		local before = mock[name]
+		mock[name] = function(arg: any)
+			local from = H.chat:peek()
+			local full = from ~= nil and table.find(H.fullscreen:peek(), from.id) ~= nil
+			before(arg)
+			local to = H.chat:peek()
+			if full and to and table.find(H.fullscreen:peek(), to.id) == nil then
+				H.fullscreen:update(function(list)
+					table.insert(list, to.id)
+				end)
+			end
+		end
+	end
+
 	local TABS = {
 		{ chat = 21, title = "n8n Pricing · Plans for every team", url = "https://n8n.io/pricing/" },
 		{ chat = 22, title = "Docker | n8n Docs", url = "https://docs.n8n.io/hosting/installation/docker/" },

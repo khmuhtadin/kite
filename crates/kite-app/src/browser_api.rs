@@ -34,6 +34,7 @@ impl Browser for KiteBrowser {
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {
         // Private tabs are not the agent's.
         anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
+        crate::vault::agent_used(tab);
         Ok(Arc::new(TabCdp { tab }))
     }
 
@@ -56,6 +57,14 @@ impl Browser for KiteBrowser {
         anyhow::ensure!(!private::is_private(tab) && dialogs::open_dialog(tab).is_some(), "no dialog is open in tab {tab}");
         main_thread::run(move || dialogs::respond(tab, accept, text));
         Ok(())
+    }
+
+    fn autofill(&self, tab: TabId, within: Option<&str>) -> anyhow::Result<String> {
+        crate::vault::agent_fill(tab, within)
+    }
+
+    fn scrub(&self, tab: TabId, text: String) -> String {
+        crate::vault::scrub(tab, text)
     }
 
     fn save_boost(&self, host: &str, css: &str, js: &str) -> anyhow::Result<()> {

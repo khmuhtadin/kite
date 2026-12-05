@@ -29,7 +29,7 @@ pub fn summarize() {
     agent_runner::open_panel();
     std::thread::spawn(move || {
         let result = kite_automation::Page::new(&TabCdp { tab: tab.id }).text().and_then(|text| {
-            let text: String = text.chars().take(30_000).collect();
+            let text: String = crate::vault::scrub(tab.id, text).chars().take(30_000).collect();
             let prompt = format!(
                 "Summarize this web page for the user in at most 6 short bullet points, then one line on what they can do \
                  there. Plain markdown, no preamble. Do not use tools.\n\n<page>\n{text}\n</page>"

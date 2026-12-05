@@ -52,6 +52,7 @@ mod tab_actions;
 mod tab_model;
 mod tabs;
 mod tasks;
+mod vault;
 mod zoom;
 
 use cef::{args::Args, *};

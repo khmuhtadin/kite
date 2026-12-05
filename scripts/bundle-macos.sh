@@ -59,7 +59,11 @@ plist() { # path executable identifier is-helper
   $( [ "$4" = 0 ] && echo '<key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>Kite uses the microphone for dictation in the agent composer, and when a website asks for it.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Kite turns your speech into text on this Mac (on-device) when you dictate to an agent.</string>
-  <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>' )
+  <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>Web site URL</string>
+    <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+  </dict></array>' )
 </dict>
 </plist>
 EOF

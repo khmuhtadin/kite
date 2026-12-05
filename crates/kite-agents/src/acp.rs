@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,7 +27,9 @@ pub struct AcpSession {
     pending: Pending,
     terminals: Terminals,
     session_id: String,
-    next_id: u64,
+    next_id: Arc<AtomicU64>,
+    /// session/prompt requests not answered yet.
+    in_flight: Arc<AtomicU64>,
     cfg: SessionConfig,
 }
 
@@ -47,7 +50,8 @@ impl AcpSession {
         let (tx, rx) = channel();
         let pending: Pending = Arc::default();
         let terminals: Terminals = Arc::default();
-        let (pend, terms, w, agent, cfg2) = (pending.clone(), terminals.clone(), stdin.clone(), name.to_string(), cfg.clone());
+        let in_flight = Arc::new(AtomicU64::new(0));
+        let (pend, terms, w, agent, cfg2, flying) = (pending.clone(), terminals.clone(), stdin.clone(), name.to_string(), cfg.clone(), in_flight.clone());
         std::thread::spawn(move || {
             let mut last_done = true;
             while let Some(v) = proc::read_json(&mut stdout) {
@@ -65,6 +69,9 @@ impl AcpSession {
                     (Some(_), None) => {}
                     // The only requests Kite sends after startup are session/prompt.
                     (None, _) => {
+                        if flying.load(Ordering::Relaxed) > 0 {
+                            flying.fetch_sub(1, Ordering::Relaxed);
+                        }
                         if let Some(err) = v.get("error") {
                             events.push(Event::Error(err["message"].as_str().unwrap_or("agent error").to_string()));
                         }
@@ -82,15 +89,29 @@ impl AcpSession {
                 let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
             }
         });
-        Ok(AcpSession { child, stdin, rx, pending, terminals, session_id, next_id: 10, cfg })
+        Ok(AcpSession { child, stdin, rx, pending, terminals, session_id, next_id: Arc::new(AtomicU64::new(10)), in_flight, cfg })
     }
 }
 
+/// session/prompt. A prompt still running is cancelled first (it ends with its own Done): ACP has no steering.
+fn prompt(stdin: &Mutex<ChildStdin>, next_id: &AtomicU64, in_flight: &AtomicU64, session: &str, text: &str) -> anyhow::Result<()> {
+    if in_flight.load(Ordering::Relaxed) > 0 {
+        proc::write_json(stdin, &json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}))?;
+    }
+    in_flight.fetch_add(1, Ordering::Relaxed);
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let params = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+    proc::write_json(stdin, &json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params}))
+}
+
 impl Session for AcpSession {
-    fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
-        self.next_id += 1;
-        let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": prompt}]});
-        proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": self.next_id, "method": "session/prompt", "params": params}))
+    fn send(&mut self, text: &str) -> anyhow::Result<()> {
+        prompt(&self.stdin, &self.next_id, &self.in_flight, &self.session_id, text)
+    }
+
+    fn sender(&self) -> crate::Sender {
+        let (stdin, next_id, in_flight, session) = (self.stdin.clone(), self.next_id.clone(), self.in_flight.clone(), self.session_id.clone());
+        Box::new(move |text| prompt(&stdin, &next_id, &in_flight, &session, text))
     }
 
     fn next_event(&mut self) -> Option<Event> {
@@ -148,6 +169,13 @@ pub fn new_session_params(cfg: &SessionConfig) -> Value {
             "url": cfg.mcp_url,
             "headers": [{"name": "Authorization", "value": format!("Bearer {}", cfg.mcp_token)}],
         }));
+    }
+    for m in cfg.mcp_servers.iter().filter(|m| m.name != "kite") {
+        let env: Vec<Value> = m.env.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
+        servers.push(match m.command.split_first() {
+            Some((cmd, args)) => json!({"name": m.name, "command": cmd, "args": args, "env": env}),
+            None => json!({"type": "http", "name": m.name, "url": m.url, "headers": []}),
+        });
     }
     json!({"cwd": cfg.cwd, "mcpServers": servers})
 }
@@ -399,5 +427,30 @@ mod tests {
         let p = new_session_params(&SessionConfig { cwd: "/p".into(), mcp_url: "http://127.0.0.1:9/mcp".into(), mcp_token: "tok".into(), ..Default::default() });
         assert_eq!(p["mcpServers"][0]["headers"][0]["value"], "Bearer tok");
         assert_eq!(p["cwd"], "/p");
+        let cfg = SessionConfig {
+            mcp_servers: vec![crate::McpServer { name: "fs".into(), command: vec!["fs-mcp".into()], env: vec![("A".into(), "1".into())], ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(new_session_params(&cfg)["mcpServers"][0], json!({"name": "fs", "command": "fs-mcp", "args": [], "env": [{"name": "A", "value": "1"}]}));
+    }
+
+    #[test]
+    fn steer_cancels_then_prompts() {
+        let path = std::env::temp_dir().join(format!("kite-acp-steer-{}", std::process::id()));
+        let mut child = Command::new("/bin/sh").arg("-c").arg(format!("cat > {}", path.display())).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = Mutex::new(child.stdin.take().unwrap());
+        let (ids, flying) = (AtomicU64::new(1), AtomicU64::new(0));
+        prompt(&stdin, &ids, &flying, "s", "first").unwrap();
+        prompt(&stdin, &ids, &flying, "s", "go left").unwrap();
+        drop(stdin);
+        child.wait().unwrap();
+        let methods: Vec<String> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["method"].as_str().unwrap().to_string())
+            .collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(methods, ["session/prompt", "session/cancel", "session/prompt"]);
+        assert_eq!(flying.load(Ordering::Relaxed), 2);
     }
 }

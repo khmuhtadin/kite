@@ -155,6 +155,8 @@ impl Policy {
 fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
+        // A user MCP server's tool (`mcp__<server>__<tool>`): the tool, whatever its args say.
+        Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
         // The folder read from: a directory itself, else the file's parent.
@@ -220,6 +222,8 @@ pub fn classify(a: &Action) -> Category {
         // Kite's memory (kite.db): reading it is a read; a note is a local write like one in the project.
         "memory_search" => Category::Read,
         "memory_write" => Category::WriteInProject,
+        // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
+        "show" | "automation_propose" => Category::Read,
         "sign_in" | "signin" => Category::Signin,
         // Browser tools from kite-mcp
         "eval" => Category::Script,

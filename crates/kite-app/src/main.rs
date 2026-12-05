@@ -29,6 +29,7 @@ mod downloads;
 mod engine;
 mod errors;
 mod external;
+mod fullscreen;
 mod import_more;
 mod library;
 mod mac_app;

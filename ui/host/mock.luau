@@ -2193,5 +2193,6 @@ return function(H: any): { [string]: any }
 		end
 	end
 	require("./mock_computer")(H, mock)
+	require("./mock_fullagent")(H, mock)
 	return mock
 end

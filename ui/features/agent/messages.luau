@@ -11,6 +11,7 @@ local Names = require("./names")
 local Blocks = require("./blocks")
 local Page = require("./pagecard")
 local External = require("./external")
+local Subagents = require("../subagents")
 local contract = require("../../host/contract")
 type Message = contract.Message
 
@@ -297,6 +298,8 @@ local function row(id: number): any
 	local role = if m then m.role else "assistant"
 	if role == "user" then
 		return userRow(id)
+	elseif role == "tool" and m and (m.tool == "Agent" or m.tool == "Task") then
+		return Subagents.native(id)
 	elseif role == "tool" then
 		return toolRow(id)
 	elseif role == "error" then

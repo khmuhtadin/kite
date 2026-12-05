@@ -33,7 +33,7 @@ impl Browser for Vaulted {
     fn close(&self, tab: TabId) -> anyhow::Result<()> {
         self.inner.close(tab)
     }
-    fn autofill(&self, tab: TabId, within: Option<&str>) -> anyhow::Result<String> {
+    fn autofill(&self, tab: TabId, within: Option<&str>, _approved_url: &str) -> anyhow::Result<String> {
         let cdp = self.cdp(tab)?;
         Page::new(cdp.as_ref()).fill_login(&self.origin, within, "ann@example.com", SECRET)?;
         Ok(format!("Filled the saved login for {}.", self.origin))

@@ -54,9 +54,14 @@ pub trait Browser: Send + Sync {
         bail!("this browser has no boosts")
     }
     /// Fill the user's saved login for the tab's site into its login form (the one around ref `within`), after the
-    /// Approver allowed `autofill`. Returns what the agent is told: never the username or the password.
-    fn autofill(&self, _tab: TabId, _within: Option<&str>) -> anyhow::Result<String> {
+    /// Approver allowed `autofill` for `approved_url` (the tab's url then; refused if the tab left that origin).
+    /// Returns what the agent is told: never the username or the password.
+    fn autofill(&self, _tab: TabId, _within: Option<&str>, _approved_url: &str) -> anyhow::Result<String> {
         bail!("this browser has no saved logins")
+    }
+    /// Refuse a screenshot that could show a filled-in saved password (e.g. after a "show password" click).
+    fn screenshot_allowed(&self, _tab: TabId) -> anyhow::Result<()> {
+        Ok(())
     }
     /// `text` (a tool's output about the tab) with the saved passwords of the tab's site masked. Every page tool's
     /// output goes through it before the agent gets it.

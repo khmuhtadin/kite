@@ -223,16 +223,40 @@ pub fn set_permission_mode(value: &str) {
 pub struct KiteApprover;
 
 /// An agent's `autofill`: its card names the login that would be filled (vault.rs), whatever the agent passed.
+const LOGIN_TOOLS: &[&str] = &["autofill", "eval", "network", "request"];
+
+/// `eval`, `network` and `request` where a saved password can be on the page get `saved_login` (kite-perm then
+/// always asks).
 fn mark_login(a: &mut Action) {
-    if a.tool.strip_prefix("mcp__kite__").unwrap_or(&a.tool) != "autofill" {
+    let tool = a.tool.strip_prefix("mcp__kite__").unwrap_or(&a.tool).to_string();
+    if !LOGIN_TOOLS.contains(&tool.as_str()) {
         return;
     }
     let Some(args) = a.args.as_object_mut() else { return };
     args.remove("username");
+    args.remove("saved_login");
     let url = args.get("url").and_then(Value::as_str).unwrap_or("").to_string();
-    if let Some(user) = crate::vault::username_for(&url) {
-        args.insert("username".into(), json!(user));
+    if tool == "autofill" {
+        if let Some(user) = crate::vault::username_for(&url) {
+            args.insert("username".into(), json!(user));
+        }
+    } else if matches!(tool.as_str(), "eval" | "network" | "request") && crate::vault::guarded(&url) {
+        args.insert("saved_login".into(), json!(true));
     }
+}
+
+/// What goes back to the caller: never the username the card showed.
+fn unmark_login(tool: &str, args: Option<Value>) -> Option<Value> {
+    if !LOGIN_TOOLS.contains(&tool.strip_prefix("mcp__kite__").unwrap_or(tool)) {
+        return args;
+    }
+    args.map(|mut v| {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("username");
+            o.remove("saved_login");
+        }
+        v
+    })
 }
 
 /// A form submit (kite-mcp sets `submits`) on a site with no visit before today gets `new_site` (kite-perm's
@@ -288,7 +312,8 @@ impl kite_mcp::Approver for KiteApprover {
         a.project_root = project_root(chat);
         mark_new_site(&mut a);
         mark_login(&mut a);
-        check_edit(id, a, true)
+        let tool = a.tool.clone();
+        unmark_login(&tool, check_edit(id, a, true))
     }
 
     /// Outline the target when the user wants it always, or when this action will be asked.

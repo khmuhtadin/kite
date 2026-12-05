@@ -127,6 +127,10 @@ impl Policy {
         if c == Category::Read || self.mode == Mode::Full {
             return (c, Decision::Allow);
         }
+        // Page scripts and HTTP where a saved password can be: asked every time, whatever was remembered or set.
+        if saved_login_page(a) {
+            return (c, Decision::Ask);
+        }
         let check = self.checks.get(&c).copied();
         if check == Some(Check::Never) {
             return (c, Decision::Allow);
@@ -151,6 +155,9 @@ impl Policy {
     /// config writes and sensitive files are asked every time; so is anything without a subject.
     pub fn rememberable(a: &Action) -> bool {
         let c = classify(a);
+        if saved_login_page(a) {
+            return false;
+        }
         let ok = match c {
             Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
             Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
@@ -165,6 +172,9 @@ impl Policy {
 
     /// Whether answers for this action are kept: `rememberable`, or its category is set to FirstTime.
     fn keeps(&self, a: &Action, c: Category) -> bool {
+        if saved_login_page(a) {
+            return false;
+        }
         Policy::rememberable(a) || (self.checks.get(&c) == Some(&Check::FirstTime) && !subject(a, c).is_empty())
     }
 
@@ -209,6 +219,8 @@ impl Policy {
 fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
+        // Its own rules: an allowed "Sign in" click never allows filling a saved login.
+        Category::Signin if tool_name(&a.tool) == "autofill" => format!("autofill {}", origin(&str_field(&a.args, &["url"]).unwrap_or_default())),
         Category::Request => request_subject(&a.args),
         // A user MCP server's tool (`mcp__<server>__<tool>`): the tool, whatever its args say.
         Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
@@ -238,6 +250,12 @@ fn subject(a: &Action, c: Category) -> String {
         // Browser actions: the site, from the tab's url (never the agent-supplied label).
         _ => origin(&str_field(&a.args, &["url"]).unwrap_or_default()),
     }
+}
+
+/// kite-app sets `saved_login` on `eval`, `network` and `request` when the tab's site has a saved login or one was
+/// filled there (the agent's own value is never kept). Those are asked every time and never remembered.
+fn saved_login_page(a: &Action) -> bool {
+    matches!(tool_name(&a.tool), "eval" | "network" | "request") && a.args.get("saved_login").and_then(Value::as_bool) == Some(true)
 }
 
 /// `https://mail.google.com/x?y` -> `https://mail.google.com`. Empty when there is no `scheme://host`.
@@ -320,6 +338,8 @@ pub fn classify(a: &Action) -> Category {
         "dialog" => Category::Browse,
         // Browser tools from kite-mcp
         "eval" => Category::Script,
+        // Where a saved password can be on the page, reading the page's traffic is like running script in it.
+        "request" | "network" if saved_login_page(a) => Category::Script,
         "request" => classify_request(&a.args),
         "network" => Category::Read,
         "web_read" => Category::Browse,
@@ -918,6 +938,9 @@ pub fn describe(a: &Action) -> Card {
     push("Cwd", str_field(&a.args, &["cwd"]).filter(|d| !d.is_empty()));
     if c == Category::Script {
         push("Script", str_field(&a.args, &["expression", "script"]));
+    }
+    if saved_login_page(a) {
+        push("Saved password", Some("A password saved in Kite may be on this page".to_string()));
     }
     push("URL", str_field(&a.args, &["url"]));
     if tool == "request" {

@@ -247,6 +247,7 @@ impl Server {
         let mut args = checked?;
 
         if name == "screenshot" {
+            self.browser.screenshot_allowed(tab)?;
             let png = base64::engine::general_purpose::STANDARD.encode(page.screenshot()?);
             return Ok(json!([{"type": "image", "data": png, "mimeType": "image/png"}]));
         }
@@ -268,7 +269,7 @@ impl Server {
             }
             "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
             "text" => page.text()?,
-            "autofill" => self.browser.autofill(tab, r)?,
+            "autofill" => self.browser.autofill(tab, r, args["url"].as_str().unwrap_or(""))?,
             "back" => page.back()?,
             "forward" => page.forward()?,
             "close" => {

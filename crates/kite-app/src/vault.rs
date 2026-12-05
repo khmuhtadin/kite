@@ -20,7 +20,7 @@ use objc2::{msg_send, rc::Retained, runtime::{AnyClass, AnyObject, Bool}};
 use security_framework::passwords;
 use serde_json::{json, Value as Json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -39,8 +39,11 @@ const SAVE_OFFER_FOR: Duration = Duration::from_secs(180);
 static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
 /// Tabs whose page shows a password field now.
 static FORMS: LazyLock<Mutex<HashMap<TabId, bool>>> = LazyLock::new(Default::default);
-/// Entries filled into each tab (ids only), so their passwords are scrubbed there whatever the page is now.
-static FILLED: LazyLock<Mutex<HashMap<TabId, Vec<i64>>>> = LazyLock::new(Default::default);
+/// Entries filled into any tab since Kite started (ids only): their passwords are scrubbed from every agent output,
+/// on every tab (a revealed password can be copied elsewhere).
+static FILLED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// Tabs whose current page had a saved login filled in: no screenshots for agents until the next load.
+static FILLED_PAGE: LazyLock<Mutex<HashSet<TabId>>> = LazyLock::new(Default::default);
 /// When an agent last reached each tab (browser_api.rs).
 static AGENT_USED: LazyLock<Mutex<HashMap<TabId, Instant>>> = LazyLock::new(Default::default);
 static OFFER: Mutex<Option<Offer>> = Mutex::new(None);
@@ -128,6 +131,7 @@ fn host(origin: &str) -> &str {
 /// A page finished loading (main frame): put the login watch in it.
 pub fn page_loaded(tab: TabId, url: &str) {
     FORMS.lock().unwrap().remove(&tab);
+    FILLED_PAGE.lock().unwrap().remove(&tab);
     publish_autofill();
     if vault::origin_of(url).is_none() {
         return;
@@ -161,7 +165,8 @@ pub fn called(tab: TabId, payload: &str) {
         }
         Some("submit") => {
             let (username, password) = (v["username"].as_str().unwrap_or("").to_string(), v["password"].as_str().unwrap_or("").to_string());
-            main_thread::run(move || submitted(tab, username, password));
+            let from = v["origin"].as_str().unwrap_or("").to_string();
+            main_thread::run(move || submitted(tab, &from, username, password));
         }
         _ => {}
     }
@@ -208,13 +213,18 @@ fn fill(tab: TabId, id: i64) {
 }
 
 fn filled(tab: TabId, id: i64) {
-    FILLED.lock().unwrap().entry(tab).or_default().push(id);
+    let mut all = FILLED.lock().unwrap();
+    if !all.contains(&id) {
+        all.push(id);
+    }
+    drop(all);
+    FILLED_PAGE.lock().unwrap().insert(tab);
     store_glue::with(|s| s.vault_used(id));
     publish_list();
 }
 
 /// What a person submitted on `tab` (main thread): offer to save it, or to update the saved password.
-fn submitted(tab: TabId, username: String, password: String) {
+fn submitted(tab: TabId, from: &str, username: String, password: String) {
     if password.is_empty() || private::is_private(tab) {
         return;
     }
@@ -222,6 +232,10 @@ fn submitted(tab: TabId, username: String, password: String) {
         return;
     }
     let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { return };
+    // The tab moved on to another site since the form was sent: its origin is not the login's.
+    if vault::origin_of(from).as_deref() != Some(origin.as_str()) {
+        return;
+    }
     if store_glue::with(|s| s.vault_never()).unwrap_or_default().contains(&origin) {
         return;
     }
@@ -277,10 +291,11 @@ fn answer(choice: &str) {
 
 /// kite-mcp `autofill` (already approved): the most recently used login of the tab's site. The agent is told the
 /// site only.
-pub fn agent_fill(tab: TabId, within: Option<&str>) -> anyhow::Result<String> {
+pub fn agent_fill(tab: TabId, within: Option<&str>, approved_url: &str) -> anyhow::Result<String> {
     anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
+    anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
     let entry = store_glue::with(|s| s.vault_matching(&origin))
         .unwrap_or_default()
         .into_iter()
@@ -298,11 +313,22 @@ pub fn username_for(url: &str) -> Option<String> {
     store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().into_iter().next().map(|e| e.username)
 }
 
-/// `text` with the saved passwords of the tab's site, and any filled into the tab, masked. When they cannot be
-/// read, nothing of the page is returned.
+/// Whether a saved password can be on a page of `url`: its site has a saved login, or one was filled there.
+pub fn guarded(url: &str) -> bool {
+    let Some(origin) = vault::origin_of(url) else { return false };
+    !store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().is_empty()
+}
+
+/// Whether the tab's current page had a saved login filled in.
+pub fn filled_page(tab: TabId) -> bool {
+    FILLED_PAGE.lock().unwrap().contains(&tab)
+}
+
+/// `text` with the saved passwords of the tab's site, and every one filled since Kite started, masked. When they
+/// cannot be read, nothing of the page is returned.
 pub fn scrub(tab: TabId, text: String) -> String {
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
-    let mut ids: Vec<i64> = FILLED.lock().unwrap().get(&tab).cloned().unwrap_or_default();
+    let mut ids: Vec<i64> = FILLED.lock().unwrap().clone();
     if let Some(origin) = vault::origin_of(&url) {
         ids.extend(store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().iter().map(|e| e.id));
     }

@@ -59,8 +59,13 @@ impl Browser for KiteBrowser {
         Ok(())
     }
 
-    fn autofill(&self, tab: TabId, within: Option<&str>) -> anyhow::Result<String> {
-        crate::vault::agent_fill(tab, within)
+    fn autofill(&self, tab: TabId, within: Option<&str>, approved_url: &str) -> anyhow::Result<String> {
+        crate::vault::agent_fill(tab, within, approved_url)
+    }
+
+    fn screenshot_allowed(&self, tab: TabId) -> anyhow::Result<()> {
+        anyhow::ensure!(!crate::vault::filled_page(tab), "no screenshots of a page Kite filled a saved login into; use snapshot");
+        Ok(())
     }
 
     fn scrub(&self, tab: TabId, text: String) -> String {

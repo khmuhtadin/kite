@@ -286,5 +286,5 @@ fn login_fill_watch_and_redaction() {
     page.click(&find(&snap, "button", "Log in")).unwrap();
     page.eval("1").unwrap();
     let got = payloads(&cdp);
-    assert!(got.contains(&serde_json::json!({"kind": "submit", "username": "ann@example.com", "password": "hunter2-secret!"})), "{got:?}");
+    assert!(got.contains(&serde_json::json!({"kind": "submit", "origin": origin, "username": "ann@example.com", "password": "hunter2-secret!"})), "{got:?}");
 }

@@ -100,7 +100,8 @@ pub fn new_key() -> VaultKey {
 
 /// `https://Example.com:443/login?x` -> `https://example.com`. Only http(s); None for anything else.
 pub fn origin_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
+    let url = url.trim().replace('\\', "/");
+    let (scheme, rest) = url.split_once("://")?;
     let scheme = scheme.to_lowercase();
     if scheme != "http" && scheme != "https" {
         return None;
@@ -136,7 +137,8 @@ pub fn saved_origin(text: &str) -> Option<String> {
     let with_scheme = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
     let (scheme, rest) = with_scheme.split_once("://")?;
     match rest.strip_prefix("*.") {
-        Some(rest) => origin_of(&format!("{scheme}://{rest}")).map(|o| o.replacen("://", "://*.", 1)),
+        // A wildcard needs a site under it, never a bare suffix like `*.com`.
+        Some(rest) => origin_of(&format!("{scheme}://{rest}")).filter(|o| o.contains('.')).map(|o| o.replacen("://", "://*.", 1)),
         None => origin_of(&with_scheme),
     }
 }
@@ -460,6 +462,8 @@ mod tests {
         assert_eq!(saved_origin("http://*.Example.com/x").as_deref(), Some("http://*.example.com"));
         assert_eq!(saved_origin("example.com/login").as_deref(), Some("https://example.com"));
         assert_eq!(saved_origin("ftp://x"), None);
+        assert_eq!(saved_origin("*.com"), None, "no wildcard over a bare suffix");
+        assert_eq!(origin_of(r"https://evil.com\@a.com/").as_deref(), Some("https://evil.com"));
     }
 
     #[test]

@@ -13,6 +13,7 @@ local Sh = require("../kit/shaders")
 local Menu = require("../kit/menu")
 local Tabtools = require("./tabtools")
 local Pages = require("./pages")
+local Profiles = require("./profiles")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -477,8 +478,12 @@ local function tabRow(id: number)
 		end,
 		hover = { bg = C.raised },
 		label = function()
-			local t = tab()
-			return if t then t.title else ""
+			local t = tab() :: any
+			if not t then
+				return ""
+			end
+			local p = if t.profile and t.profile ~= "default" then H.profile(t.profile) else nil
+			return if p then t.title .. " (" .. p.name .. ")" else t.title
 		end,
 		-- A tab group's rail along its rows.
 		ui.show(function()
@@ -577,6 +582,16 @@ local function tabRow(id: number)
 			end,
 			opacity = ui.tween(sleeping, { from = 1, to = 0.5, duration = M.base }),
 		},
+		-- A tab in a profile other than "default": the profile's initial.
+		ui.show(function()
+			local t = tab() :: any
+			return t ~= nil and t.profile ~= nil and t.profile ~= "default"
+		end, function()
+			return Profiles.mark(function()
+				local t = tab() :: any
+				return t and t.profile
+			end, 15)
+		end),
 		-- An agent's tab: the agent's name, and on hover "Take" (the tab becomes the user's, the agent stops using it).
 		ui.show(function()
 			return agentChat:get() ~= nil
@@ -773,11 +788,22 @@ local function newTabRow()
 			Sidebar.focusOmnibox()
 		end,
 		context_menu = function()
-			return {
+			local items = {
 				ui.menu_item { "New Private Tab", on_click = function()
 					H.act("new_private_tab")
 				end },
 			}
+			if #H.profiles:peek() > 1 then
+				table.insert(items, ui.submenu {
+					label = "New Tab in Profile",
+					open = ui.state("new_tab_profiles", false),
+					table.unpack(Profiles.menuItems(function(id: string)
+						H.act("new_tab_in_profile", id)
+						Sidebar.focusOmnibox()
+					end)),
+				})
+			end
+			return items
 		end,
 		ui.div { w = S.icon, items = "center", Icons.icon("plus", 16) },
 		ui.text { "New Tab", grow = 1, text_size = T.type.body.size },

@@ -1,7 +1,7 @@
 //! kite-mcp's `Browser` on Kite's tabs. The tab model lives on the main
 //! thread; these methods run on MCP server threads, so they read the
 //! published snapshot and hand requests over.
-use crate::{boosts, cdp::TabCdp, dialogs, main_thread, private, tabs};
+use crate::{boosts, cdp::TabCdp, dialogs, main_thread, private, profiles, tabs};
 use kite_automation::Cdp;
 use kite_mcp::{Browser, TabId, TabInfo};
 use std::sync::Arc;
@@ -13,14 +13,22 @@ impl Browser for KiteBrowser {
         tabs::SNAPSHOT.lock().unwrap().clone()
     }
 
-    fn open(&self, url: &str) -> anyhow::Result<TabId> {
+    fn open(&self, url: &str, profile: &str) -> anyhow::Result<TabId> {
         let id = tabs::next_id();
         let url = tabs::fix_url(url);
+        profiles::set_tab(id, profile);
         // Runs before any CDP message for this tab (main_thread keeps order).
         main_thread::run(move || {
             tabs::with(|t| t.open(id, &url));
         });
         Ok(id)
+    }
+
+    fn chat_profile(&self, chat: Option<&str>) -> String {
+        match chat.and_then(|c| c.parse().ok()) {
+            Some(chat) => profiles::of_chat(chat),
+            None => profiles::DEFAULT.into(),
+        }
     }
 
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {

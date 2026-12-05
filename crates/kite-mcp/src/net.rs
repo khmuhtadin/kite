@@ -83,7 +83,7 @@ impl Server {
                 args["method"] = json!(method);
                 r.method = Some(method);
                 self.check(name, args, chat)?;
-                let tab = self.request_tab(tab_arg, &r.url)?;
+                let tab = self.request_tab(tab_arg, &r.url, chat)?;
                 let cdp = self.browser.cdp(tab)?;
                 let out = Page::new(cdp.as_ref()).request(&r)?;
                 Ok(text(format!("tab {tab}\n{}", serde_json::to_string_pretty(&out)?)))
@@ -92,8 +92,9 @@ impl Server {
         }
     }
 
-    /// The given tab, else the current or any tab on the url's site, else a new one on that site.
-    fn request_tab(&self, tab: Option<TabId>, url: &str) -> anyhow::Result<TabId> {
+    /// The given tab, else the current or any tab on the url's site in the chat's profile, else a new one
+    /// on that site in that profile.
+    fn request_tab(&self, tab: Option<TabId>, url: &str, chat: Option<&str>) -> anyhow::Result<TabId> {
         if let Some(t) = tab {
             return Ok(t);
         }
@@ -103,11 +104,12 @@ impl Server {
         }
         let tabs = self.browser.tabs();
         let current = *self.current.lock().unwrap();
-        let on_site = |t: &&crate::TabInfo| origin(&t.url) == site;
+        let profile = self.browser.chat_profile(chat);
+        let on_site = |t: &&crate::TabInfo| origin(&t.url) == site && t.profile == profile;
         if let Some(t) = tabs.iter().filter(on_site).find(|t| Some(t.id) == current).or(tabs.iter().find(on_site)) {
             return Ok(t.id);
         }
-        let t = self.browser.open("about:blank")?;
+        let t = self.browser.open("about:blank", &profile)?;
         let cdp = self.browser.cdp(t)?;
         Page::new(cdp.as_ref()).navigate(&format!("{site}/"))?;
         Ok(t)

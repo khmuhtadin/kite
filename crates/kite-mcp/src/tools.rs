@@ -32,9 +32,9 @@ pub fn list() -> Value {
 fn browser_tools() -> Value {
     let r = json!({"type": "string", "description": REF});
     json!([
-        tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.",
+        tool("tabs", "List open tabs (id, url, title, profile: whose cookies the tab has). Other tools act on the tab you last opened or used unless you pass `tab`.",
             json!({"mine": {"type": "boolean", "description": "Only the tabs you opened in this chat."}}), &[], true),
-        tool("open", "Open a URL in a new tab and make it the current tab. Waits for load and returns the page snapshot, so no separate snapshot call is needed.",
+        tool("open", "Open a URL in a new tab, in this chat's profile (its cookies and sign-ins), and make it the current tab. Waits for load and returns the page snapshot, so no separate snapshot call is needed.",
             json!({"url": {"type": "string", "description": "Absolute URL, e.g. https://example.com"}}), &["url"], false),
         tool("navigate", "Load a URL in the current tab, wait for it to finish loading, and return the page snapshot.",
             json!({"url": {"type": "string", "description": "Absolute URL."}}), &["url"], false),
@@ -77,7 +77,7 @@ fn browser_tools() -> Value {
                 "tags": {"type": "string", "description": "Optional words to find it by, space separated."}
             }), &["text"], false),
         // Kite itself. No tool changes the permission mode or rules, or reads API keys.
-        tool("kite_status", "Kite's state: version, open tab count, detected agents, providers (names, URLs, models, whether a key is set; never the key), permission mode, write_in_project, MCP port, Claude Code / Codex connections.",
+        tool("kite_status", "Kite's state: version, open tab count, profiles (id, name, colour, open tabs), detected agents, providers (names, URLs, models, whether a key is set; never the key), permission mode, write_in_project, MCP port, Claude Code / Codex connections.",
             json!({}), &[], true),
         tool("kite_list_providers", "OpenAI-compatible providers configured in Kite: name, base_url, model, has_key. Keys are never shown.", json!({}), &[], true),
         tool("kite_add_provider", "Add (or replace) an OpenAI-compatible provider in Kite and open Settings → Providers on it. Takes no API key: tell the user to paste the key there themselves, never in chat. The user approves this.",
@@ -168,13 +168,14 @@ impl Server {
         }
         if name == "open" {
             self.check(name, args.clone(), chat)?;
-            let tab = self.browser.open("about:blank")?;
+            let profile = self.browser.chat_profile(chat);
+            let tab = self.browser.open("about:blank", &profile)?;
             crate::agents::opened(chat, tab);
             self.set_current(tab);
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
             let changed = page.navigate(s(&args, "url")?)?;
-            return Ok(text(format!("opened tab {tab}\n{changed}\n\n{}", page.snapshot()?)));
+            return Ok(text(format!("opened tab {tab} (profile {profile})\n{changed}\n\n{}", page.snapshot()?)));
         }
 
         let tab = self.tab(&args)?;

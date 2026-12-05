@@ -863,6 +863,7 @@ pub fn publish() {
                     "parent": row.as_ref().and_then(|r| r.parent_id),
                     "children": orchestra::children(c.id),
                     "taken_over": c.taken_over,
+                    "profile": crate::profiles::of_chat(c.id),
                 })
             }
             None if pending.is_some() => json!({
@@ -893,6 +894,7 @@ fn running() -> Json {
                 "agent": row.agent,
                 "status": if pending { "waiting" } else { "working" },
                 "pending_approval": pending,
+                "profile": crate::profiles::of_chat(id),
             }))
         })
         .collect();

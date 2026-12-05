@@ -22,6 +22,8 @@ Cat.list = {
 	browse = { label = "Browse", icon = "globe", title = "Browsing", note = "Opening and reading pages in tabs." },
 	script = { label = "Page script", icon = "terminal", tint = "warning", title = "Running JavaScript in pages", note = "Code in a signed-in page can do what you can." },
 	request = { label = "Request", icon = "link", tint = "warning", title = "Web requests", note = "Calling a site or API directly, outside a tab." },
+	upload = { label = "Upload", icon = "arrow_up", tint = "warning", title = "Uploading project files", note = "Files from the project folder put on a site, asked once per site." },
+	submit_new_site = { label = "New site", icon = "globe", tint = "warning", title = "Forms on new sites", note = "Submitting a form on a site you never visited before today." },
 	kite_settings = { label = "Kite settings", icon = "kite", tint = "warning", title = "Changing Kite", note = "Providers, imports and Kite's own settings." },
 } :: { [string]: Info }
 

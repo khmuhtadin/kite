@@ -389,3 +389,43 @@ fn user_mcp_tools_ask_and_remember_per_tool() {
     assert_eq!(p.decide(&act("mcp__notes__delete", json!({}))).1, Decision::Ask);
     assert_eq!(p.decide(&act("mcp__kite__show", json!({"kind": "table"}))), (Category::Read, Decision::Allow));
 }
+
+#[test]
+fn uploads_and_new_site_submits() {
+    let mut p = Policy::default();
+    let site = |tool: &str, args: Value, url: &str| {
+        let mut a = act(tool, args);
+        a.args["url"] = json!(url);
+        a
+    };
+    // From the project: asked once per site, and the card lists the files.
+    let up = site("upload", json!({"ref": "e1", "paths": ["src/lib.rs"]}), "https://drive.example.com/u/1");
+    assert_eq!(p.decide(&up), (Category::Upload, Decision::Ask));
+    assert!(Policy::rememberable(&up));
+    let card = describe(&up);
+    assert_eq!(card.headline, "Upload files to a site");
+    assert!(card.rows.contains(&("Path".to_string(), "src/lib.rs".to_string())), "{:?}", card.rows);
+    p.remember(&up, true, Scope::Session);
+    let other_file = site("upload", json!({"ref": "e2", "paths": ["Cargo.toml"]}), "https://drive.example.com/x");
+    assert_eq!(p.decide(&other_file), (Category::Upload, Decision::Allow));
+    let other_site = site("upload", json!({"ref": "e2", "paths": ["Cargo.toml"]}), "https://evil.example.com/");
+    assert_eq!(p.decide(&other_site), (Category::Upload, Decision::Ask));
+    // From outside the project: like Send, every time, never remembered.
+    let out = site("upload", json!({"ref": "e1", "paths": ["/etc/hosts"]}), "https://drive.example.com/");
+    assert_eq!(p.decide(&out), (Category::Send, Decision::Ask));
+    assert!(!Policy::rememberable(&out));
+    let card = describe(&out);
+    assert_eq!(card.headline, "Upload files from outside the project");
+    assert!(card.rows.contains(&("Path".to_string(), "/etc/hosts".to_string())), "{:?}", card.rows);
+
+    // A form submit on a new site: asked, remembered per site.
+    let submit = site("click", json!({"ref": "e3", "label": "Continue", "submits": true, "new_site": true}), "https://new.example.com/signup");
+    assert_eq!(p.decide(&submit), (Category::SubmitNewSite, Decision::Ask));
+    assert!(Policy::rememberable(&submit));
+    p.remember(&submit, true, Scope::Session);
+    let again = site("press", json!({"key": "Enter", "label": "Email", "submits": true, "new_site": true}), "https://new.example.com/next");
+    assert_eq!(p.decide(&again), (Category::SubmitNewSite, Decision::Allow));
+    let known = site("click", json!({"ref": "e3", "label": "Continue", "submits": true, "new_site": false}), "https://old.example.com/");
+    assert_eq!(p.decide(&known), (Category::Browse, Decision::Allow));
+    assert_eq!(serde_json::to_value(Category::SubmitNewSite).unwrap(), json!("submit_new_site"));
+}

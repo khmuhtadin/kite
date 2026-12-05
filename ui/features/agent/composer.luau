@@ -47,6 +47,57 @@ local function send()
 	draft:set("")
 end
 
+-- ⌥Enter (or the queue button): run the message after the current turn instead of steering it.
+local function queue()
+	local text = draft:peek()
+	if string.match(text, "^%s*$") then
+		return
+	end
+	H.act("queue_message", text)
+	draft:set("")
+end
+
+local function queued(): { any }
+	local chat = H.chat:get()
+	return if chat then (chat :: any).queue or {} else {}
+end
+
+-- Messages waiting for the current turn to end, each with a remove button.
+local function queueList(): any
+	return ui.column {
+		gap = 4,
+		ui.each(queued, function(q: any)
+			return ui.row {
+				h = 24,
+				pl = 8,
+				pr = 2,
+				gap = 6,
+				items = "center",
+				rounded = T.radius.md,
+				bg = C.raised,
+				color = C.text_secondary,
+				Icons.icon("clock", 12),
+				ui.text { q.text, text_size = T.type.small.size, truncate = true, grow = 1, min_w = 0 },
+				B.pressable {
+					w = 20,
+					h = 20,
+					justify = "center",
+					rounded = T.radius.pill,
+					hover = { bg = C.selected },
+					role = "button",
+					label = "Remove from queue",
+					on_click = function()
+						H.act("unqueue_message", q.id)
+					end,
+					Icons.icon("close", 11),
+				},
+			}
+		end, { key = function(q: any)
+			return q.id
+		end }),
+	}
+end
+
 function Composer.focus()
 	local el = Composer.field:get()
 	if el then
@@ -349,6 +400,9 @@ local function composer(): any
 		shadow = T.shadow.card,
 		cursor = "text",
 		on_click = Composer.focus,
+		ui.show(function()
+			return #queued() > 0
+		end, queueList),
 		ui.show(Page.asking, askChip),
 		ui.show(listening, listeningStrip),
 		ui.textarea {
@@ -394,6 +448,10 @@ local function composer(): any
 				focused:set(false)
 			end,
 			on_key = function(e: any)
+				if e.key == "Enter" and e.alt and busy() then
+					queue()
+					return true
+				end
 				if e.key == "Enter" and not e.shift then
 					send()
 					return true
@@ -418,6 +476,14 @@ local function composer(): any
 					items = "center",
 					shrink = 0,
 					ui.text { "↵ steers", text_size = 11.5, color = C.text_faint, pr = 4 },
+					round({
+						w = 30,
+						h = 30,
+						color = C.text_secondary,
+						hover = { bg = C.raised, color = C.text },
+						on_click = queue,
+						Icons.icon("clock", 15),
+					}, "Queue: run after this turn", "⌥↵"),
 					round({
 						w = 30,
 						h = 30,

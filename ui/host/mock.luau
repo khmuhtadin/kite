@@ -197,6 +197,10 @@ return function(H: any): { [string]: any }
 			rows = { { label = "Request", value = "POST https://api.linear.app/graphql" }, { label = "Tool", value = "linear · create_issue" } } },
 		kite_settings = { id = "a-ks", category = "kite_settings", headline = "Add a provider to Kite", rememberable = false,
 			rows = { { label = "Provider", value = "OpenRouter" }, { label = "Model", value = "anthropic/claude-sonnet-4.5", key = "model" } } },
+		upload = { id = "a-up", category = "upload", headline = "Upload files to a site", rememberable = true,
+			rows = { { label = "URL", value = "https://drive.example.com/upload" }, { label = "Path", value = "~/Kite/report.pdf" } } },
+		submit_new_site = { id = "a-new", category = "submit_new_site", headline = "Submit a form on a site you never visited", rememberable = true,
+			rows = { { label = "URL", value = "https://signup.newshop.example/join" }, { label = "Element", value = "Continue" } } },
 		browse = { id = "a-browse", category = "browse", headline = "Open a page in a new tab", rememberable = true,
 			rows = { { label = "URL", value = "https://www.lufthansa.com/de/en/flight-search" } } },
 	}
@@ -468,7 +472,7 @@ return function(H: any): { [string]: any }
 
 	-- ── Safety, Bin, appearance, dictation ──────────────────────────────────────────────────────────────────────
 	local CHECKS = { "read_outside", "write_in_project", "write_outside", "write_config", "shell", "shell_destructive",
-		"send", "pay", "signin", "browse", "script", "request", "kite_settings" }
+		"send", "pay", "signin", "browse", "script", "request", "upload", "submit_new_site", "kite_settings" }
 	local checks = {}
 	for _, c in CHECKS do
 		table.insert(checks, {

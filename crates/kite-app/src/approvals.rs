@@ -199,6 +199,30 @@ pub fn set_permission_mode(value: &str) {
 /// Kite has none, so everything it does in files counts as outside.
 pub struct KiteApprover;
 
+/// A form submit (kite-mcp sets `submits`) on a site with no visit before today gets `new_site` (kite-perm's
+/// submit_new_site); the agent's own `new_site` is never trusted.
+fn mark_new_site(a: &mut Action) {
+    let Some(args) = a.args.as_object_mut() else { return };
+    args.remove("new_site");
+    if args.get("submits") != Some(&json!(true)) {
+        return;
+    }
+    let origin = kite_perm::origin(args.get("url").and_then(Value::as_str).unwrap_or(""));
+    if !origin.starts_with("http") {
+        return;
+    }
+    let visited = store_glue::with(|s| s.visited_origin_before(&origin, start_of_today()));
+    args.insert("new_site".into(), json!(visited == Some(false)));
+}
+
+/// Local midnight, unix seconds.
+fn start_of_today() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&now, &mut tm) };
+    now - (tm.tm_hour as i64 * 3600 + tm.tm_min as i64 * 60 + tm.tm_sec as i64)
+}
+
 fn project_root(chat: Option<&str>) -> Option<PathBuf> {
     let id = chat.and_then(|c| c.parse::<i64>().ok());
     id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd))
@@ -213,6 +237,7 @@ impl kite_mcp::Approver for KiteApprover {
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);
+        mark_new_site(&mut a);
         check(id, a)
     }
 
@@ -224,6 +249,7 @@ impl kite_mcp::Approver for KiteApprover {
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);
+        mark_new_site(&mut a);
         check_edit(id, a, true)
     }
 
@@ -231,6 +257,7 @@ impl kite_mcp::Approver for KiteApprover {
     fn preview(&self, chat: Option<&str>, a: &Action) -> bool {
         let mut a = a.clone();
         a.project_root = project_root(chat);
+        mark_new_site(&mut a);
         appearance::show_click_target() || POLICY.lock().unwrap().decide(&a).1 == Decision::Ask
     }
 }
@@ -250,6 +277,8 @@ const CHECKABLE: &[(Category, bool)] = &[
     (Category::Signin, false),
     (Category::Browse, false),
     (Category::Script, false),
+    (Category::Upload, false),
+    (Category::SubmitNewSite, false),
 ];
 
 fn check_name(c: Check) -> &'static str {

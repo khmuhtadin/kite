@@ -273,7 +273,11 @@ impl Tabs {
                     crate::store_glue::visit_title(&t.url, &t.title);
                 }
             }
-            Ev::Url(id, url) => self.update(id, |t| t.set_url(url)),
+            Ev::Url(id, url) => {
+                self.update(id, |t| t.set_url(url));
+                // To or from a new tab: its page shows or hides.
+                self.layout();
+            }
             Ev::FaviconUrl(id, url) => {
                 if let Some(live) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref()) {
                     let mut callback = FaviconDownload::new(id);
@@ -602,7 +606,7 @@ impl Tabs {
                 None => bounds,
             };
             // A new tab's blank page stays hidden: Kite draws the new-tab view there.
-            let shown = !covered && self.peek.is_none() && tab.url != NEW_TAB_URL && (pane.is_some() || Some(tab.id) == self.active);
+            let shown = !covered && self.peek.is_none() && (pane.is_some() || (Some(tab.id) == self.active && tab.url != NEW_TAB_URL));
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
@@ -654,13 +658,13 @@ impl Tabs {
         self.publish();
     }
 
-    /// Close a tab, remembering it in the recently closed list (private tabs never).
-    pub fn close(&mut self, id: TabId) {
+    /// The user closed a tab: remember it in the recently closed list (private tabs never), then close it.
+    pub fn close_remembered(&mut self, id: TabId) {
         if let Some(t) = self.tabs.iter().find(|t| t.id == id && !crate::private::is_private(t.id)) {
             let c = crate::closed::Closed { url: t.url.clone(), title: t.title.clone(), profile: crate::profiles::of_tab(id), closed: now() };
             crate::closed::push(&mut self.closed, c);
         }
-        self.drop_tab(id);
+        self.close(id);
     }
 
     /// Reopen a recently closed tab (`index` in `kite.closed`; None: the newest) in its profile.
@@ -671,8 +675,7 @@ impl Tabs {
         self.open(id, &c.url);
     }
 
-    /// Close a tab without remembering it.
-    fn drop_tab(&mut self, id: TabId) {
+    pub fn close(&mut self, id: TabId) {
         let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t)).collect();
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
@@ -739,7 +742,7 @@ impl Tabs {
             let Some(t) = self.tabs.iter().find(|t| t.id == id) else { continue };
             let (url, title) = (t.url.clone(), t.title.clone());
             self.model.archived(url, title, now());
-            self.drop_tab(id);
+            self.close(id);
         }
     }
 
@@ -865,6 +868,7 @@ impl Tabs {
         };
         browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
         self.update(id, |t| t.set_url(url));
+        self.layout();
         self.focus_page();
     }
 
@@ -1245,8 +1249,6 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
         return match event.windows_key_code {
             0x4E => Some("new_private_tab"), // N
-            0x41 => Some("open_palette"),    // A
-            0x54 => Some("reopen_closed"),   // T
             0xBB => Some("zoom_in"),         // + (shift =)
             _ => None,
         };
@@ -1260,7 +1262,6 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
-        0x4B => Some("open_palette"),  // K
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0

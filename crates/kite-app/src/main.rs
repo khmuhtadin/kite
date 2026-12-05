@@ -249,7 +249,7 @@ fn actions(host: &ScriptHost) {
     host.action("close_tab", |arg| {
         tabs::with(|t| {
             if let Some(id) = id(&arg).or(t.active_id()) {
-                t.close(id);
+                t.close_remembered(id);
             }
         });
     });

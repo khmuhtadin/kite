@@ -58,13 +58,13 @@ local function orb(): any
 	local size = 112
 	return ui.div {
 		w = 260,
-		h = 220,
+		h = 180,
 		relative = true,
 		items = "center",
 		justify = "center",
 		role = "img",
 		label = "Kite",
-		ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 260, h = 220 }, Sh.recipe.halo, C.accent, 0.22)),
+		ui.div(Sh.fill({ absolute = true, left = -30, top = -40, w = 320, h = 240 }, Sh.recipe.halo, C.accent, 0.22)),
 		ui.presence(agentMode, function(agent: boolean)
 			local recipe = table.clone(if agent then Sh.recipe.orb_live else Sh.recipe.orb)
 			recipe.cell = 2
@@ -146,8 +146,8 @@ local function mic(): any
 		justify = "center",
 		rounded = T.radius.pill,
 		label = "Dictate",
-		color = ui.tween(listening, { from = C.text_muted, to = C.on_accent, duration = M.fast }),
-		bg = ui.tween(listening, { from = C.clear, to = C.accent, duration = M.fast }),
+		color = ui.tween(listening, { from = C.text_muted, to = C.on_accent, duration = M.fast, ease = M.ease.out }),
+		bg = ui.tween(listening, { from = C.clear, to = C.accent, duration = M.fast, ease = M.ease.out }),
 		hover = { bg = C.raised, color = C.text },
 		on_press = function()
 			mine = true
@@ -173,7 +173,10 @@ local function suggestions(shown: any, sel: any, go: (url: string) -> ()): any
 			rounded = T.radius.md,
 			role = "option",
 			label = s.title,
-			bg = ui.tween(selected, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
+			checked = selected,
+			bg = function()
+				return if selected:get() then C.selected else C.clear
+			end,
 			hover = { bg = C.raised },
 			on_click = function()
 				go(s.url)
@@ -327,7 +330,7 @@ function Newtab.view(): any
 			bg = C.page,
 			on_mount = function()
 				if not M.reduced then
-					anime.animate(ref, { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.out })
+					anime.animate(ref, { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out })
 				end
 			end,
 			orb(),

@@ -964,7 +964,7 @@ function Tabtools.picture(id: number, props: { [string]: any }): any
 	end, function()
 		return ui.image { src = function()
 			return src() or ""
-		end, w_full = true, h_full = true, fit = "cover" }
+		end, w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } }
 	end, function()
 		return ui.column {
 			absolute = true,

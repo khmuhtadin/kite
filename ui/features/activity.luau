@@ -175,7 +175,7 @@ local function picture(tab: number): any
 			return ui.image { src = function()
 				local a = item(tab)
 				return if a then a.frame or "" else ""
-			end, w_full = true, h_full = true, fit = "cover" }
+			end, w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } } -- a page's top, not its middle
 		end, function()
 			return Tabtools.picture(tab, { w_full = true, h_full = true })
 		end),

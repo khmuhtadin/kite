@@ -947,6 +947,9 @@ fn now() -> u64 {
 const FULL_SIZE: NSAutoresizingMaskOptions =
     NSAutoresizingMaskOptions::ViewWidthSizable.union(NSAutoresizingMaskOptions::ViewHeightSizable);
 
+/// How far left of the content a page that draws unseen sits.
+const OUT_OF_SIGHT: f64 = 10_000.0;
+
 /// Place a browser's view and tell CEF whether it shows.
 /// `drawing`: the page keeps rendering (a screencast needs it) even when not `shown`.
 /// `pane`: a split pane, whose margins grow too so the panes keep their shares as the container resizes.
@@ -956,8 +959,14 @@ fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool, pane: bool) {
         | NSAutoresizingMaskOptions::ViewMinYMargin
         | NSAutoresizingMaskOptions::ViewMaxYMargin;
     live.view.setAutoresizingMask(if pane { FULL_SIZE | flexible } else { FULL_SIZE });
+    // A hidden view stops its page drawing (Chromium follows the view), so a page that must draw is moved
+    // out of the window instead: not seen, no clicks, still rendering.
+    let mut frame = frame;
+    if drawing && !shown {
+        frame.origin.x = -(frame.size.width + OUT_OF_SIGHT);
+    }
     live.view.setFrame(frame);
-    live.view.setHidden(!shown);
+    live.view.setHidden(!shown && !drawing);
     live.browser.host().unwrap().was_hidden(!drawing as i32);
 }
 

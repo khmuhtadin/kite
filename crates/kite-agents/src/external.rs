@@ -49,7 +49,7 @@ pub fn connect_codex(home: &Path, exe: &Path, skill: &str) -> anyhow::Result<()>
         text.push_str(if text.ends_with('\n') { "\n" } else { "\n\n" });
     }
     let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-    text.push_str(&format!("[mcp_servers.kite]\ncommand = \"{exe}\"\nargs = [\"mcp\"]\n"));
+    text.push_str(&format!("[mcp_servers.kite]\ncommand = \"{exe}\"\nargs = [\"mcp\"]\ntool_timeout_sec = 3600\n"));
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
     write_skill(&home.join(".agents/skills"), skill)
@@ -126,7 +126,7 @@ mod tests {
         connect_codex(&home, exe, "skill").unwrap();
         let text = std::fs::read_to_string(&config).unwrap();
         assert_eq!(text.matches("[mcp_servers.kite]").count(), 1, "{text}");
-        assert!(text.starts_with(before) && text.contains("command = \"/Applications/Kite.app/Contents/MacOS/Kite\"\nargs = [\"mcp\"]"), "{text}");
+        assert!(text.starts_with(before) && text.contains("command = \"/Applications/Kite.app/Contents/MacOS/Kite\"\nargs = [\"mcp\"]\ntool_timeout_sec = 3600"), "{text}");
         assert!(codex_connected(&home));
         assert_eq!(std::fs::read_to_string(home.join(".agents/skills/kite-browser/SKILL.md")).unwrap(), "skill");
         // A sub-table the user added goes too; the table after it stays.

@@ -279,7 +279,7 @@ pub fn open(profile: &str, url: &str) {
 pub const ACTIONS: &[&str] = &["new_profile", "edit_profile", "delete_profile", "new_tab_in_profile", "set_chat_profile"];
 
 /// contract.luau "Profiles".
-fn invoke(name: &str, a: &Json) {
+pub fn invoke(name: &str, a: &Json) {
     let s = |k: &str| a[k].as_str();
     match name {
         "new_profile" => {

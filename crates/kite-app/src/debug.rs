@@ -138,6 +138,8 @@ fn run(host: &ScriptHost, line: &str) {
             } else if crate::tab_actions::ACTIONS.contains(&name) {
                 let json = serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null);
                 crate::tab_actions::invoke(name, &json);
+            } else if crate::profiles::ACTIONS.contains(&name) {
+                crate::profiles::invoke(name, &serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null));
             } else if name == "toggle_sidebar" {
                 host.run_command(name);
             } else {
@@ -145,7 +147,7 @@ fn run(host: &ScriptHost, line: &str) {
             }
         }
         "state" => {
-            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private", "kite.running", "kite.pending_count", "kite.board", "kite.projects", "kite.automations", "kite.memory", "kite.ai_enabled", "kite.spaces", "kite.space", "kite.folders", "kite.archive", "kite.split", "kite.peek", "kite.switcher", "kite.checks", "kite.bin", "kite.appearance", "kite.sidebar"];
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private", "kite.running", "kite.pending_count", "kite.board", "kite.projects", "kite.automations", "kite.memory", "kite.ai_enabled", "kite.spaces", "kite.space", "kite.folders", "kite.archive", "kite.split", "kite.peek", "kite.switcher", "kite.checks", "kite.bin", "kite.appearance", "kite.sidebar", "kite.profiles", "kite.mentions", "kite.notifications"];
             let parts: Vec<String> = keys
                 .iter()
                 .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))

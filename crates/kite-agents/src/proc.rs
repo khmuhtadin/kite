@@ -91,7 +91,8 @@ pub fn only_std_fds(c: &mut Command) -> &mut Command {
 
 /// SIGTERM the process group led by `pid` (see `spawn`).
 pub fn kill_group(pid: u32) {
-    let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).status();
+    // stderr off: a group that already ended makes kill print "Operation not permitted".
+    let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).stderr(Stdio::null()).status();
 }
 
 pub fn write_json(stdin: &Mutex<ChildStdin>, v: &Value) -> anyhow::Result<()> {

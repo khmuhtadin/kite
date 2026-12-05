@@ -14,7 +14,10 @@ local S, M = T.size, T.motion
 local Panel = {}
 
 Panel.width = ui.persist("panel_width", S.panel)
-Header.openSettings = function()
+Header.openSettings = function(page: string?)
+	if page then
+		Settings.page:set(page)
+	end
 	Settings.open:set(true)
 end
 

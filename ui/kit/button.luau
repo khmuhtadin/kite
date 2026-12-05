@@ -1,5 +1,5 @@
 --!strict
--- Buttons. A press squishes to `T.motion.press_scale` (0.94) and the release springs back (520/30); hover fills fade
+-- Buttons. A press settles to `T.motion.press_scale` (0.97) and the release springs back (420/32); hover fills fade
 -- in Rust (`hover` styles), so no script runs while the pointer moves.
 --   B.pressable(props)   any node props plus on_click; the squish and the arrow cursor
 --   B.icon(props)        an icon button: { icon = "back", on_click, disabled?, tooltip?, keys? }
@@ -58,10 +58,10 @@ function B.icon(props: { icon: string, on_click: () -> (), disabled: any?, toolt
 end
 
 local TONES = {
-	primary = { bg = C.ink, color = C.on_ink, hover = { bg = C.text_secondary } },
-	secondary = { bg = C.raised, color = C.text, hover = { bg = C.selected } },
+	primary = { bg = C.accent, color = C.on_accent, hover = { bg = C.accent_hover } },
+	secondary = { bg = C.raised, color = C.text, hover = { bg = C.selected }, border = C.line_subtle },
 	ghost = { bg = C.clear, color = C.text_secondary, hover = { bg = C.raised, color = C.text } },
-	danger = { bg = C.danger_wash, color = C.danger, hover = { bg = C.danger_line } },
+	danger = { bg = C.danger_wash, color = C.danger_text, hover = { bg = C.danger_line } },
 }
 
 function B.button(props: { [any]: any }): any
@@ -69,13 +69,15 @@ function B.button(props: { [any]: any }): any
 	local small = props.size == "sm"
 	local node: { [any]: any } = {
 		h = if small then S.button_sm else S.button,
-		px = if small then 10 else 12,
-		gap = 6,
+		px = if small then 11 else 15,
+		gap = 7,
 		justify = "center",
 		rounded = T.radius.md,
 		bg = tone.bg,
 		color = tone.color,
 		hover = tone.hover,
+		border = if tone.border then 1 else nil,
+		border_color = tone.border,
 		text_size = if small then T.type.small.size else T.type.label.size,
 		weight = T.type.label.weight,
 		role = "button",
@@ -88,7 +90,7 @@ function B.button(props: { [any]: any }): any
 		end
 	end
 	if props.icon then
-		table.insert(node, Icons.icon(props.icon, 14))
+		table.insert(node, Icons.icon(props.icon, if small then 14 else 15))
 	end
 	for _, child in ipairs(props) do
 		table.insert(node, if type(child) == "string" then ui.text { child } else child)

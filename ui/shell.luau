@@ -1,6 +1,7 @@
 --!strict
--- The window: the tab sidebar on the left, the page card on the right. The page itself is a CEF browser view that
--- Rust places where `ui.host_view { name = "web" }` lays out (clipped to the card's rounded corners).
+-- The window: the tab sidebar on the left (⌘S folds it away), the page card, and the agent panel on the right. The page
+-- itself is a CEF browser view that Rust places where `ui.host_view { name = "web" }` lays out (clipped to the card's
+-- rounded corners), so it follows the sidebar's fold frame by frame.
 local T = require("./kit/tokens")
 local H = require("./host")
 local Sidebar = require("./features/sidebar")
@@ -31,10 +32,12 @@ function Shell.commands()
 	ui.command { id = "forward", title = "Forward", menu = "History", key = "cmd+]", run = function()
 		H.act("forward")
 	end }
+	ui.command { id = "toggle_sidebar", title = "Toggle Sidebar", menu = "View", key = "cmd+s", reserved = true, run = Sidebar.toggle }
 	Panel.commands()
 end
 
--- The load bar along the card's top edge: its width eases to the progress, and it fades once loaded.
+-- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
+-- Its width eases to the progress, and it fades once loaded.
 local function progressBar()
 	local loading = ui.computed(function()
 		local t = H.active()
@@ -44,9 +47,8 @@ local function progressBar()
 		absolute = true,
 		top = 0,
 		left = 0,
-		h = 2,
+		h = 3,
 		z = 1,
-		bg = C.accent,
 		w = function()
 			local t = H.active()
 			local p = if t and t.loading then math.max(t.progress, 0.08) else 1
@@ -56,6 +58,17 @@ local function progressBar()
 		layout_duration = M.medium,
 		layout_ease = M.ease.out,
 		opacity = ui.tween(loading, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
+		ui.div(Sh.fill({ absolute = true, left = 0, top = 0, right = 10, bottom = 0 }, Sh.recipe.tail, C.accent)),
+		ui.div {
+			absolute = true,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			w = 14,
+			rounded = 2,
+			bg = C.accent_hover,
+			shadow = { { blur = 8, color = C.accent } },
+		},
 	}
 end
 
@@ -63,7 +76,7 @@ end
 -- snapshots show the card as it sits in the window.
 local function standIn(): any
 	local function line(w: string): any
-		return ui.div(Sh.fill({ h = 12, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.35))
+		return ui.div(Sh.fill({ h = 13, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.3))
 	end
 	return ui.column {
 		absolute = true,
@@ -78,8 +91,9 @@ local function standIn(): any
 				local t = H.active()
 				return if t then t.title else ""
 			end,
-			text_size = 26,
-			weight = 600,
+			font = T.font.display,
+			text_size = 34,
+			weight = 500,
 			truncate = true,
 		},
 		ui.text {
@@ -111,6 +125,8 @@ function Shell.page(): any
 		rounded = T.radius.card,
 		overflow = "hidden",
 		bg = C.page,
+		border = 1,
+		border_color = C.line_subtle,
 		shadow = T.shadow.card,
 		progressBar(),
 		ui.host_view { name = "web", grow = 1 },
@@ -141,21 +157,60 @@ function Shell.root(props: { [any]: any }): any
 	return ui.row(props)
 end
 
+-- While the sidebar is hidden: a strip over the page, clear of the traffic lights, with the sidebar button, back,
+-- forward and reload, and the page's title. It folds open as the sidebar folds away.
+local function strip(): any
+	local hidden = ui.computed(function()
+		return not H.sidebar:get()
+	end)
+	return ui.row {
+		h = ui.tween(hidden, { from = 0, to = S.titlebar - S.gap, duration = M.sidebar, ease = M.ease.move }),
+		shrink = 0,
+		overflow = "hidden",
+		window_drag = true,
+		items = "center",
+		gap = 2,
+		pl = Sidebar.lightsInset,
+		pr = 4,
+		opacity = ui.tween(hidden, { from = 0, to = 1, duration = M.sidebar, ease = M.ease.out }),
+		Sidebar.toggleButton(),
+		ui.row { gap = 2, Sidebar.navButtons() },
+		ui.text {
+			function()
+				local t = H.active()
+				return if t then t.title else ""
+			end,
+			grow = 1,
+			truncate = true,
+			pl = 10,
+			color = C.text_muted,
+			text_size = T.type.label.size,
+		},
+	}
+end
+
 function Shell.view(): any
+	local spacer, edge, sidebar = Sidebar.dock()
 	return ui.row {
 		w_full = true,
 		h_full = true,
-		Sidebar.view(),
+		relative = true,
+		spacer,
 		ui.column {
 			grow = 1,
+			min_w = 0,
 			pt = S.gap,
 			pr = function()
 				return if H.panel:get() then 0 else S.gap
 			end,
+			pl = ui.tween(H.sidebar, { from = S.gap, to = 0, duration = M.sidebar, ease = M.ease.move }),
 			pb = S.gap,
+			strip(),
 			Shell.page(),
 		},
 		Panel.view(),
+		edge,
+		sidebar,
 	}
 end
 

@@ -1,7 +1,8 @@
 --!strict
 -- Dialogs: zgx's `ui.modal` (centred over a dimmed window, focus trapped, Escape closes) with a title bar and the
--- overlay elevation, scaling in over 200 ms.
---   Dialog { open = state, title = "Settings", w = 560, …children }
+-- overlay elevation, scaling in over 200 ms. The title is set in the display face.
+--   Dialog { open = state, title = "Settings", w = 560, bare = true?, …children }   bare: no title bar (the content
+--   draws its own and its close)
 local T = require("./tokens")
 local B = require("./button")
 
@@ -27,7 +28,7 @@ return function(props: { [string]: any }): any
 		bg = C.elevated,
 		rounded = T.radius.xl,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		shadow = T.shadow.overlay,
 		color = C.text,
 		text_size = T.type.body.size,
@@ -42,15 +43,15 @@ return function(props: { [string]: any }): any
 					anime.animate(ref, { opacity = { 0, 1 }, scale = { 0.97, 1 }, duration = M.medium, ease = M.ease.enter })
 				end
 			end,
-			ui.row {
-				h = 48,
-				pl = 18,
-				pr = 10,
+			if props.bare then nil else ui.row {
+				h = 60,
+				pl = 22,
+				pr = 12,
 				shrink = 0,
 				items = "center",
 				border_sides = { 0, 0, 1, 0 },
 				border_color = C.line_subtle,
-				ui.text { title, grow = 1, text_size = T.type.title.size, weight = T.type.title.weight },
+				ui.text { title, grow = 1, font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight },
 				B.icon { icon = "close", tooltip = "Close", keys = "esc", on_click = function()
 					open:set(false)
 				end },

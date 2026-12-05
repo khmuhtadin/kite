@@ -26,7 +26,8 @@ local ENTRIES = {
 	"shell", "panel", "panel:empty", "panel:streaming", "panel:error",
 	"approval:read", "approval:write_in_project", "approval:write_outside", "approval:shell",
 	"approval:shell_destructive", "approval:send", "approval:pay", "approval:signin", "approval:browse",
-	"settings", "settings:import", "sidebar", "kit",
+	"settings", "settings:providers", "settings:permissions", "settings:full", "settings:mcp", "settings:import",
+	"shell:hidden", "shell:peek", "shell:full", "sidebar", "kit",
 }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
@@ -44,7 +45,11 @@ ui.effect(function()
 	else
 		H.mock.scenario("conversation")
 	end
-	Settings.page:set(if e == "settings:import" then "import" else "providers")
+	local pageName = string.match(e, "^settings:(.+)$")
+	Settings.page:set(if pageName == nil then "agents" elseif pageName == "full" then "permissions" else pageName)
+	H.permission_mode:set(if e == "settings:full" or e == "shell:full" then "full" else "guard")
+	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
+	Sidebar.peek:set(e == "shell:peek")
 end)
 
 local function frame(child: any, w: number?): any
@@ -86,10 +91,12 @@ local function kitPage(): any
 			ui.column { gap = 12, label("ORB"), ui.row { gap = 28, table.unpack(orbs) }, ui.row { gap = 14, table.unpack(smallOrbs) } },
 			ui.column {
 				gap = 12,
-				label("DITHER FILLS (12 FPS)"),
+				label("DITHER FILLS (15 FPS): LOADING, KITE TAIL, ACTIVE GLOW, SKELETON, WORKING"),
 				ui.row {
 					gap = 14,
-					ui.div(S.fill({ w = 220, h = 56, rounded = T.radius.lg, bg = C.page }, S.recipe.loading, C.text, 0.8)),
+					ui.div(S.fill({ w = 220, h = 56, rounded = T.radius.lg, bg = C.page }, S.recipe.loading, C.accent, 0.8)),
+					ui.div(S.fill({ w = 220, h = 6, rounded = 2 }, S.recipe.tail, C.accent)),
+					ui.div(S.fill({ w = 220, h = 36, rounded = T.radius.md, bg = C.selected }, S.recipe.glow, C.accent, 0.34)),
 					ui.column {
 						gap = 8,
 						w = 220,
@@ -140,8 +147,8 @@ local function kitPage(): any
 							menuOpen:set(not menuOpen:peek())
 						end },
 						Menu.header("AGENTS"),
-						Menu.item { label = "Claude Code", detail = "2.1.4", checked = true, lead = Orb { status = "done", size = 12 }, on_click = function() end },
-						Menu.item { label = "Codex", detail = "0.48.0", checked = false, lead = Orb { status = "idle", size = 12 }, on_click = function() end },
+						Menu.item { label = "Claude Code", detail = "2.1.337", checked = true, lead = Orb { status = "done", size = 12 }, on_click = function() end },
+						Menu.item { label = "Codex", detail = "0.171.0", checked = false, lead = Orb { status = "idle", size = 12 }, on_click = function() end },
 						Menu.separator(),
 						Menu.item { label = "New chat", icon = "compose", shortcut = "⌘⇧E", on_click = function() end },
 						Menu.item { label = "Delete chat", icon = "trash", danger = true, on_click = function() end },
@@ -167,8 +174,8 @@ local function kitPage(): any
 					title = "Delete this chat?",
 					w = 400,
 					ui.column {
-						p = 18,
-						gap = 16,
+						p = 22,
+						gap = 20,
 						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 20 },
 						ui.row { justify = "end", gap = 8, B.button { "Cancel", on_click = function()
 							dialogOpen:set(false)
@@ -190,10 +197,10 @@ local function kitPage(): any
 end
 
 local function stage(e: string): any
-	if e == "shell" then
+	if string.sub(e, 1, 5) == "shell" then
 		return Shell.view()
-	elseif e == "settings" or e == "settings:import" then
-		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 600, frame(Settings.content(), 720) } }
+	elseif string.sub(e, 1, 8) == "settings" then
+		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 640, frame(Settings.content(), 800) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "kit" then

@@ -1,6 +1,7 @@
 --!strict
 -- The panel's header, level with the traffic lights: the status orb, the agent picker (which agents are installed and
--- signed in), and the chats list, new chat, settings and close.
+-- signed in), the red Full Access pill while that mode is on, and the chats list (new chat is there and ⌘⇧E),
+-- settings and close.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -9,20 +10,51 @@ local Menu = require("../../kit/menu")
 local Popover = require("../../kit/popover")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
+local Names = require("./names")
 
 local C, S, M = T.color, T.size, T.motion
 local Header = {}
 
--- Set by the panel: opens the settings dialog.
-Header.openSettings = function() end
+-- Set by the panel: opens the settings dialog (at a page, when given).
+Header.openSettings = function(_page: string?) end
 
 local function currentAgent(): string?
 	local chat = H.chat:get()
 	return if chat then chat.agent else nil
 end
 
-local function dot(on: boolean?): any
-	return ui.div { w = 7, h = 7, rounded = T.radius.pill, bg = if on then C.done else C.text_faint }
+-- One agent in the picker: its chip (with the sign-in dot), name and short version; a check on the open chat's.
+local function agentItem(a: any): any
+	local signedIn = a.signed_in ~= false
+	return Menu.item {
+		label = Names.name(a),
+		lead = Names.chip(a, 24),
+		detail = if signedIn then Names.version(a) else "Sign in",
+		checked = a.id == currentAgent(),
+		disabled = not signedIn,
+		on_click = function()
+			local chat = H.chat:peek()
+			H.act("new_chat", { agent = a.id, cwd = if chat then chat.cwd else nil })
+		end,
+	}
+end
+
+-- No agent found: what to install, and the way to a provider.
+local function noAgents(): any
+	return ui.column {
+		px = 12,
+		pt = 12,
+		pb = 10,
+		gap = 6,
+		ui.text { "No agents on this Mac yet", weight = 600 },
+		ui.text {
+			"Install Claude Code, Codex or an ACP agent such as OpenCode, or add an OpenAI-compatible provider.",
+			wrap = true,
+			color = C.text_muted,
+			text_size = T.type.small.size,
+			line_height = 18,
+		},
+	}
 end
 
 local function agentPicker(): any
@@ -30,52 +62,75 @@ local function agentPicker(): any
 	return Menu.menu {
 		open = open,
 		label = "Agent",
-		w = 260,
+		w = 300,
 		anchor = B.pressable(Tip.add({
-			h = 28,
-			pl = 8,
+			h = 30,
+			pl = 4,
 			pr = 6,
-			gap = 6,
+			gap = 7,
 			rounded = T.radius.md,
 			hover = { bg = C.raised },
 			role = "button",
 			on_click = function()
 				open:set(not open:peek())
 			end,
+			Orb { status = H.status, size = 20 },
 			ui.text {
 				function()
 					local a = H.agent(currentAgent())
-					return if a then a.name else "Choose an agent"
+					return if a then Names.name(a) else "Choose an agent"
 				end,
-				weight = T.type.label.weight,
+				weight = T.type.title.weight,
 				text_size = T.type.label.size,
-				truncate = true,
+				shrink = 0,
 			},
-			ui.div { color = C.text_muted, Icons.icon("chevron_down", 13) },
+			ui.div { color = C.text_muted, Icons.icon("chevron_down", 14) },
 		}, "Switch agent (starts a new chat)")),
 		build = function()
+			local list = H.agents:peek()
 			local items = { Menu.header("AGENTS") }
-			for _, a in H.agents:peek() do
-				local signedIn = a.signed_in ~= false
-				table.insert(items, Menu.item {
-					label = a.name,
-					lead = dot(signedIn),
-					detail = if signedIn then a.version else "signed out",
-					checked = a.id == currentAgent(),
-					disabled = not signedIn,
-					on_click = function()
-						local chat = H.chat:peek()
-						H.act("new_chat", { agent = a.id, cwd = if chat then chat.cwd else nil })
-					end,
-				})
+			if #list == 0 then
+				table.insert(items, noAgents())
+			end
+			for _, a in list do
+				table.insert(items, agentItem(a))
 			end
 			table.insert(items, Menu.separator())
-			table.insert(items, Menu.item { label = "Agents and providers…", icon = "gear", on_click = function()
+			table.insert(items, Menu.item { label = "Agents and providers…", icon = "gear", shortcut = "⌘,", on_click = function()
 				Header.openSettings()
 			end })
 			return ui.column(items)
 		end,
 	}
+end
+
+-- Full Access is on: every agent action runs unasked. Red, and it stays while the mode does.
+local function fullAccessPill(): any
+	return ui.show(function()
+		return H.permission_mode:get() == "full"
+	end, function()
+		return B.pressable(Tip.add({
+			press_scale = 1,
+			h = 22,
+			pl = 6,
+			pr = 8,
+			gap = 4,
+			shrink = 0,
+			rounded = T.radius.pill,
+			bg = C.danger_wash,
+			border = 1,
+			border_color = C.danger_line,
+			color = C.danger_text,
+			text_size = 11.5,
+			weight = 600,
+			role = "button",
+			on_click = function()
+				Header.openSettings("permissions")
+			end,
+			Icons.icon("bolt", 12),
+			ui.text { "Full Access" },
+		}, "Agents act without asking. Turn off in Settings › Permissions"))
+	end)
 end
 
 -- The open chat's model: the agent's default or one it lists (`models`). Hidden for agents that list none.
@@ -91,12 +146,12 @@ local function modelPicker(): any
 		return Menu.menu {
 			open = open,
 			label = "Model",
-			w = 220,
+			w = 240,
 			anchor = B.pressable(Tip.add({
-				h = 24,
-				pl = 7,
+				h = 26,
+				pl = 6,
 				pr = 4,
-				gap = 3,
+				gap = 2,
 				rounded = T.radius.sm,
 				color = C.text_muted,
 				hover = { bg = C.raised, color = C.text_secondary },
@@ -110,9 +165,9 @@ local function modelPicker(): any
 						return if chat and chat.model then chat.model else "Default"
 					end,
 					text_size = T.type.small.size,
-					font = T.font.mono,
 					truncate = true,
-					max_w = 120,
+					shrink = 0,
+					max_w = 96,
 				},
 				Icons.icon("chevron_down", 12),
 			}, "Model for this chat")),
@@ -159,7 +214,7 @@ local function chatsList(): any
 	return Popover {
 		open = open,
 		label = "Chats",
-		w = 320,
+		w = 340,
 		placement = { side = "bottom", align = "end", offset = 6 },
 		anchor = B.icon { icon = "history", tooltip = "Chats", on_click = function()
 			open:set(not open:peek())
@@ -171,9 +226,9 @@ local function chatsList(): any
 				table.insert(rows, B.pressable {
 					press_scale = 1,
 					min_w = 0,
-					h = 44,
+					h = 52,
 					px = 10,
-					gap = 10,
+					gap = 11,
 					rounded = T.radius.md,
 					focusable = true,
 					role = "option",
@@ -188,31 +243,35 @@ local function chatsList(): any
 						open:set(false)
 						H.act("open_chat", c.id)
 					end,
+					Names.chip(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }, 26),
 					ui.column {
 						grow = 1,
 						min_w = 0,
-						gap = 2,
-						ui.text { c.title, truncate = true },
-						ui.text { if a then a.name else c.agent, color = C.text_muted, text_size = T.type.small.size },
+						gap = 3,
+						ui.text { c.title, truncate = true, weight = 500 },
+						ui.text { Names.name(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }), color = C.text_muted, text_size = T.type.small.size },
 					},
-					ui.text { ago(c.updated), color = C.text_muted, text_size = T.type.small.size },
+					ui.text { ago(c.updated), color = C.text_faint, text_size = T.type.small.size, font = T.font.mono },
 				})
 			end
 			return ui.column {
 				gap = 2,
 				min_w = 0,
 				ui.row {
-					px = 10,
-					pt = 4,
-					pb = 6,
+					pl = 10,
+					pr = 4,
+					pt = 6,
+					pb = 8,
 					items = "center",
-					ui.text { "Chats", grow = 1, weight = 600 },
+					ui.text { "Chats", grow = 1, font = T.font.display, text_size = T.type.title.size + 2, weight = 500 },
 					B.button { "New chat", tone = "ghost", size = "sm", icon = "compose", on_click = function()
 						open:set(false)
 						Header.newChat()
 					end },
 				},
-				ui.scroll { max_h = 360, w = 306, ui.column { gap = 2, min_w = 0, table.unpack(rows) } },
+				if #rows == 0
+					then ui.text { "No chats yet. Start one with ⌘⇧E.", px = 10, pb = 10, color = C.text_muted, text_size = T.type.small.size }
+					else ui.scroll { max_h = 380, w = 326, ui.column { gap = 2, min_w = 0, table.unpack(rows) } },
 			}
 		end,
 	}
@@ -234,16 +293,14 @@ function Header.view(): any
 		shrink = 0,
 		window_drag = true,
 		items = "center",
-		pl = 12,
+		pl = 10,
 		pr = 8,
-		gap = 4,
-		Orb { status = H.status, size = 16 },
-		ui.div { w = 2 },
+		gap = 2,
 		agentPicker(),
 		modelPicker(),
 		ui.div { grow = 1 },
+		fullAccessPill(),
 		chatsList(),
-		B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", on_click = Header.newChat },
 		B.icon { icon = "gear", tooltip = "Settings", keys = "⌘,", on_click = function()
 			Header.openSettings()
 		end },

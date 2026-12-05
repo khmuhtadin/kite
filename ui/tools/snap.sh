@@ -5,13 +5,14 @@
 set -euo pipefail
 UI="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?out dir}"; shift
-BIN="${ZGX_BIN:-$HOME/Projects/kite-target/wt-ui/tools/bin}"
+BIN="${ZGX_BIN:-$HOME/Projects/kite-target/tools/bin}"
 mkdir -p "$OUT"
 ENTRIES=("$@")
 if [ ${#ENTRIES[@]} -eq 0 ]; then
   ENTRIES=(shell panel panel:empty panel:streaming panel:error approval:read approval:write_in_project
     approval:write_outside approval:shell approval:shell_destructive approval:send approval:pay approval:signin
-    approval:browse settings sidebar kit)
+    approval:browse settings settings:providers settings:permissions settings:full settings:mcp settings:import
+    shell:hidden shell:peek shell:full sidebar kit)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!

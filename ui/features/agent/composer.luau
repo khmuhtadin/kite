@@ -6,13 +6,14 @@ local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
+local Names = require("./names")
 
 local C, M = T.color, T.motion
 local Composer = {}
 
 Composer.field = ui.ref()
 local draft = ui.state("composer_draft", "")
-local LINE = 19
+local LINE = 21
 
 local function busy(): boolean
 	local s = H.status()
@@ -43,19 +44,20 @@ end
 local function folderChip(): any
 	return B.pressable(Tip.add({
 		press_scale = 0.97,
-		h = 26,
-		pl = 7,
-		pr = 9,
+		h = 28,
+		pl = 8,
+		pr = 10,
 		gap = 6,
-		rounded = T.radius.md,
+		rounded = T.radius.pill,
+		bg = C.raised,
 		color = C.text_secondary,
 		text_size = T.type.small.size,
-		hover = { bg = C.raised, color = C.text },
+		hover = { bg = C.selected, color = C.text },
 		role = "button",
 		on_click = function()
 			H.act("pick_folder")
 		end,
-		Icons.icon("folder", 14),
+		ui.div { color = C.accent_text, Icons.icon("folder", 14) },
 		ui.text {
 			function()
 				local chat = H.chat:get()
@@ -72,28 +74,27 @@ local function sendButton(): any
 		return string.match(draft:get(), "^%s*$") ~= nil
 	end)
 	return B.pressable(Tip.add({
-		w = 28,
-		h = 28,
+		w = 32,
+		h = 32,
 		justify = "center",
 		rounded = T.radius.pill,
-		bg = C.ink,
-		color = C.on_ink,
-		opacity = ui.tween(empty, { from = 1, to = 0.3, duration = M.fast }),
+		bg = ui.tween(empty, { from = C.accent, to = C.selected, duration = M.base, ease = M.ease.out }),
+		color = ui.tween(empty, { from = C.on_accent, to = C.text_faint, duration = M.base, ease = M.ease.out }),
 		role = "button",
 		on_click = send,
-		Icons.icon("arrow_up", 15),
+		Icons.icon("arrow_up", 16),
 	}, "Send", "↵"))
 end
 
 local function stopButton(): any
 	return B.pressable(Tip.add({
-		w = 28,
-		h = 28,
+		w = 32,
+		h = 32,
 		justify = "center",
 		rounded = T.radius.pill,
-		bg = C.selected,
-		color = C.text,
-		hover = { bg = C.line_strong },
+		bg = C.text,
+		color = C.on_ink,
+		hover = { bg = C.text_secondary },
 		role = "button",
 		on_click = function()
 			H.act("stop_agent")
@@ -107,14 +108,14 @@ function Composer.view(): any
 	return ui.column {
 		mx = 12,
 		mb = 12,
-		px = 12,
-		pt = 10,
-		pb = 8,
-		gap = 6,
+		px = 14,
+		pt = 12,
+		pb = 10,
+		gap = 8,
 		rounded = T.radius.xl,
 		bg = C.field,
 		border = 1,
-		border_color = ui.tween(focused, { from = C.line_subtle, to = C.line_strong, duration = M.base, ease = M.ease.out }),
+		border_color = ui.tween(focused, { from = C.line, to = C.accent_line, duration = M.base, ease = M.ease.out }),
 		shadow = T.shadow.card,
 		cursor = "text",
 		on_click = Composer.focus,
@@ -126,7 +127,7 @@ function Composer.view(): any
 			placeholder = function()
 				local chat = H.chat:get()
 				local a = H.agent(if chat then chat.agent else nil)
-				return "Ask " .. (if a then a.name else "the agent") .. " to do something…"
+				return "Ask " .. (if a then Names.name(a) else "the agent") .. " to do something…"
 			end,
 			placeholder_color = C.text_faint,
 			w_full = true,
@@ -134,7 +135,7 @@ function Composer.view(): any
 				local text = draft:get()
 				local lines = 1
 				for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-					lines += math.floor(#line / 46)
+					lines += math.floor(#line / 44)
 				end
 				local _, breaks = string.gsub(text, "\n", "")
 				lines += breaks
@@ -166,19 +167,19 @@ function Composer.view(): any
 		ui.row {
 			items = "center",
 			gap = 6,
-			ml = -6,
+			ml = -4,
 			folderChip(),
 			ui.div { grow = 1 },
 			ui.div {
-				w = 28,
-				h = 28,
+				w = 32,
+				h = 32,
 				ui.presence(function()
 					return if busy() then "stop" else "send"
 				end, function(which: string)
 					return if which == "stop" then stopButton() else sendButton()
 				end, {
-					w = 28,
-					h = 28,
+					w = 32,
+					h = 32,
 					enter = { opacity = { 0, 1 }, scale = { 0.8, 1 }, duration = M.base, ease = M.ease.enter },
 					exit = { opacity = { 1, 0 }, scale = { 1, 0.8 }, duration = M.exit, ease = M.ease.exit },
 				}),

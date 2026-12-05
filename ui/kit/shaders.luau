@@ -130,6 +130,8 @@ S.recipe = {
 	-- The active tab's glow: lit at its left edge, fading out across the row. Still.
 	glow = { mode = 0, cell = 1, angle = 90, from = 0.7, to = 0, curve = 0.9, noise = 0.18, scale = 5, seed = 3 } :: Recipe,
 	-- A wide soft halo (behind the empty state's mark).
+	-- The window's grain: a faint, still scatter of dots over the ground.
+	grain = { mode = 0, cell = 1, from = 0.06, to = 0.06, noise = 0.5, scale = 90, seed = 11 } :: Recipe,
 	halo = { mode = 1, cell = 1.5, from = 0.55, to = 0, curve = 0.8, noise = 0.25, scale = 3, speed = 0.4, radius = 0.5, live = true } :: Recipe,
 }
 
@@ -145,6 +147,9 @@ end
 -- Fill `props` with the dither at `recipe`, inked `ink` (a hex colour), at `alpha`.
 function S.fill(props: { [string]: any }, recipe: Recipe, ink: string, alpha: number?): { [string]: any }
 	local r = recipe
+	if not T.fx.dither then
+		return props
+	end
 	props.bg_shader = S.dither
 	props.shader_params = {
 		S.rgba(ink, alpha),

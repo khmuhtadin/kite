@@ -31,14 +31,30 @@ pub struct TabCdp {
 
 impl kite_automation::Cdp for TabCdp {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        self.call(method, params, true)
+    }
+}
+
+impl TabCdp {
+    fn call(&self, method: &str, params: Value, first: bool) -> anyhow::Result<Value> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         PENDING.lock().unwrap().insert(id, tx);
-        let message = json!({"id": id, "method": method, "params": params}).to_string();
+        let message = json!({"id": id, "method": method, "params": &params}).to_string();
         let tab = self.tab;
         main_thread::run(move || {
             let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else {
-                reply(id, Err(format!("tab {tab} is closed")));
+                // A sleeping tab: open its page again (not shown) for the agent's next call.
+                let woke = tabs::with(|t| {
+                    let woke = t.wake(tab);
+                    t.changed();
+                    woke
+                });
+                let error = match woke {
+                    Some(true) => format!("tab {tab} was asleep and is loading again: wait a moment and try again"),
+                    _ => format!("tab {tab} is closed"),
+                };
+                reply(id, Err(error));
                 return;
             };
             let host = browser.host().unwrap();
@@ -62,6 +78,11 @@ impl kite_automation::Cdp for TabCdp {
         PENDING.lock().unwrap().remove(&id);
         match result {
             Ok(Ok(v)) => Ok(v),
+            // Woken just now (see above): give the page a moment, then once more.
+            Ok(Err(e)) if e.contains("was asleep") && first => {
+                std::thread::sleep(Duration::from_secs(2));
+                self.call(method, params, false)
+            }
             Ok(Err(e)) => anyhow::bail!("{method}: {e}"),
             Err(_) => match crate::dialogs::open_dialog(tab) {
                 Some(d) => anyhow::bail!("the page shows a dialog ({d}); answer it with the `dialog` tool"),

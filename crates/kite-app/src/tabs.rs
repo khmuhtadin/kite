@@ -503,7 +503,7 @@ impl Tabs {
     }
 
     /// Open a sleeping tab's browser again. False if it could not.
-    fn wake(&mut self, id: TabId) -> bool {
+    pub fn wake(&mut self, id: TabId) -> bool {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return false };
         if self.tabs[index].live.is_none() {
             let url = self.tabs[index].url.clone();
@@ -512,6 +512,8 @@ impl Tabs {
             let tab = &mut self.tabs[index];
             tab.live = Some(live);
             tab.loading = true;
+            // Awake for a full sleep timeout, shown or not (an agent may have woken it).
+            tab.seen = Instant::now();
         }
         true
     }

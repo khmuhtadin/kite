@@ -484,6 +484,9 @@ pub fn stop_agent() {
     let stopped = orchestra::stop(id);
     approvals::deny(&stopped);
     SESSIONS.stop(id);
+    for chat in stopped.iter().chain([&id]) {
+        orchestra::chat_done(*chat);
+    }
     with(|st| {
         if let Some(c) = st.chats.get_mut(&id) {
             c.end_stream();

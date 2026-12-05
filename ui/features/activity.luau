@@ -102,7 +102,7 @@ end
 
 -- "mcp__kite__click" → "click".
 function Activity.tool(name: string): string
-	return string.match(name, "__([^_]+)$") or name
+	return string.match(name, ".*__(.+)$") or name
 end
 
 -- A card's hover: the chat's last steps, newest last.

@@ -116,10 +116,11 @@ pub fn take_tab(tab: tabs::TabId) {
 pub fn chat_done(chat: i64) {
     let mut changed = false;
     for (tab, (c, done)) in TAB_OWNERS.lock().unwrap().iter_mut() {
-        if *c == chat && !*done {
-            *done = true;
-            changed = true;
+        if *c == chat {
+            // (also a tab a later turn used again: `done` stays set)
             crate::activity::drop_cursor(*tab);
+            changed |= !*done;
+            *done = true;
         }
     }
     if changed {

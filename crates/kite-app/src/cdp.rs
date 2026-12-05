@@ -124,6 +124,7 @@ fn reply(id: i32, r: Reply) {
 pub fn forget(tab: TabId) {
     OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
     LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
+    crate::activity::forget(tab);
 }
 
 wrap_dev_tools_message_observer! {

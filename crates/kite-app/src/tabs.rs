@@ -590,7 +590,7 @@ impl Tabs {
     /// Show what should be: the active tab full size, or its split's panes
     /// side by side; the peek over it (hiding the page); nothing while the
     /// switcher is up.
-    fn layout(&self) {
+    pub fn layout(&self) {
         let bounds = self.container.bounds();
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
@@ -605,12 +605,12 @@ impl Tabs {
                 None => bounds,
             };
             let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active);
-            show(live, frame, shown);
+            show(live, frame, shown, shown || crate::activity::casting(tab.id));
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
             let (x, y) = PEEK_INSET;
             let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
-            show(live, frame, !covered);
+            show(live, frame, !covered, !covered);
         }
     }
 
@@ -952,10 +952,11 @@ fn now() -> u64 {
 }
 
 /// Place a browser's view and tell CEF whether it shows.
-fn show(live: &Live, frame: NSRect, shown: bool) {
+/// `drawing`: the page keeps rendering (a screencast needs it) even when not `shown`.
+fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool) {
     live.view.setFrame(frame);
     live.view.setHidden(!shown);
-    live.browser.host().unwrap().was_hidden(!shown as i32);
+    live.browser.host().unwrap().was_hidden(!drawing as i32);
 }
 
 /// While the switcher is up: once ⌃ is no longer held, it picks.

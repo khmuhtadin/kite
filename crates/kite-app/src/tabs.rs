@@ -877,6 +877,7 @@ impl Tabs {
             return;
         }
         self.quitting = true;
+        crate::popups::close_all();
         // The window closes once the last browser has (Ev::Closed).
         let peek = self.peek.take();
         let live: Vec<Live> = self.tabs.drain(..).chain(peek).filter_map(|t| t.live).collect();
@@ -891,6 +892,7 @@ impl Tabs {
 
     pub fn close_all(&mut self) {
         self.quitting = true;
+        crate::popups::close_all();
         let peek = self.peek.take();
         for live in self.tabs.drain(..).chain(peek).filter_map(|t| t.live) {
             live.browser.host().unwrap().close_browser(1);
@@ -1081,13 +1083,23 @@ wrap_life_span_handler! {
             target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
             _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
             match target_url {
+                // A script popup (sign-in windows): CEF opens it in a window of its own and the
+                // page keeps `window.opener` (popups.rs).
+                // It shares the opener's cookies, so a private tab's stay in memory.
+                Some(_) if target_disposition == WindowOpenDisposition::NEW_POPUP => {
+                    if let (Some(info), Some(client)) = (window_info, client) {
+                        info.runtime_style = RuntimeStyle::ALLOY;
+                        *client = Some(crate::popups::PopupClient::new());
+                        return 0;
+                    }
+                }
                 // A private tab's popups stay private.
                 Some(url) if crate::private::is_private(self.tab) => {
                     let url = url.to_string();

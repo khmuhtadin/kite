@@ -1,6 +1,435 @@
 //! kite-automation: browser automation over CDP. See INTERFACES.md.
-use serde_json::Value;
+//!
+//! Refs are `e<backendDOMNodeId>`: the ref itself carries the node id, so a ref
+//! from any snapshot stays valid until its DOM node is removed, and `Page` holds no state.
+use anyhow::{bail, Context};
+use base64::Engine;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+mod keys;
+pub mod snapshot;
+#[cfg(feature = "ws")]
+pub mod ws;
 
 pub trait Cdp: Send + Sync {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>;
+}
+
+/// What `wait` waits for. With no condition set, it just sleeps `ms`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Wait {
+    /// Text that must appear in the page.
+    pub text: Option<String>,
+    /// Text that must disappear from the page.
+    pub text_gone: Option<String>,
+    /// Ref of an element that must disappear (removed or hidden).
+    #[serde(rename = "ref")]
+    pub gone: Option<String>,
+    /// Wait for the document to finish loading.
+    #[serde(default)]
+    pub load: bool,
+    /// Timeout in milliseconds (default 10000), or the sleep length when nothing else is set.
+    pub ms: Option<u64>,
+}
+
+pub struct Page<'a> {
+    cdp: &'a dyn Cdp,
+}
+
+/// Page facts compared before and after an action.
+#[derive(Deserialize)]
+struct State {
+    url: String,
+    title: String,
+    dialogs: u64,
+    text: String,
+}
+
+const STATE_JS: &str = r#"JSON.stringify({url: location.href, title: document.title,
+  dialogs: document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog]').length,
+  text: document.body ? document.body.innerText.slice(0, 200000) : ''})"#;
+
+const MAX_TEXT: usize = 50_000;
+
+pub fn parse_ref(r: &str) -> anyhow::Result<i64> {
+    r.strip_prefix('e').and_then(|n| n.parse().ok()).with_context(|| format!("bad ref {r:?}, expected like e12"))
+}
+
+impl<'a> Page<'a> {
+    pub fn new(cdp: &'a dyn Cdp) -> Page<'a> {
+        Page { cdp }
+    }
+
+    /// Accessibility tree as compact text: `role "name" [ref=e12]`.
+    pub fn snapshot(&self) -> anyhow::Result<String> {
+        // Chrome builds the AX tree asynchronously after load: fetch until two reads agree.
+        self.cdp.send("Accessibility.enable", json!({}))?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut tree = self.cdp.send("Accessibility.getFullAXTree", json!({}))?;
+        loop {
+            std::thread::sleep(Duration::from_millis(50));
+            let again = self.cdp.send("Accessibility.getFullAXTree", json!({}))?;
+            let len = |t: &Value| t["nodes"].as_array().map_or(0, Vec::len);
+            let stable = len(&again) == len(&tree) && len(&tree) > 1;
+            tree = again;
+            if stable || Instant::now() > deadline {
+                break;
+            }
+        }
+        let nodes = tree["nodes"].as_array().context("no AX nodes")?;
+        let url = self.js("location.href")?;
+        Ok(format!("url: {}\n{}", url.as_str().unwrap_or(""), snapshot::render(nodes)))
+    }
+
+    /// Accessible name of a ref ("Place order"), or of the focused element when `r` is None.
+    /// Used to describe actions for permission checks.
+    pub fn label(&self, r: Option<&str>) -> anyhow::Result<String> {
+        let Some(r) = r else {
+            let v = self.js("(e => e ? (e.getAttribute('aria-label') || e.innerText || e.value || '') : '')(document.activeElement)")?;
+            return Ok(snapshot::clip(v.as_str().unwrap_or("").trim(), 100));
+        };
+        let t = self.cdp.send("Accessibility.getPartialAXTree", json!({"backendNodeId": parse_ref(r)?, "fetchRelatives": false}))?;
+        let name = t["nodes"].as_array().into_iter().flatten().find_map(|n| n["name"]["value"].as_str().filter(|s| !s.is_empty()));
+        Ok(snapshot::clip(name.unwrap_or("").trim(), 100))
+    }
+
+    /// Trusted mouse click at the element's center.
+    pub fn click(&self, r: &str) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        let (x, y) = self.center(id)?;
+        self.mouse("mouseMoved", x, y)?;
+        self.mouse("mousePressed", x, y)?;
+        self.mouse("mouseReleased", x, y)?;
+        self.changes(&format!("clicked {r}"), &before, Some(id))
+    }
+
+    /// Focus the element and insert text at the cursor.
+    pub fn type_text(&self, r: &str, text: &str) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
+        self.cdp.send("Input.insertText", json!({"text": text}))?;
+        self.changes(&format!("typed into {r}{}", self.value_note(id)), &before, Some(id))
+    }
+
+    /// Replace the element's content with `text`.
+    pub fn fill(&self, r: &str, text: &str) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
+        self.call_on(id, "function(){ if (this.select) this.select(); else document.execCommand('selectAll'); }", json!(null))?;
+        if text.is_empty() {
+            self.key("Backspace")?;
+        } else {
+            self.cdp.send("Input.insertText", json!({"text": text}))?;
+        }
+        self.changes(&format!("filled {r}{}", self.value_note(id)), &before, Some(id))
+    }
+
+    /// Pick a <select> option by value or visible label.
+    pub fn select(&self, r: &str, option: &str) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        let err = self.call_on(
+            id,
+            r#"function(want){
+                const opts = Array.from(this.options || []);
+                const o = opts.find(o => o.value === want) || opts.find(o => o.label.trim() === want);
+                if (!o) return 'no option ' + JSON.stringify(want) + '; options: ' + opts.map(o => o.label.trim()).join(', ');
+                this.value = o.value;
+                this.dispatchEvent(new Event('input', {bubbles: true}));
+                this.dispatchEvent(new Event('change', {bubbles: true}));
+                return '';
+            }"#,
+            json!(option),
+        )?;
+        if let Some(err) = err.as_str().filter(|s| !s.is_empty()) {
+            bail!("{err}");
+        }
+        self.changes(&format!("selected {option:?} in {r}"), &before, Some(id))
+    }
+
+    /// Press a key or combo ("Enter", "Tab", "Meta+A"), optionally focusing a ref first.
+    pub fn press(&self, key: &str, r: Option<&str>) -> anyhow::Result<String> {
+        let before = self.state()?;
+        let id = r.map(parse_ref).transpose()?;
+        if let Some(id) = id {
+            self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
+        }
+        self.key(key)?;
+        self.changes(&format!("pressed {key}"), &before, id)
+    }
+
+    /// Scroll a ref into view, or the page by `dy` CSS pixels (positive = down).
+    pub fn scroll(&self, r: Option<&str>, dy: f64) -> anyhow::Result<String> {
+        match r {
+            Some(r) => {
+                self.cdp.send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": parse_ref(r)?}))?;
+            }
+            None => {
+                let m = self.cdp.send("Page.getLayoutMetrics", json!({}))?;
+                let vp = &m["cssLayoutViewport"];
+                let x = vp["clientWidth"].as_f64().unwrap_or(800.0) / 2.0;
+                let y = vp["clientHeight"].as_f64().unwrap_or(600.0) / 2.0;
+                self.cdp.send("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}))?;
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
+        let pos = self.js("`scrollY=${Math.round(scrollY)} of ${document.documentElement.scrollHeight - innerHeight}`")?;
+        Ok(format!("scrolled; {}", pos.as_str().unwrap_or("")))
+    }
+
+    /// Move the mouse over the element.
+    pub fn hover(&self, r: &str) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        let (x, y) = self.center(id)?;
+        self.mouse("mouseMoved", x, y)?;
+        self.changes(&format!("hovering {r}"), &before, Some(id))
+    }
+
+    pub fn wait(&self, w: &Wait) -> anyhow::Result<String> {
+        if w.text.is_none() && w.text_gone.is_none() && w.gone.is_none() && !w.load {
+            std::thread::sleep(Duration::from_millis(w.ms.unwrap_or(1000)));
+            return Ok("waited".into());
+        }
+        let deadline = Instant::now() + Duration::from_millis(w.ms.unwrap_or(10_000));
+        let gone = w.gone.as_deref().map(parse_ref).transpose()?;
+        loop {
+            let mut ok = true;
+            if w.text.is_some() || w.text_gone.is_some() {
+                let text = self.js("document.body ? document.body.innerText : ''").unwrap_or_default();
+                let text = text.as_str().unwrap_or("");
+                ok &= w.text.as_deref().is_none_or(|t| text.contains(t));
+                ok &= w.text_gone.as_deref().is_none_or(|t| !text.contains(t));
+            }
+            if let Some(id) = gone {
+                ok &= !self.visible(id);
+            }
+            if w.load {
+                ok &= self.js("document.readyState").ok() == Some(json!("complete"));
+            }
+            if ok {
+                return Ok("done".into());
+            }
+            if Instant::now() > deadline {
+                bail!("timed out waiting for {w:?}");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Run JavaScript (awaits promises) and return its JSON value.
+    pub fn eval(&self, expression: &str) -> anyhow::Result<Value> {
+        self.js(expression)
+    }
+
+    /// Readable text of the page (title, url, innerText), capped.
+    pub fn text(&self) -> anyhow::Result<String> {
+        let t = self.js("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')")?;
+        let mut t = t.as_str().unwrap_or("").to_string();
+        if t.len() > MAX_TEXT {
+            let mut cut = MAX_TEXT;
+            while !t.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            t.truncate(cut);
+            t.push_str("\n... (text truncated)");
+        }
+        Ok(t)
+    }
+
+    /// PNG of the viewport.
+    pub fn screenshot(&self) -> anyhow::Result<Vec<u8>> {
+        let r = self.cdp.send("Page.captureScreenshot", json!({"format": "png"}))?;
+        Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().context("no screenshot data")?)?)
+    }
+
+    /// Navigate and wait for load. Retries once if the navigation was aborted.
+    pub fn navigate(&self, url: &str) -> anyhow::Result<String> {
+        let before = self.state()?;
+        let mut retried = false;
+        loop {
+            let token = self.mark()?;
+            let r = self.cdp.send("Page.navigate", json!({"url": url}))?;
+            if let Some(err) = r["errorText"].as_str() {
+                if err.contains("ERR_ABORTED") && !retried {
+                    retried = true;
+                    continue;
+                }
+                bail!("navigate {url}: {err}");
+            }
+            if r["loaderId"].is_string() {
+                self.wait_new_document(&token)?;
+            }
+            return self.changes(&format!("navigated to {url}"), &before, None);
+        }
+    }
+
+    pub fn back(&self) -> anyhow::Result<String> {
+        self.history(-1)
+    }
+
+    pub fn forward(&self) -> anyhow::Result<String> {
+        self.history(1)
+    }
+
+    fn history(&self, step: i64) -> anyhow::Result<String> {
+        let h = self.cdp.send("Page.getNavigationHistory", json!({}))?;
+        let i = h["currentIndex"].as_i64().unwrap_or(0) + step;
+        let entries = h["entries"].as_array().context("no history")?;
+        let Some(entry) = usize::try_from(i).ok().and_then(|i| entries.get(i)) else {
+            bail!("no history entry to go {}", if step < 0 { "back" } else { "forward" });
+        };
+        let before = self.state()?;
+        let token = self.mark()?;
+        self.cdp.send("Page.navigateToHistoryEntry", json!({"entryId": entry["id"]}))?;
+        self.wait_new_document(&token)?;
+        self.changes(if step < 0 { "went back" } else { "went forward" }, &before, None)
+    }
+
+    // ---- helpers ----
+
+    fn js(&self, expression: &str) -> anyhow::Result<Value> {
+        let r = self.cdp.send(
+            "Runtime.evaluate",
+            json!({"expression": expression, "awaitPromise": true, "returnByValue": true, "userGesture": true}),
+        )?;
+        if let Some(ex) = r.get("exceptionDetails") {
+            let msg = ex["exception"]["description"].as_str().or(ex["text"].as_str()).unwrap_or("exception");
+            bail!("{msg}");
+        }
+        Ok(r["result"]["value"].clone())
+    }
+
+    fn call_on(&self, id: i64, function: &str, arg: Value) -> anyhow::Result<Value> {
+        let obj = self.cdp.send("DOM.resolveNode", json!({"backendNodeId": id}))?;
+        let object_id = obj["object"]["objectId"].as_str().context("node has no object")?;
+        let r = self.cdp.send(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object_id, "functionDeclaration": function, "arguments": [{"value": arg}],
+                   "returnByValue": true, "awaitPromise": true}),
+        )?;
+        if let Some(ex) = r.get("exceptionDetails") {
+            bail!("{}", ex["exception"]["description"].as_str().unwrap_or("exception"));
+        }
+        Ok(r["result"]["value"].clone())
+    }
+
+    fn center(&self, id: i64) -> anyhow::Result<(f64, f64)> {
+        self.cdp.send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": id}))?;
+        let b = self.cdp.send("DOM.getBoxModel", json!({"backendNodeId": id}))?;
+        let q: Vec<f64> = b["model"]["border"].as_array().context("no box")?.iter().filter_map(Value::as_f64).collect();
+        if q.len() != 8 {
+            bail!("element has no box");
+        }
+        Ok(((q[0] + q[2] + q[4] + q[6]) / 4.0, (q[1] + q[3] + q[5] + q[7]) / 4.0))
+    }
+
+    fn mouse(&self, kind: &str, x: f64, y: f64) -> anyhow::Result<()> {
+        let pressed = kind != "mouseMoved";
+        self.cdp.send(
+            "Input.dispatchMouseEvent",
+            json!({"type": kind, "x": x, "y": y, "button": if pressed { "left" } else { "none" }, "clickCount": if pressed { 1 } else { 0 }}),
+        )?;
+        Ok(())
+    }
+
+    fn key(&self, combo: &str) -> anyhow::Result<()> {
+        let (down, up) = keys::key_events(combo)?;
+        self.cdp.send("Input.dispatchKeyEvent", down)?;
+        self.cdp.send("Input.dispatchKeyEvent", up)?;
+        Ok(())
+    }
+
+    fn visible(&self, id: i64) -> bool {
+        self.call_on(id, "function(){ return this.isConnected && this.getClientRects().length > 0 }", json!(null))
+            .map(|v| v == json!(true))
+            .unwrap_or(false)
+    }
+
+    fn value_note(&self, id: i64) -> String {
+        match self.call_on(id, "function(){ return 'value' in this ? this.value : this.textContent }", json!(null)) {
+            Ok(Value::String(v)) => format!(", value now {:?}", snapshot::clip(&v, 100)),
+            _ => String::new(),
+        }
+    }
+
+    fn state(&self) -> anyhow::Result<State> {
+        let s = self.retry_js(STATE_JS)?;
+        Ok(serde_json::from_str(s.as_str().context("bad state")?)?)
+    }
+
+    /// Evaluate, retrying while a navigation swaps the execution context.
+    fn retry_js(&self, expression: &str) -> anyhow::Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match self.js(expression) {
+                Ok(v) => return Ok(v),
+                Err(e) if Instant::now() > deadline => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    /// Tag the current document so we can tell when a new one replaced it.
+    fn mark(&self) -> anyhow::Result<String> {
+        let token = format!("{:?}", std::time::SystemTime::now());
+        self.retry_js(&format!("window.__kite_nav = {token:?}"))?;
+        Ok(token)
+    }
+
+    fn wait_new_document(&self, token: &str) -> anyhow::Result<()> {
+        let check = format!("window.__kite_nav !== {token:?} && document.readyState === 'complete'");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            if self.js(&check).ok() == Some(json!(true)) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        bail!("page did not finish loading in 30s")
+    }
+
+    /// Let the page settle, then describe what changed since `before`.
+    fn changes(&self, what: &str, before: &State, target: Option<i64>) -> anyhow::Result<String> {
+        std::thread::sleep(Duration::from_millis(150));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.js("document.readyState").ok() != Some(json!("complete")) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let after = self.state()?;
+        let mut out = vec![what.to_string()];
+        if after.url != before.url {
+            out.push(format!("url: {} -> {}", before.url, after.url));
+        }
+        if after.title != before.title {
+            out.push(format!("title: {:?}", after.title));
+        }
+        if after.dialogs > before.dialogs {
+            out.push("a dialog opened".into());
+        } else if after.dialogs < before.dialogs {
+            out.push("a dialog closed".into());
+        }
+        if let Some(id) = target {
+            if after.url == before.url && !self.visible(id) {
+                out.push(format!("e{id} is gone"));
+            }
+        }
+        let old: HashSet<&str> = before.text.lines().map(str::trim).collect();
+        let added: Vec<&str> = after.text.lines().map(str::trim).filter(|l| !l.is_empty() && !old.contains(l)).collect();
+        if !added.is_empty() {
+            let shown: Vec<String> = added.iter().take(8).map(|l| snapshot::clip(l, 120)).collect();
+            let more = if added.len() > 8 { format!(" (+{} more lines)", added.len() - 8) } else { String::new() };
+            out.push(format!("new text: {}{more}", shown.join(" | ")));
+        }
+        if out.len() == 1 {
+            out.push("no visible change".into());
+        }
+        Ok(out.join("\n"))
+    }
 }

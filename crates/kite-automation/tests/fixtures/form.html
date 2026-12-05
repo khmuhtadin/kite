@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><title>Form page</title></head>
+<body>
+<h1>Sign up</h1>
+<form id="f" onsubmit="event.preventDefault(); submitted()">
+  <label>Email <input id="email" type="email" value="old@example.com"></label>
+  <label>Notes <textarea id="notes"></textarea></label>
+  <label><input id="agree" type="checkbox"> Agree to terms</label>
+  <label>Country
+    <select id="country"><option value="">Pick one</option><option value="id">Indonesia</option><option value="jp">Japan</option></select>
+  </label>
+  <button type="submit">Create account</button>
+</form>
+<p id="out"></p>
+<button id="dismiss" onclick="this.remove()">Dismiss banner</button>
+<button onclick="document.getElementById('dlg').showModal()">Open dialog</button>
+<dialog id="dlg"><p>Are you sure?</p><button onclick="this.closest('dialog').close()">Close</button></dialog>
+<label>Search <input id="search" onkeydown="if (event.key === 'Enter') document.getElementById('out').textContent = 'searched ' + this.value"></label>
+<div style="height: 3000px"></div>
+<p>Bottom of page</p>
+<script>
+function submitted() {
+  const v = id => document.getElementById(id);
+  v('out').textContent = 'Submitted: ' + v('email').value + ' / ' + v('notes').value + ' / agree=' + v('agree').checked + ' / ' + v('country').value;
+}
+</script>
+</body></html>

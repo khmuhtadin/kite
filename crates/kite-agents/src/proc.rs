@@ -1,0 +1,111 @@
+//! Child process with JSON lines on stdin/stdout.
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+pub struct Proc {
+    pub child: Child,
+    pub stdin: Arc<Mutex<ChildStdin>>,
+    pub stdout: BufReader<ChildStdout>,
+    /// Last few KB of stderr, for error messages.
+    pub stderr: Arc<Mutex<String>>,
+}
+
+/// PATH for a child: its own dir first (node CLIs need `node` next to them), then the usual dirs.
+pub fn path_env(bin: &Path) -> String {
+    let mut dirs = vec![bin.parent().unwrap_or(Path::new("/")).to_path_buf()];
+    dirs.extend(crate::detect::search_dirs());
+    dirs.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(Into::into));
+    dirs.iter().map(|d| d.to_string_lossy()).collect::<Vec<_>>().join(":")
+}
+
+pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Result<Proc> {
+    let mut c = Command::new(&cmd[0]);
+    c.args(&cmd[1..])
+        .current_dir(cwd)
+        .env("PATH", path_env(Path::new(&cmd[0])))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let mut child = c.spawn().map_err(|e| anyhow::anyhow!("spawn {}: {e}", cmd[0]))?;
+    let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let stderr = Arc::new(Mutex::new(String::new()));
+    let mut err_pipe = child.stderr.take().unwrap();
+    let tail = stderr.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = err_pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let mut t = tail.lock().unwrap();
+            t.push_str(&String::from_utf8_lossy(&buf[..n]));
+            if t.len() > 8192 {
+                let cut = t.len() - 4096;
+                let cut = (cut..t.len()).find(|i| t.is_char_boundary(*i)).unwrap();
+                t.drain(..cut);
+            }
+        }
+    });
+    Ok(Proc { child, stdin, stdout, stderr })
+}
+
+pub fn write_json(stdin: &Mutex<ChildStdin>, v: &Value) -> anyhow::Result<()> {
+    let mut line = serde_json::to_string(v)?;
+    line.push('\n');
+    let mut w = stdin.lock().unwrap();
+    w.write_all(line.as_bytes())?;
+    w.flush()?;
+    Ok(())
+}
+
+/// Next JSON line. Non-JSON lines (logs) are skipped. None at EOF.
+pub fn read_json(r: &mut impl BufRead) -> Option<Value> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if r.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        if let Ok(v) = serde_json::from_str(line.trim()) {
+            return Some(v);
+        }
+    }
+}
+
+/// Read until the JSON-RPC response with this id, skipping notifications.
+pub fn wait_result(r: &mut impl BufRead, id: u64) -> anyhow::Result<Value> {
+    while let Some(v) = read_json(r) {
+        if v["id"] == id && v.get("method").is_none() {
+            if let Some(err) = v.get("error") {
+                anyhow::bail!("{}", err["message"].as_str().unwrap_or("error"));
+            }
+            return Ok(v["result"].clone());
+        }
+    }
+    anyhow::bail!("agent exited during startup")
+}
+
+pub fn id_str(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// Message for a process that ended without finishing the turn.
+pub fn exit_error(stderr: &Mutex<String>) -> String {
+    let tail = stderr.lock().unwrap();
+    let tail = tail.trim();
+    let mut start = tail.len().saturating_sub(1000);
+    while !tail.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("agent process exited: {}", &tail[start..])
+}

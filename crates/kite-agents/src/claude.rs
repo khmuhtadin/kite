@@ -1,0 +1,226 @@
+//! Claude Code: `claude -p` with stream-json in and out.
+//! Approvals go to kite-mcp's `approve` tool (`--permission-prompt-tool mcp__kite__approve`),
+//! so this driver never emits Event::Permission.
+use crate::proc::{self, Proc};
+use crate::{Event, Session, SessionConfig};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Child, ChildStdin};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+
+pub struct ClaudeSession {
+    child: Child,
+    stdin: Arc<Mutex<ChildStdin>>,
+    rx: Receiver<Event>,
+}
+
+pub fn args(cfg: &SessionConfig) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--add-dir",
+    ]
+    .map(String::from)
+    .to_vec();
+    a.push(cfg.cwd.to_string_lossy().into_owned());
+    if !cfg.mcp_url.is_empty() {
+        let mcp = json!({"mcpServers": {"kite": {
+            "type": "http",
+            "url": cfg.mcp_url,
+            "headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
+        }}});
+        a.extend(["--mcp-config".into(), mcp.to_string()]);
+        a.extend(["--permission-prompt-tool".into(), "mcp__kite__approve".into()]);
+        // Kite's MCP server already checks every browser tool through kite-perm; don't ask twice.
+        a.extend(["--allowedTools".into(), "mcp__kite__*".into()]);
+    }
+    if let Some(m) = &cfg.model {
+        a.extend(["--model".into(), m.clone()]);
+    }
+    a
+}
+
+impl ClaudeSession {
+    pub fn start(path: &Path, cfg: SessionConfig) -> anyhow::Result<Self> {
+        let mut cmd = vec![path.to_string_lossy().into_owned()];
+        cmd.extend(args(&cfg));
+        let mut env = Vec::new();
+        if let Some(k) = &cfg.api_key {
+            env.push(("ANTHROPIC_API_KEY", k.clone()));
+        }
+        let Proc { child, stdin, mut stdout, stderr } = proc::spawn(&cmd, &cfg.cwd, &env)?;
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut last_done = true;
+            while let Some(v) = proc::read_json(&mut stdout) {
+                for e in parse_line(&v) {
+                    last_done = matches!(e, Event::Done { .. });
+                    if tx.send(e).is_err() {
+                        return;
+                    }
+                }
+            }
+            if !last_done {
+                let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
+            }
+        });
+        Ok(ClaudeSession { child, stdin, rx })
+    }
+}
+
+impl Session for ClaudeSession {
+    fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
+        proc::write_json(&self.stdin, &json!({"type": "user", "message": {"role": "user", "content": prompt}}))
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.rx.recv().ok()
+    }
+
+    fn respond(&mut self, _permission_id: &str, _allow: bool) -> anyhow::Result<()> {
+        anyhow::bail!("Claude Code approvals go through the kite MCP approve tool")
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ClaudeSession {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// One stream-json line to events. Text and thinking come from the partial deltas;
+/// complete `assistant` messages only contribute tool calls.
+pub fn parse_line(v: &Value) -> Vec<Event> {
+    let mut out = Vec::new();
+    match v["type"].as_str().unwrap_or("") {
+        "stream_event" => {
+            let d = &v["event"]["delta"];
+            match d["type"].as_str().unwrap_or("") {
+                "text_delta" => out.push(Event::Text(str_of(&d["text"]))),
+                "thinking_delta" => out.push(Event::Thinking(str_of(&d["thinking"]))),
+                _ => {}
+            }
+        }
+        "assistant" => {
+            for b in v["message"]["content"].as_array().into_iter().flatten() {
+                if b["type"] == "tool_use" {
+                    out.push(Event::ToolCall { id: str_of(&b["id"]), name: str_of(&b["name"]), input: b["input"].clone() });
+                }
+            }
+        }
+        "user" => {
+            for b in v["message"]["content"].as_array().into_iter().flatten() {
+                if b["type"] == "tool_result" {
+                    out.push(Event::ToolResult {
+                        id: str_of(&b["tool_use_id"]),
+                        output: content_text(&b["content"]),
+                        is_error: b["is_error"].as_bool().unwrap_or(false),
+                    });
+                }
+            }
+        }
+        "result" => {
+            if v["is_error"].as_bool().unwrap_or(false) {
+                let msg = match v["result"].as_str() {
+                    Some(r) => r.to_string(),
+                    None => format!("{} {}", str_of(&v["subtype"]), v["errors"]),
+                };
+                out.push(Event::Error(msg));
+            }
+            out.push(Event::Done { cost_usd: v["total_cost_usd"].as_f64() });
+        }
+        _ => {}
+    }
+    out
+}
+
+fn str_of(v: &Value) -> String {
+    v.as_str().unwrap_or("").to_string()
+}
+
+/// tool_result content is a string or a list of blocks.
+fn content_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> Vec<Event> {
+        parse_line(&serde_json::from_str(s).unwrap())
+    }
+
+    #[test]
+    fn text_delta() {
+        let e = parse(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}},"session_id":"c07b","parent_tool_use_id":null}"#);
+        assert!(matches!(&e[..], [Event::Text(t)] if t == "OK"));
+    }
+
+    #[test]
+    fn thinking_delta() {
+        let e = parse(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}}"#);
+        assert!(matches!(&e[..], [Event::Thinking(t)] if t == "hmm"));
+    }
+
+    #[test]
+    fn assistant_text_is_not_repeated() {
+        let e = parse(r#"{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"OK"}]},"parent_tool_use_id":null}"#);
+        assert!(e.is_empty());
+    }
+
+    #[test]
+    fn tool_use_and_result() {
+        let e = parse(r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Write","input":{"file_path":"/tmp/a.txt","content":"hi"}}]}}"#);
+        match &e[..] {
+            [Event::ToolCall { id, name, input }] => {
+                assert_eq!(id, "toolu_01");
+                assert_eq!(name, "Write");
+                assert_eq!(input["file_path"], "/tmp/a.txt");
+            }
+            _ => panic!("{e:?}"),
+        }
+        let e = parse(r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_01","type":"tool_result","content":"File created successfully"}]}}"#);
+        assert!(matches!(&e[..], [Event::ToolResult { id, output, is_error: false }] if id == "toolu_01" && output == "File created successfully"));
+        let e = parse(r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_02","type":"tool_result","content":[{"type":"text","text":"denied"}],"is_error":true}]}}"#);
+        assert!(matches!(&e[..], [Event::ToolResult { output, is_error: true, .. }] if output == "denied"));
+    }
+
+    #[test]
+    fn result_success_and_error() {
+        let e = parse(r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","total_cost_usd":0.00266263,"num_turns":1}"#);
+        assert!(matches!(&e[..], [Event::Done { cost_usd: Some(c) }] if (*c - 0.00266263).abs() < 1e-9));
+        let e = parse(r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.2,"errors":["budget"]}"#);
+        assert!(matches!(&e[..], [Event::Error(_), Event::Done { .. }]));
+    }
+
+    #[test]
+    fn noise_is_ignored() {
+        assert!(parse(r#"{"type":"system","subtype":"init","cwd":"/tmp","tools":["Bash"]}"#).is_empty());
+        assert!(parse(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#).is_empty());
+    }
+
+    #[test]
+    fn args_never_bypass() {
+        let cfg = SessionConfig { cwd: "/p".into(), mcp_url: "http://127.0.0.1:1/mcp".into(), mcp_token: "t".into(), ..Default::default() };
+        let a = args(&cfg).join(" ");
+        assert!(a.contains("--permission-prompt-tool mcp__kite__approve"));
+        assert!(a.contains("--add-dir /p"));
+        assert!(!a.contains("bypass") && !a.contains("dangerously"));
+    }
+}

@@ -1,1 +1,243 @@
-// kite-mcp: see INTERFACES.md
+//! kite-mcp: MCP server exposing Kite's browser tools. See INTERFACES.md.
+//! JSON-RPC 2.0, protocol 2025-06-18, over stdio or Streamable HTTP (JSON responses only).
+use anyhow::{bail, Context};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+mod tools;
+
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
+
+pub type TabId = u64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabInfo {
+    pub id: TabId,
+    pub url: String,
+    pub title: String,
+    pub active: bool,
+}
+
+pub trait Browser: Send + Sync {
+    fn tabs(&self) -> Vec<TabInfo>;
+    fn open(&self, url: &str) -> anyhow::Result<TabId>;
+    fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
+    fn close(&self, tab: TabId) -> anyhow::Result<()>;
+}
+
+/// Blocks until the user answers.
+pub trait Approver: Send + Sync {
+    fn approve(&self, a: kite_perm::Action) -> bool;
+}
+
+/// `mcp.json` written by a running Kite so other agents can reach it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct McpConfig {
+    pub port: u16,
+    pub token: String,
+}
+
+/// `~/Library/Application Support/Kite/mcp.json`
+pub fn config_path() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Kite/mcp.json")
+}
+
+const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot` for the current tab). \
+Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
+Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step.";
+
+pub struct Server {
+    browser: Arc<dyn Browser>,
+    approver: Arc<dyn Approver>,
+    current: Mutex<Option<TabId>>,
+    agent: Mutex<String>,
+}
+
+impl Server {
+    pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>) -> Server {
+        Server { browser, approver, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
+    }
+
+    /// Handle one JSON-RPC message. Returns the response, or None for notifications and responses.
+    pub fn handle(&self, msg: &Value) -> Option<Value> {
+        let method = msg["method"].as_str()?;
+        let id = msg.get("id")?.clone();
+        let params = &msg["params"];
+        let result = match method {
+            "initialize" => {
+                if let Some(name) = params["clientInfo"]["name"].as_str() {
+                    *self.agent.lock().unwrap() = name.to_string();
+                }
+                Ok(json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "kite", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": INSTRUCTIONS,
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": tools::list()})),
+            "tools/call" => match params["name"].as_str() {
+                None => Err((-32602, "missing tool name".to_string())),
+                Some(name) => {
+                    let args = if params["arguments"].is_object() { params["arguments"].clone() } else { json!({}) };
+                    Ok(match self.call_tool(name, args) {
+                        Ok(content) => json!({"content": content}),
+                        Err(e) => json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true}),
+                    })
+                }
+            },
+            _ => Err((-32601, format!("method not found: {method}"))),
+        };
+        Some(match result {
+            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+            Err((code, message)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+        })
+    }
+
+    fn handle_text(&self, body: &str) -> Option<Value> {
+        match serde_json::from_str::<Value>(body) {
+            Ok(msg) => self.handle(&msg),
+            Err(e) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}})),
+        }
+    }
+
+    fn agent(&self) -> String {
+        self.agent.lock().unwrap().clone()
+    }
+
+    fn set_current(&self, tab: TabId) {
+        *self.current.lock().unwrap() = Some(tab);
+    }
+}
+
+pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>) -> anyhow::Result<()> {
+    serve_io(Arc::new(Server::new(b, ap)), std::io::stdin().lock(), std::io::stdout())
+}
+
+/// Newline-delimited JSON-RPC. Each request runs on its own thread, so a pending
+/// approval does not block other calls.
+pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
+    let output = Arc::new(Mutex::new(output));
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (server, output) = (server.clone(), output.clone());
+        std::thread::spawn(move || {
+            if let Some(resp) = server.handle_text(&line) {
+                let mut out = output.lock().unwrap();
+                let _ = writeln!(out, "{resp}");
+                let _ = out.flush();
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Streamable HTTP: POST /mcp with `Authorization: Bearer <token>`, JSON responses.
+pub fn serve_http(addr: SocketAddr, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>) -> anyhow::Result<()> {
+    let http = tiny_http::Server::http(addr).map_err(|e| anyhow::anyhow!("listen on {addr}: {e}"))?;
+    let server = Arc::new(Server::new(b, ap));
+    let auth = format!("Bearer {token}");
+    for mut req in http.incoming_requests() {
+        let (server, auth) = (server.clone(), auth.clone());
+        std::thread::spawn(move || {
+            let status = if req.url().split('?').next() != Some("/mcp") {
+                404
+            } else if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
+                401
+            } else if *req.method() != tiny_http::Method::Post {
+                405
+            } else {
+                let mut body = String::new();
+                if req.as_reader().read_to_string(&mut body).is_err() {
+                    400
+                } else if let Some(resp) = server.handle_text(&body) {
+                    let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+                    let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header));
+                    return;
+                } else {
+                    202
+                }
+            };
+            let _ = req.respond(tiny_http::Response::empty(status));
+        });
+    }
+    Ok(())
+}
+
+/// `kite mcp`: relay stdio to a running Kite's HTTP server (port + token from `config`).
+pub fn bridge(config: &Path) -> anyhow::Result<()> {
+    bridge_io(config, std::io::stdin().lock(), std::io::stdout())
+}
+
+pub fn bridge_io(config: &Path, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(config).with_context(|| format!("is Kite running? cannot read {}", config.display()))?;
+    let cfg: Arc<McpConfig> = Arc::new(serde_json::from_str(&text)?);
+    let output = Arc::new(Mutex::new(output));
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (cfg, output) = (cfg.clone(), output.clone());
+        std::thread::spawn(move || {
+            let resp = match post(&cfg, &line) {
+                Ok(body) if body.is_empty() => return,
+                Ok(body) => body,
+                Err(e) => {
+                    let Some(id) = serde_json::from_str::<Value>(&line).ok().and_then(|m| m.get("id").cloned()) else { return };
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("kite bridge: {e:#}")}}).to_string()
+                }
+            };
+            let mut out = output.lock().unwrap();
+            let _ = writeln!(out, "{}", resp.trim());
+            let _ = out.flush();
+        });
+    }
+    Ok(())
+}
+
+/// Minimal HTTP/1.1 POST to the local server. Returns the body ("" for 202).
+fn post(cfg: &McpConfig, body: &str) -> anyhow::Result<String> {
+    let mut s = TcpStream::connect(("127.0.0.1", cfg.port))?;
+    write!(
+        s,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        cfg.port,
+        cfg.token,
+        body.len()
+    )?;
+    let mut r = BufReader::new(s);
+    let mut status = String::new();
+    r.read_line(&mut status)?;
+    let mut len = 0;
+    loop {
+        let mut h = String::new();
+        r.read_line(&mut h)?;
+        if h.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse()?;
+            }
+        }
+    }
+    let code = status.split_whitespace().nth(1).unwrap_or("");
+    if code == "202" {
+        return Ok(String::new());
+    }
+    if code != "200" {
+        bail!("HTTP {}", status.trim());
+    }
+    let mut buf = vec![0; len];
+    r.read_exact(&mut buf)?;
+    Ok(String::from_utf8(buf)?)
+}

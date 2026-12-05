@@ -32,6 +32,7 @@ mod memory_ui;
 mod orchestra;
 mod page_summary;
 mod pages;
+mod popups;
 mod prefs;
 mod previews;
 mod private;

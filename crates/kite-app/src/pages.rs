@@ -76,6 +76,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
     if crate::errors::show(tab, frame) {
         return;
     }
+    crate::selection::page_loaded(tab);
     let url = CefString::from(&frame.url()).to_string();
     let mut js = String::new();
     if let Some(css) = crate::adblock::cosmetic_css(&url) {
@@ -102,6 +103,10 @@ pub fn request_handler(tab: TabId) -> RequestHandler {
 
 pub fn download_handler(tab: TabId) -> DownloadHandler {
     crate::downloads::KiteDownloads::new(tab)
+}
+
+pub fn context_menu_handler(tab: TabId) -> ContextMenuHandler {
+    crate::selection::KiteMenu::new(tab)
 }
 
 pub fn jsdialog_handler(tab: TabId) -> JsdialogHandler {

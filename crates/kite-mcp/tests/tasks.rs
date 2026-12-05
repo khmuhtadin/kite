@@ -238,6 +238,15 @@ fn kite_run_without_agent_tries_the_next_one_once_and_says_who_answered() {
     let named = Run { task: "rate limited".into(), agent: Some("claude-code".into()), ..Run::default() };
     assert_eq!(cli::run(&cfg, &named, &mut out, &mut err), 1);
     assert!(!String::from_utf8(err).unwrap().contains("trying"));
+
+    // Full Access was allowed for this task, not for another agent: no second run.
+    let before = fake().tasks.lock().unwrap().len();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let full = Run { task: "rate limited".into(), full_access: true, ..Run::default() };
+    assert_eq!(cli::run(&cfg, &full, &mut out, &mut err), 1);
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("not trying codex instead") && err.contains("--agent codex"), "{err}");
+    assert_eq!(fake().tasks.lock().unwrap().len(), before + 1, "one run only");
 }
 
 #[test]

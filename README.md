@@ -91,7 +91,7 @@ kite history search "rust docs"
 
 | Flag | |
 |---|---|
-| `--agent` | `claude-code`, `codex`, `acp:<name>`, `openai:<provider>`. Default: the cheapest installed, signed-in agent (Claude Code first); when it fails (a rate limit), the task runs once more with the next one and Kite says which answered |
+| `--agent` | `claude-code`, `codex`, `acp:<name>`, `openai:<provider>`. Default: the cheapest installed, signed-in agent (Claude Code first); when it fails (a rate limit), the task runs once more with the next one and Kite says which answered (not with `--permission full-access`: run it again with `--agent`) |
 | `--model`, `--profile`, `--title` | the agent's model, the Kite profile whose sign-ins it browses with, the chat's title |
 | `--cwd <folder>` | the chat's project folder (default `~/Kite`). The agent may write there without asking, so Kite asks once per folder |
 | `--permission guard\|full-access` | `guard` is the default. `full-access` runs that one chat without approvals and is refused unless Settings › Permissions › "Allow CLI to request Full Access" is on (off by default) |

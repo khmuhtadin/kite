@@ -6,6 +6,7 @@ local H = require("./host")
 local Sidebar = require("./features/sidebar")
 local Panel = require("./features/agent")
 local Settings = require("./features/settings")
+local Pages = require("./features/pages")
 local Toast = require("./kit/toast")
 local Sh = require("./kit/shaders")
 
@@ -32,6 +33,7 @@ function Shell.commands()
 		H.act("forward")
 	end }
 	Panel.commands()
+	Pages.commands()
 end
 
 -- The load bar along the card's top edge: its width eases to the progress, and it fades once loaded.
@@ -113,6 +115,7 @@ function Shell.page(): any
 		bg = C.page,
 		shadow = T.shadow.card,
 		progressBar(),
+		Pages.bar(),
 		ui.host_view { name = "web", grow = 1 },
 		if H.live then nil else standIn(),
 	}

@@ -1,0 +1,292 @@
+--!strict
+-- Settings, in a dialog: OpenAI-compatible providers (name, base URL, model, API key to the Keychain), the agents
+-- found on this Mac and whether they're signed in, the local MCP server other agents can use, and permissions.
+local T = require("../kit/tokens")
+local B = require("../kit/button")
+local Icons = require("../kit/icons")
+local Field = require("../kit/field")
+local Toggle = require("../kit/toggle")
+local Toast = require("../kit/toast")
+local Dialog = require("../kit/dialog")
+local H = require("../host")
+
+local C = T.color
+local Settings = {}
+
+Settings.open = ui.state("settings_open", false)
+Settings.MCP_LINE = "claude mcp add kite -- kite mcp"
+
+local function section(title: string, note: string?, ...: any): any
+	return ui.column {
+		gap = 10,
+		ui.column {
+			gap = 3,
+			ui.text { title, weight = 600, text_size = T.type.label.size },
+			if note then ui.text { note, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 1.45 } else nil,
+		},
+		...,
+	}
+end
+
+local function group(...: any): any
+	return ui.column {
+		rounded = T.radius.lg,
+		border = 1,
+		border_color = C.line_subtle,
+		bg = C.page,
+		...,
+	}
+end
+
+local function dot(on: boolean): any
+	return ui.div { w = 7, h = 7, shrink = 0, rounded = T.radius.pill, bg = if on then C.done else C.text_faint }
+end
+
+-- ── Providers ───────────────────────────────────────────────────────────────────────────────────────────────────
+local form = {
+	name = ui.state("provider_name", ""),
+	base_url = ui.state("provider_url", ""),
+	model = ui.state("provider_model", ""),
+	api_key = ui.state("provider_key", ""),
+}
+local PRESETS = {
+	{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5" },
+	{ name = "Ollama", base_url = "http://localhost:11434/v1", model = "qwen3:14b" },
+	{ name = "LM Studio", base_url = "http://localhost:1234/v1", model = "local-model" },
+}
+local function fill(p: { name: string, base_url: string, model: string })
+	form.name:set(p.name)
+	form.base_url:set(p.base_url)
+	form.model:set(p.model)
+	form.api_key:set("")
+end
+
+local function providerRow(p: { name: string, base_url: string, model: string, has_key: boolean }): any
+	return ui.row {
+		px = 12,
+		py = 10,
+		gap = 10,
+		items = "center",
+		ui.column {
+			grow = 1,
+			gap = 2,
+			ui.row {
+				gap = 8,
+				items = "center",
+				ui.text { p.name, weight = 500 },
+				ui.text {
+					if p.has_key then "Key in Keychain" else "No key",
+					text_size = 10.5,
+					px = 6,
+					py = 1,
+					rounded = T.radius.xs,
+					bg = if p.has_key then C.orb_done else C.raised,
+					color = if p.has_key then C.done else C.text_muted,
+				},
+			},
+			ui.text { p.base_url .. "  ·  " .. p.model, color = C.text_muted, text_size = T.type.small.size, truncate = true, font = T.font.mono },
+		},
+		B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = function()
+			fill(p)
+		end },
+		B.icon { icon = "trash", tooltip = "Remove", size = 14, on_click = function()
+			H.act("remove_provider", p.name)
+			Toast.show("Removed " .. p.name)
+		end },
+	}
+end
+
+local function providers(): any
+	local canSave = ui.computed(function()
+		return form.name:get() ~= "" and form.base_url:get() ~= "" and form.model:get() ~= ""
+	end)
+	local presets = {}
+	for _, p in PRESETS do
+		table.insert(presets, B.button { p.name, tone = "ghost", size = "sm", on_click = function()
+			fill(p)
+		end })
+	end
+	return section(
+		"Providers",
+		"Any OpenAI-compatible endpoint. Kite runs a small agent loop over it with the same file, shell and browser tools.",
+		group(ui.each(H.providers, providerRow, {
+			key = function(p: any)
+				return p.name
+			end,
+			enter = { opacity = { 0, 1 }, duration = T.motion.medium },
+			exit = { opacity = { 1, 0 }, duration = T.motion.exit },
+		})),
+		ui.column {
+			gap = 10,
+			p = 12,
+			rounded = T.radius.lg,
+			bg = C.inset,
+			ui.row { gap = 4, items = "center", ui.text { "Start from", color = C.text_muted, text_size = T.type.small.size, mr = 4 }, table.unpack(presets) },
+			ui.row { gap = 10, Field { label = "Name", value = form.name, placeholder = "OpenRouter", grow = 1 }, Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1 } },
+			Field { label = "Base URL", value = form.base_url, placeholder = "https://…/v1", mono = true },
+			Field { label = "API key", value = form.api_key, placeholder = "Stored in the macOS Keychain", secure = true },
+			ui.row {
+				justify = "end",
+				gap = 6,
+				B.button { "Clear", tone = "ghost", size = "sm", on_click = function()
+					fill({ name = "", base_url = "", model = "" })
+				end },
+				B.button {
+					"Save provider",
+					tone = "primary",
+					size = "sm",
+					opacity = ui.tween(canSave, { from = 0.4, to = 1, duration = T.motion.fast }),
+					on_click = function()
+						if not canSave:peek() then
+							return
+						end
+						local key = form.api_key:peek()
+						H.act("save_provider", {
+							name = form.name:peek(),
+							base_url = form.base_url:peek(),
+							model = form.model:peek(),
+							api_key = if key ~= "" then key else nil,
+						})
+						Toast.show("Saved " .. form.name:peek(), { kind = "success" })
+						fill({ name = "", base_url = "", model = "" })
+					end,
+				},
+			},
+		}
+	)
+end
+
+-- ── Agents ──────────────────────────────────────────────────────────────────────────────────────────────────────
+local function agentRow(a: any): any
+	local signedIn = a.signed_in ~= false
+	return ui.row {
+		h = 40,
+		px = 12,
+		gap = 10,
+		items = "center",
+		dot(signedIn),
+		ui.text { a.name, weight = 500 },
+		ui.text { a.version or "", color = C.text_muted, text_size = T.type.small.size, font = T.font.mono },
+		ui.div { grow = 1 },
+		ui.text {
+			if signedIn then "Signed in" else "Not signed in",
+			color = if signedIn then C.text_secondary else C.warning,
+			text_size = T.type.small.size,
+		},
+	}
+end
+
+local function agents(): any
+	return section(
+		"Agents",
+		"Installed agents Kite found on this Mac. They run with their own tools; Kite is the only approval prompt.",
+		group(ui.each(H.agents, agentRow, {
+			key = function(a: any)
+				return a.id
+			end,
+		}))
+	)
+end
+
+-- ── MCP ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+local function mcp(): any
+	return section(
+		"Browser tools over MCP",
+		"Other agents can drive Kite's tabs through its local MCP server. Add it to Claude Code with:",
+		ui.row {
+			h = 40,
+			pl = 12,
+			pr = 4,
+			gap = 10,
+			items = "center",
+			rounded = T.radius.lg,
+			bg = C.inset,
+			border = 1,
+			border_color = C.line_subtle,
+			ui.text { "$", color = C.text_faint, font = T.font.mono, text_size = T.type.mono.size },
+			ui.text { Settings.MCP_LINE, grow = 1, font = T.font.mono, text_size = T.type.mono.size, selectable = true, truncate = true },
+			B.button { "Copy", tone = "ghost", size = "sm", icon = "copy", on_click = function()
+				ui.clipboard.write(Settings.MCP_LINE)
+				Toast.show("Copied to the clipboard", { kind = "success" })
+			end },
+		},
+		ui.row {
+			gap = 8,
+			items = "center",
+			ui.div { w = 7, h = 7, rounded = T.radius.pill, bg = function()
+				return if H.mcp:get().running then C.done else C.text_faint
+			end },
+			ui.text {
+				function()
+					local m = H.mcp:get()
+					return if m.running then "Listening on 127.0.0.1:" .. m.port else "Not running"
+				end,
+				color = C.text_secondary,
+				text_size = T.type.small.size,
+				font = T.font.mono,
+			},
+		}
+	)
+end
+
+-- ── Permissions ─────────────────────────────────────────────────────────────────────────────────────────────────
+local function permissions(): any
+	return section(
+		"Permissions",
+		nil,
+		group(ui.row {
+			px = 12,
+			py = 12,
+			gap = 12,
+			items = "center",
+			ui.column {
+				grow = 1,
+				gap = 3,
+				ui.text { "Ask before writing in the project folder", weight = 500 },
+				ui.text {
+					"Reads are never asked. Writes outside the project, shell commands, sending and paying always are.",
+					color = C.text_muted,
+					text_size = T.type.small.size,
+					wrap = true,
+					line_height = 1.45,
+				},
+			},
+			Toggle {
+				label = "Ask before writing in the project folder",
+				on = function()
+					return H.write_in_project:get() == "ask"
+				end,
+				on_change = function(on: boolean)
+					H.act("set_write_in_project", if on then "ask" else "allow")
+				end,
+			},
+		})
+	)
+end
+
+-- The settings content alone (the gallery shows it outside the dialog too).
+function Settings.content(): any
+	return ui.scroll {
+		grow = 1,
+		ui.column {
+			p = 20,
+			gap = 26,
+			providers(),
+			agents(),
+			mcp(),
+			permissions(),
+		},
+	}
+end
+
+function Settings.dialog(): any
+	return Dialog {
+		open = Settings.open,
+		title = "Settings",
+		w = 580,
+		h = 680,
+		Settings.content(),
+	}
+end
+
+return Settings

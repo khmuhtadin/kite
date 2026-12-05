@@ -1,0 +1,59 @@
+--!strict
+-- Dialogs: zgx's `ui.modal` (centred over a dimmed window, focus trapped, Escape closes) with a title bar and the
+-- overlay elevation, scaling in over 200 ms.
+--   Dialog { open = state, title = "Settings", w = 560, …children }
+local T = require("./tokens")
+local B = require("./button")
+
+local C, M = T.color, T.motion
+
+return function(props: { [string]: any }): any
+	local ref = ui.ref()
+	local open = props.open
+	local title = props.title
+	local body: { [any]: any } = { grow = 1 }
+	for i, child in props do
+		if type(i) == "number" then
+			table.insert(body, child)
+		end
+	end
+	return ui.modal {
+		open = open,
+		label = title,
+		w = props.w or 480,
+		h = props.h,
+		p = 0,
+		gap = 0,
+		bg = C.elevated,
+		rounded = T.radius.xl,
+		border = 1,
+		border_color = C.line_subtle,
+		shadow = T.shadow.overlay,
+		color = C.text,
+		text_size = T.type.body.size,
+		on_close = props.on_close,
+		ui.column {
+			ref = ref,
+			grow = 1,
+			on_mount = function()
+				if not M.reduced then
+					anime.animate(ref, { opacity = { 0, 1 }, scale = { 0.97, 1 }, duration = M.medium, ease = M.ease.enter })
+				end
+			end,
+			ui.row {
+				h = 48,
+				pl = 18,
+				pr = 10,
+				shrink = 0,
+				items = "center",
+				border_sides = { 0, 0, 1, 0 },
+				border_color = C.line_subtle,
+				ui.text { title, grow = 1, text_size = T.type.title.size, weight = T.type.title.weight },
+				B.icon { icon = "close", tooltip = "Close", keys = "esc", on_click = function()
+					open:set(false)
+				end },
+			},
+			ui.column(body),
+		},
+	}
+end

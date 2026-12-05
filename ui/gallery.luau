@@ -1,0 +1,249 @@
+--!strict
+-- The gallery: every feature alone over the mock host, and every kit component. Run it without Rust:
+--   zgx-run ui/gallery.luau [entry]
+-- The entry is the `gallery_entry` state (zgx inspect: `set gallery_entry '"approval:pay"'`); the stage is `#stage`.
+local T = require("./kit/tokens")
+local B = require("./kit/button")
+local Icons = require("./kit/icons")
+local Orb = require("./kit/orb")
+local S = require("./kit/shaders")
+local Menu = require("./kit/menu")
+local Popover = require("./kit/popover")
+local Dialog = require("./kit/dialog")
+local Toast = require("./kit/toast")
+local Toggle = require("./kit/toggle")
+local Field = require("./kit/field")
+local Tip = require("./kit/tooltip")
+local H = require("./host")
+local Shell = require("./shell")
+local Panel = require("./features/agent")
+local Settings = require("./features/settings")
+local Sidebar = require("./features/sidebar")
+
+local C, M = T.color, T.motion
+
+local ENTRIES = {
+	"shell", "panel", "panel:empty", "panel:streaming", "panel:error",
+	"approval:read", "approval:write_in_project", "approval:write_outside", "approval:shell",
+	"approval:shell_destructive", "approval:send", "approval:pay", "approval:signin", "approval:browse",
+	"settings", "sidebar", "kit",
+}
+local entry = ui.state("gallery_entry", ui.args[1] or "shell")
+
+-- Each entry's mock scenario.
+ui.effect(function()
+	local e = entry:get()
+	if string.sub(e, 1, 9) == "approval:" then
+		H.mock.scenario(e)
+	elseif e == "panel:empty" then
+		H.mock.scenario("empty")
+	elseif e == "panel:streaming" then
+		H.mock.scenario("streaming")
+	elseif e == "panel:error" then
+		H.mock.scenario("error")
+	else
+		H.mock.scenario("conversation")
+	end
+end)
+
+local function frame(child: any, w: number?): any
+	return ui.column {
+		w = w,
+		h_full = true,
+		bg = C.window,
+		border = 1,
+		border_color = C.line_subtle,
+		rounded = T.radius.lg,
+		overflow = "hidden",
+		child,
+	}
+end
+
+local function label(text: string): any
+	return ui.text { text, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight }
+end
+
+local function kitPage(): any
+	local menuOpen = ui.use_state(false)
+	local popOpen = ui.use_state(false)
+	local dialogOpen = ui.use_state(false)
+	local on = ui.use_state(true)
+	local name = ui.use_state("")
+	local orbs = {}
+	for _, s in { "idle", "working", "waiting", "question", "done", "error" } do
+		table.insert(orbs, ui.column { items = "center", gap = 8, Orb { status = s, size = 40 }, ui.text { s, color = C.text_muted, text_size = T.type.small.size } })
+	end
+	local smallOrbs = {}
+	for _, s in { "idle", "working", "waiting", "question", "done", "error" } do
+		table.insert(smallOrbs, Orb { status = s, size = 16 })
+	end
+	return ui.scroll {
+		grow = 1,
+		ui.column {
+			p = 32,
+			gap = 28,
+			ui.column { gap = 12, label("ORB"), ui.row { gap = 28, table.unpack(orbs) }, ui.row { gap = 14, table.unpack(smallOrbs) } },
+			ui.column {
+				gap = 12,
+				label("DITHER FILLS (12 FPS)"),
+				ui.row {
+					gap = 14,
+					ui.div(S.fill({ w = 220, h = 56, rounded = T.radius.lg, bg = C.page }, S.recipe.loading, C.text, 0.8)),
+					ui.column {
+						gap = 8,
+						w = 220,
+						ui.div(S.fill({ h = 12, w_full = true, rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
+						ui.div(S.fill({ h = 12, w = "70%", rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
+						ui.div(S.fill({ h = 12, w = "85%", rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
+					},
+					ui.div(S.fill({ w = 56, h = 56, rounded = 28, bg = C.orb_ground }, S.recipe.working, C.text)),
+				},
+			},
+			ui.column {
+				gap = 12,
+				label("BUTTONS"),
+				ui.row {
+					gap = 8,
+					items = "center",
+					B.button { "Allow once", tone = "primary" },
+					B.button { "Secondary" },
+					B.button { "Ghost", tone = "ghost" },
+					B.button { "Deny", tone = "danger" },
+					B.button { "Small", size = "sm", icon = "copy" },
+					B.icon { icon = "gear", tooltip = "Settings", keys = "⌘,", on_click = function() end },
+					B.icon { icon = "history", tooltip = "Chats", on_click = function() end },
+				},
+			},
+			ui.column {
+				gap = 12,
+				label("CONTROLS"),
+				ui.row {
+					gap = 16,
+					items = "end",
+					Field { label = "Name", value = name, placeholder = "OpenRouter" },
+					Toggle { label = "Demo", on = on, on_change = function(v: boolean)
+						on:set(v)
+					end },
+				},
+			},
+			ui.column {
+				gap = 12,
+				label("OVERLAYS"),
+				ui.row {
+					gap = 8,
+					Menu.menu {
+						id = "demo-menu",
+						open = menuOpen,
+						label = "Menu",
+						anchor = B.button { "Menu", icon = "chevron_down", id = "menu-trigger", on_click = function()
+							menuOpen:set(not menuOpen:peek())
+						end },
+						Menu.header("AGENTS"),
+						Menu.item { label = "Claude Code", detail = "2.1.4", checked = true, lead = Orb { status = "done", size = 12 }, on_click = function() end },
+						Menu.item { label = "Codex", detail = "0.48.0", checked = false, lead = Orb { status = "idle", size = 12 }, on_click = function() end },
+						Menu.separator(),
+						Menu.item { label = "New chat", icon = "compose", shortcut = "⌘⇧E", on_click = function() end },
+						Menu.item { label = "Delete chat", icon = "trash", danger = true, on_click = function() end },
+					},
+					Popover {
+						open = popOpen,
+						label = "Popover",
+						anchor = B.button { "Popover", id = "pop-trigger", on_click = function()
+							popOpen:set(not popOpen:peek())
+						end },
+						ui.column { p = 8, gap = 6, ui.text { "Popover", weight = 600 }, ui.text { "Anchored, flips, closes on Escape.", color = C.text_muted, wrap = true } },
+					},
+					B.button { "Dialog", id = "dialog-trigger", on_click = function()
+						dialogOpen:set(true)
+					end },
+					B.button { "Toast", id = "toast-trigger", on_click = function()
+						Toast.show("Saved OpenRouter", { kind = "success" })
+					end },
+					ui.div(Tip.add({ px = 10, h = 30, items = "center", rounded = T.radius.md, bg = C.raised, ui.text { "Hover me" } }, "A tooltip", "⌘K")),
+				},
+				Dialog {
+					open = dialogOpen,
+					title = "Delete this chat?",
+					w = 400,
+					ui.column {
+						p = 18,
+						gap = 16,
+						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 1.5 },
+						ui.row { justify = "end", gap = 8, B.button { "Cancel", on_click = function()
+							dialogOpen:set(false)
+						end }, B.button { "Delete", tone = "danger", on_click = function()
+							dialogOpen:set(false)
+						end } },
+					},
+				},
+			},
+			ui.column { gap = 12, label("ICONS"), ui.row { gap = 12, color = C.text_secondary, (function()
+				local icons = {}
+				for _, n in { "folder", "file", "pencil", "terminal", "globe", "search", "mail", "card", "key", "eye", "warning", "gear", "history", "compose", "panel", "copy", "check", "trash", "plug", "shield" } do
+					table.insert(icons, Icons.icon(n, 16))
+				end
+				return table.unpack(icons)
+			end)() } },
+		},
+	}
+end
+
+local function stage(e: string): any
+	if e == "shell" then
+		return Shell.view()
+	elseif e == "settings" then
+		return ui.row { grow = 1, justify = "center", p = 24, frame(Settings.content(), 580) }
+	elseif e == "sidebar" then
+		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
+	elseif e == "kit" then
+		return kitPage()
+	end
+	return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), 400) }
+end
+
+local nav = {}
+for _, e in ENTRIES do
+	table.insert(nav, B.pressable {
+		press_scale = 1,
+		h = 26,
+		px = 10,
+		rounded = T.radius.sm,
+		text_size = T.type.small.size,
+		color = function()
+			return if entry:get() == e then C.text else C.text_muted
+		end,
+		bg = function()
+			return if entry:get() == e then C.selected else C.clear
+		end,
+		hover = { bg = C.raised },
+		on_click = function()
+			entry:set(e)
+		end,
+		ui.text { e },
+	})
+end
+
+Shell.commands()
+return Shell.root {
+	w_full = true,
+	h_full = true,
+	ui.column {
+		w = 190,
+		shrink = 0,
+		pt = 44,
+		px = 8,
+		gap = 1,
+		window_drag = true,
+		border_sides = { 0, 1, 0, 0 },
+		border_color = C.line_subtle,
+		table.unpack(nav),
+	},
+	ui.presence(entry, stage, {
+		id = "stage",
+		grow = 1,
+		h_full = true,
+		mode = "wait",
+		enter = { opacity = { 0, 1 }, duration = M.base },
+		exit = { opacity = { 1, 0 }, duration = M.exit },
+	}),
+}

@@ -1,6 +1,6 @@
 --!strict
--- The only door to app state. Live in the app (Rust publishes `kite.*`, contract.luau), a small mock otherwise
--- (`zgx run ui/` alone), which keeps the same keys and implements every action locally.
+-- The only door to app state. Live in the app (Rust publishes `kite.*`, contract.luau); otherwise (`zgx-run ui/`,
+-- the gallery) `mock.luau` publishes the same keys with sample data and implements every action locally.
 --
 --   local H = require("../host")
 --   H.tabs:get()             -- kite.tabs
@@ -8,11 +8,21 @@
 --   H.act("select_tab", id)  -- an action
 local contract = require("@self/contract")
 type Tab = contract.Tab
+type Chat = contract.Chat
+type Message = contract.Message
+type AgentInfo = contract.AgentInfo
 
 local H = {}
 H.contract = contract
 H.live = ui.shared("kite.live", false):peek() == true
 H.tabs = ui.shared("kite.tabs", {} :: { Tab })
+H.agents = ui.shared("kite.agents", {} :: { AgentInfo })
+H.chat = ui.shared("kite.chat", nil :: Chat?)
+H.chats = ui.shared("kite.chats", {} :: { { id: number, title: string, agent: string, updated: number } })
+H.panel = ui.shared("kite.panel", false)
+H.providers = ui.shared("kite.providers", {} :: { { name: string, base_url: string, model: string, has_key: boolean } })
+H.mcp = ui.shared("kite.mcp", { port = 0, running = false })
+H.write_in_project = ui.shared("kite.write_in_project", "allow")
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.
@@ -44,58 +54,50 @@ function H.active(): Tab?
 	return nil
 end
 
--- The mock: enough to lay the shell out and click through it without Rust.
-local mock: { [string]: (any) -> () } = {}
-local nextId = 100
-local function mockOpen(url: string?)
-	nextId += 1
-	H.tabs:update(function(tabs: { Tab })
-		for _, t in tabs do
-			t.active = false
-		end
-		table.insert(tabs, {
-			id = nextId, title = url or "New Tab", url = url or "https://www.google.com/", favicon = nil,
-			loading = false, progress = 1, active = true, can_back = false, can_forward = false,
-		})
-	end)
+-- The open chat's status ("idle" when none), tracked.
+function H.status(): string
+	local chat = H.chat:get()
+	return if chat then chat.status else "idle"
 end
-mock.new_tab = mockOpen
-mock.close_tab = function(id: number?)
-	H.tabs:update(function(tabs: { Tab })
-		for i, t in tabs do
-			if t.id == id or (id == nil and t.active) then
-				table.remove(tabs, i)
-				if t.active and #tabs > 0 then
-					tabs[math.min(i, #tabs)].active = true
-				end
-				return
+
+-- The open chat's message ids (tracked): changes only when messages come or go, so streaming text into the last
+-- one rebuilds no row; rows read their message with `H.message(id)`.
+H.messageIds = ui.computed(function(): { number }
+	local ids = {}
+	local chat = H.chat:get()
+	if chat then
+		for _, m in chat.messages do
+			table.insert(ids, m.id)
+		end
+	end
+	return ids
+end)
+
+-- The open chat's message with id `id` (tracked), or nil.
+function H.message(id: number): Message?
+	local chat = H.chat:get()
+	if chat then
+		for _, m in chat.messages do
+			if m.id == id then
+				return m
 			end
 		end
-	end)
+	end
+	return nil
 end
-mock.select_tab = function(id: number)
-	H.tabs:update(function(tabs: { Tab })
-		for _, t in tabs do
-			t.active = t.id == id
+
+-- The agent with id `id` (tracked), or nil.
+function H.agent(id: string?): AgentInfo?
+	for _, a in H.agents:get() do
+		if a.id == id then
+			return a
 		end
-	end)
+	end
+	return nil
 end
-mock.navigate = function(text: string)
-	H.tabs:update(function(tabs: { Tab })
-		for _, t in tabs do
-			if t.active then
-				t.url, t.title = text, text
-			end
-		end
-	end)
-end
-for _, name in { "back", "forward", "reload", "stop", "focus_page" } do
-	mock[name] = function() end
-end
-if not H.live and #H.tabs:peek() == 0 then
-	mockOpen("https://kite.dev/")
-	mockOpen("https://news.ycombinator.com/")
-end
+
+local mock: { [string]: any } = if H.live then {} else require("@self/mock")(H)
+H.mock = mock
 
 function H.act(name: string, arg: any?)
 	if H.live then

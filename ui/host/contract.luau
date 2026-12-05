@@ -862,8 +862,9 @@ end
 -- ── Import everything (fx/platform) ─────────────────────────────────────────────────────────────────────────────
 -- `import_all`: every profile of a browser: bookmarks (Arc: pinned tabs and Favorites from StorableSidebar.json; Ask:
 -- app.json), history (copied first, with the WAL; visits already there are skipped), saved passwords (into the vault)
--- and sign-ins (cookies, into a Kite profile) with one Keychain question for that browser's key, and the list of its
--- extensions. Safari, Firefox and Zen: bookmarks and history. Values are never shown, only counts.
+-- and sign-ins (cookies, into a Kite profile) with one Keychain question for that browser's key, and its extensions
+-- (copied into `kite.extensions`, loaded at the next launch). Safari, Firefox and Zen: bookmarks and history.
+-- Values are never shown, only counts.
 export type ImportProgress = {
 	from: string,
 	name: string,

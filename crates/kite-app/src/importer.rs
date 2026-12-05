@@ -1,6 +1,6 @@
 //! `import_all`: everything from another browser on this Mac, every profile: bookmarks, history, saved passwords
-//! (into the vault), sign-ins (cookies, into a Kite profile) and the list of its extensions (Kite cannot run them
-//! yet). Runs on a worker thread and publishes `kite.import` as it goes. Cookie and password values are never
+//! (into the vault), sign-ins (cookies, into a Kite profile) and its extensions (copied into Kite's, loaded at the
+//! next launch). Runs on a worker thread and publishes `kite.import` as it goes. Cookie and password values are never
 //! logged or shown, only counts.
 use crate::{agent_runner, cookies_import, import_more, library, main_thread, vault};
 use serde_json::{json, Value as Json};
@@ -29,6 +29,13 @@ pub fn start(from: String, into: String) {
             }
             return finish(st);
         }
+        for dir in library::profiles(&from) {
+            let has: Vec<&str> = ["Bookmarks", "History", "Login Data", "Cookies", "Network/Cookies", "Extensions"]
+                .into_iter()
+                .filter(|f| dir.join(f).exists())
+                .collect();
+            eprintln!("kite: import: {from} profile {}: {has:?}", dir.display());
+        }
         record(&mut st, "bookmarks", library::import_bookmarks(&from));
         // Nothing readable (Full Disk Access, no profile): the rest would fail the same way.
         if st["errors"]["bookmarks"].is_string() {
@@ -37,6 +44,11 @@ pub fn start(from: String, into: String) {
         step(&mut st, "history");
         record(&mut st, "history", library::import_history(&from));
         step(&mut st, "extensions");
+        let disabled = crate::extensions::disabled_dir();
+        if let Err(e) = crate::extensions::import_from(&library::profiles(&from), &crate::extensions::dir(), |id| disabled.join(id).exists()) {
+            st["errors"]["extensions"] = json!(format!("{e:#}"));
+        }
+        main_thread::run(crate::extensions::publish);
         let extensions = extensions(&from);
         st["counts"]["extensions"] = json!(extensions.len());
         st["extensions"] = Json::Array(extensions);

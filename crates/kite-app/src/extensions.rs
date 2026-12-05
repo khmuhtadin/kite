@@ -23,7 +23,7 @@ pub fn dir() -> PathBuf {
     crate::data_dir().join("Extensions")
 }
 
-fn disabled_dir() -> PathBuf {
+pub fn disabled_dir() -> PathBuf {
     dir().join("Disabled")
 }
 
@@ -38,6 +38,7 @@ pub struct Extension {
     pub icon: Option<String>,
     pub popup: Option<String>,
     pub options: Option<String>,
+    pub manifest_version: u64,
 }
 
 /// Chrome's id: the first 16 bytes of SHA-256 of the manifest's `key` (decoded), else of the folder's path,
@@ -92,6 +93,7 @@ pub fn read(path: &Path) -> Option<Extension> {
         icon: largest_icon(&manifest["icons"]).or_else(|| largest_icon(&action["default_icon"])),
         popup: page(&action["default_popup"]),
         options: page(&manifest["options_ui"]["page"]).or_else(|| page(&manifest["options_page"])),
+        manifest_version: manifest["manifest_version"].as_u64().unwrap_or(0),
     })
 }
 
@@ -103,9 +105,15 @@ fn list_in(dir: &Path) -> Vec<Extension> {
     list
 }
 
-/// The `--load-extension` value: every enabled extension's folder, comma separated; None without any.
+/// The `--load-extension` value: every enabled extension's folder, comma separated; None without any. Chromium
+/// writes `_metadata` into a loaded extension, and an unpacked folder with it (or a Manifest V2 one) fails with a
+/// modal alert that stops the launch: the folder goes, V2 extensions are left out.
 pub fn load_switch() -> Option<String> {
-    let dirs: Vec<String> = list_in(&dir()).iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
+    let list: Vec<Extension> = list_in(&dir()).into_iter().filter(|e| e.manifest_version >= 3).collect();
+    for e in &list {
+        let _ = std::fs::remove_dir_all(e.path.join("_metadata"));
+    }
+    let dirs: Vec<String> = list.iter().map(|e| e.path.to_string_lossy().into_owned()).collect();
     (!dirs.is_empty()).then(|| dirs.join(","))
 }
 
@@ -178,6 +186,10 @@ pub fn import_from(profiles: &[PathBuf], into: &Path, skip: impl Fn(&str) -> boo
             let mut versions: Vec<PathBuf> = std::fs::read_dir(entry.path()).into_iter().flatten().flatten().map(|v| v.path()).filter(|v| v.join("manifest.json").exists()).collect();
             versions.sort_by_key(|v| version_key(v));
             let Some(source) = versions.pop() else { continue };
+            // Manifest V2 extensions no longer run in Chromium.
+            if read(&source).is_none_or(|e| e.manifest_version < 3) {
+                continue;
+            }
             // A copy that fails halfway goes: it would load broken at every launch.
             if let Err(e) = copy_dir(&source, &into.join(&id)) {
                 let _ = std::fs::remove_dir_all(into.join(&id));
@@ -288,11 +300,15 @@ mod tests {
         std::fs::write(version.join("_metadata/verified_contents.json"), "{}").unwrap();
         std::fs::write(version.join("_locales/en/messages.json"), r#"{"extName": {"message": "Bitwarden"}}"#).unwrap();
         let manifest = json!({
-            "name": "__MSG_EXTNAME__", "version": "1.0", "default_locale": "en", "key": BITWARDEN_KEY,
+            "manifest_version": 3, "name": "__MSG_EXTNAME__", "version": "1.0", "default_locale": "en", "key": BITWARDEN_KEY,
             "icons": {"16": "i16.png", "128": "i128.png", "48": "i48.png"},
             "action": {"default_popup": "/popup/index.html"}, "options_ui": {"page": "options.html"}
         });
         std::fs::write(version.join("manifest.json"), manifest.to_string()).unwrap();
+        // A Manifest V2 extension stays behind: Chromium no longer runs them.
+        let v2 = root.join("Chrome/Default/Extensions/cjpalhdlnbpafiamejdnhcphjbkeiagm/1.0_0");
+        std::fs::create_dir_all(&v2).unwrap();
+        std::fs::write(v2.join("manifest.json"), r#"{"manifest_version": 2, "name": "uBlock Origin", "version": "1.0"}"#).unwrap();
         let into = root.join("Kite");
         let profiles = [root.join("Chrome/Default")];
         assert_eq!(import_from(&profiles, &into, |_| false).unwrap(), 1);

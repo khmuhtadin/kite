@@ -32,6 +32,13 @@ local ENTRIES = {
 for _, e in { "approval:click", "settings:checks", "settings:bin", "settings:appearance" } do
 	table.insert(ENTRIES, e)
 end
+-- The agent panel and Settings, redesigned (features/agent, features/settings*).
+for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich", "panel:takeover", "panel:summary",
+	"panel:working", "panel:dictation", "panel:newproject", "approval:click_preview", "approval:shell_bin", "approval:write_config",
+	"approval:read_outside", "approval:script", "approval:request", "approval:kite_settings", "settings:general",
+	"settings:automations", "settings:skills", "settings:memory", "settings:bin_empty" } do
+	table.insert(ENTRIES, e)
+end
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -49,7 +56,7 @@ ui.effect(function()
 		H.mock.scenario("conversation")
 	end
 	local pageName = string.match(e, "^settings:(.+)$")
-	Settings.page:set(if pageName == nil then "agents" elseif pageName == "full" then "permissions" else pageName)
+	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "bin_empty" then "bin" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "shell:full" then "full" else "guard")
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
 	Sidebar.peek:set(e == "shell:peek")
@@ -203,7 +210,7 @@ local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "settings" then
-		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 640, frame(Settings.content(), 800) } }
+		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(Settings.content(), 860) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "kit" then

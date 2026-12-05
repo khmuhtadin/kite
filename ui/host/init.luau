@@ -55,6 +55,21 @@ H.mcp_servers = ui.shared("kite.mcp_servers", {} :: { { name: string, command: s
 H.skills = ui.shared("kite.skills", {} :: { { name: string, description: string, enabled: boolean, builtin: boolean } })
 H.memory = ui.shared("kite.memory", { query = "", entries = {} } :: { query: string, entries: { { id: number, text: string, tags: string, created: number } } })
 H.ai_enabled = ui.shared("kite.ai_enabled", true)
+H.projects = ui.shared("kite.projects", {} :: { contract.Project })
+H.running = ui.shared("kite.running", {} :: { contract.RunningChat })
+H.pending_count = ui.shared("kite.pending_count", 0)
+H.external = ui.shared("kite.external", { ["claude-code"] = false, codex = false } :: { [string]: boolean })
+H.open_settings = ui.shared("kite.open_settings", nil :: { id: number, section: string, provider: string? }?)
+
+-- The project with id `id` (tracked), or nil.
+function H.project(id: number?): contract.Project?
+	for _, p in H.projects:get() do
+		if p.id == id then
+			return p
+		end
+	end
+	return nil
+end
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.

@@ -20,6 +20,7 @@ mod computer;
 mod computer_mac;
 mod control;
 mod click_preview;
+mod closed;
 mod cookies_import;
 mod debug;
 mod dialogs;
@@ -38,6 +39,7 @@ mod memory;
 mod orchestra;
 mod page_summary;
 mod pages;
+mod palette;
 mod popups;
 mod prefs;
 mod previews;
@@ -173,6 +175,7 @@ fn main() {
             computer::install(&host);
             pages::install(&host);
             tab_actions::install(&host);
+            palette::install(&host);
             profiles::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {

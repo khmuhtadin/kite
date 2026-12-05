@@ -703,4 +703,35 @@ for _, name in { "computer_set_enabled", "computer_permission", "computer_stop",
 	"computer_refresh" } do
 	table.insert(M.actions, name)
 end
+-- ── New tab and the search palette (fx/newtab) ──────────────────────────────────────────────────────────────────
+-- A new tab (`new_tab` with no arg, ⌘T, the last tab closed) is "about:blank": Rust keeps its page hidden and
+-- titles it "New Tab"; the UI draws the new-tab view where the page is (features/newtab.luau): one field, a mic and
+-- a Search | Agent toggle. Search navigates this tab (with `kite.suggestions` under the field); Agent starts a chat
+-- with what was typed (`new_chat`, then `send_message`). The mode is the UI-only persisted `newtab_mode`
+-- ("search" | "agent"); Tab switches it, ⌘↵ always asks the agent.
+-- `kite.closed`: { ClosedTab } recently closed tabs, newest first, the last 25 (kept in the saved session; private
+--   tabs and new tabs never).
+export type ClosedTab = { url: string, title: string, profile: string, closed: number } -- closed: unix seconds
+-- `kite.palette`: PaletteResults for the last `palette_search` (best first in each list). An empty q gives other
+--   open tabs (most recent first), recently closed tabs and recent chats; bookmarks and history need a query.
+export type PaletteResults = {
+	q: string,
+	tabs: { { id: number, title: string, url: string } },        -- open tabs but the active one (Switch to tab)
+	closed: { { index: number, title: string, url: string, closed: number } }, -- index into `kite.closed` (Reopen)
+	chats: { { id: number, title: string, agent: string, updated: number } },   -- top-level chats (open_chat)
+	bookmarks: { { title: string, url: string } },
+	history: { { title: string, url: string } },
+}
+-- `kite.open_palette`: number, a new value each time `open_palette` asks the UI to open the palette.
+-- Actions:
+--   open_palette     no arg; opens the search palette (the sidebar's search button)
+--   reopen_closed    arg: number? (0-based index in `kite.closed`; nil = the newest) reopens it in its profile
+--   palette_search   arg: { q: string } → `kite.palette`
+-- Commands: open_palette (⇧⌘A, ⌘K), reopen_closed (⇧⌘T); Rust runs them from a page's keys too.
+for _, name in { "open_palette", "reopen_closed", "palette_search" } do
+	table.insert(M.actions, name)
+end
+for _, name in { "open_palette", "reopen_closed" } do
+	table.insert(M.commands, name)
+end
 return M

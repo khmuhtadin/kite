@@ -59,7 +59,7 @@ This quits a running Kite, bundles without a DMG, and launches it with the check
 With `KITE_DEBUG=1`, Kite reads commands from `/tmp/kite-cmd` every 300 ms, one per line. The main ones:
 
 ```
-snap <path.png>          window screenshot, pages included
+snap <path.png>          window screenshot, pages included (a sleeping display is woken first, the snap 2 s later)
 new <url> | nav <text> | close | select <index> | back | forward | reload
 sleep <index>            put a tab to sleep now
 run <command id>         a Luau command

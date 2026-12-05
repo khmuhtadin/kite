@@ -28,5 +28,8 @@ zgx-desktop = "0.2.0"
 zgx-script = "0.2.0"
 zgx-run = { version = "0.2.0", default-features = false }
 objc2 = "0.6.4"
+block2 = "0.6"
+ureq = "3"
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }

@@ -1,7 +1,7 @@
 //! kite-mcp's `Browser` on Kite's tabs. The tab model lives on the main
 //! thread; these methods run on MCP server threads, so they read the
 //! published snapshot and hand requests over.
-use crate::{cdp::TabCdp, main_thread, tabs};
+use crate::{boosts, cdp::TabCdp, dialogs, main_thread, private, tabs};
 use kite_automation::Cdp;
 use kite_mcp::{Browser, TabId, TabInfo};
 use std::sync::Arc;
@@ -24,13 +24,35 @@ impl Browser for KiteBrowser {
     }
 
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {
+        // Private tabs are not the agent's.
+        anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
         Ok(Arc::new(TabCdp { tab }))
     }
 
     fn close(&self, tab: TabId) -> anyhow::Result<()> {
+        anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
         main_thread::run(move || {
             tabs::with(|t| t.close(tab));
         });
+        Ok(())
+    }
+
+    fn dialog(&self, tab: TabId) -> Option<String> {
+        if private::is_private(tab) {
+            return None;
+        }
+        dialogs::open_dialog(tab)
+    }
+
+    fn answer_dialog(&self, tab: TabId, accept: bool, text: Option<String>) -> anyhow::Result<()> {
+        anyhow::ensure!(!private::is_private(tab) && dialogs::open_dialog(tab).is_some(), "no dialog is open in tab {tab}");
+        main_thread::run(move || dialogs::respond(tab, accept, text));
+        Ok(())
+    }
+
+    fn save_boost(&self, host: &str, css: &str, js: &str) -> anyhow::Result<()> {
+        boosts::save(&boosts::dir(), host, css, js)?;
+        main_thread::run(boosts::publish);
         Ok(())
     }
 }

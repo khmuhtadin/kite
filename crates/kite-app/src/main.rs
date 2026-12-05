@@ -1,18 +1,29 @@
 //! Kite: a light AI browser. One process: CEF (Chrome runtime) for pages,
 //! zgx + Luau (`ui/`) for the shell. See PLAN.md.
+mod adblock;
 mod agent_runner;
 mod approvals;
+mod boosts;
 mod browser_api;
 mod cdp;
 mod debug;
+mod dialogs;
+mod downloads;
 mod engine;
+mod errors;
 mod library;
 mod mac_app;
 mod main_thread;
 mod mcp_host;
+mod pages;
+#[allow(dead_code)] // capture_preview: for feat/tabs' hover previews
+mod previews;
+mod private;
 mod providers;
+mod single;
 mod store_glue;
 mod tabs;
+mod zoom;
 
 use cef::{args::Args, *};
 use objc2::MainThreadMarker;
@@ -39,6 +50,15 @@ fn main() {
         return;
     }
     let started = Instant::now();
+    // A second launch hands its URLs to the running Kite and quits (CEF
+    // can't open the same profile twice).
+    let data = data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    // History, cookies, chats and rules live here: owner only.
+    std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    if !single::claim(&data) {
+        return;
+    }
     let exe = std::env::current_exe().unwrap();
     let loader = library_loader::LibraryLoader::new(&exe, false);
     assert!(loader.load(), "cannot load the Chromium Embedded Framework");
@@ -54,10 +74,6 @@ fn main() {
     assert_eq!(code, -1, "the main executable only runs the browser process");
 
     eprintln!("kite: execute_process {} ms after launch", started.elapsed().as_millis());
-    let data = data_dir();
-    std::fs::create_dir_all(&data).unwrap();
-    // History, cookies, chats and rules live here: owner only.
-    std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let logs = start_logs();
     store_glue::open(&data.join("kite.db"));
     let settings = Settings {
@@ -108,8 +124,10 @@ fn main() {
                 zgx::web_view::native_view(NativeContent::Platform(content.clone()))
             });
 
+            private::set_container(container.clone());
             actions(&host);
             agent_runner::install(&host);
+            pages::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

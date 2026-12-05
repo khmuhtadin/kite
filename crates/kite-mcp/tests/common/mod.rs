@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 use kite_automation::ws::{Chrome, WsCdp};
 use kite_automation::Cdp;
-use kite_mcp::{Approver, Browser, TabId, TabInfo};
+use kite_mcp::{Approver, Browser, Memory, TabId, TabInfo};
 use std::sync::{Arc, Mutex};
 
 pub struct ChromeBrowser {
@@ -77,4 +77,21 @@ impl Approver for Recorder {
 
 pub fn fixture(name: &str) -> String {
     format!("file://{}/../kite-automation/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Notes in a Vec; search matches any word.
+#[derive(Default)]
+pub struct Notes(pub Mutex<Vec<(String, String)>>);
+
+impl Memory for Notes {
+    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String)>> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let notes = self.0.lock().unwrap();
+        Ok(notes.iter().filter(|(t, _)| words.iter().any(|w| t.to_lowercase().contains(w))).cloned().collect())
+    }
+
+    fn write(&self, text: &str, tags: &str) -> anyhow::Result<()> {
+        self.0.lock().unwrap().push((text.into(), tags.into()));
+        Ok(())
+    }
 }

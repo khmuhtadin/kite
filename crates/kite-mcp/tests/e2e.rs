@@ -1,7 +1,7 @@
 //! Drive the MCP server end to end over stdio, HTTP and the stdio->HTTP bridge,
 //! with a Browser backed by chrome-headless-shell.
 mod common;
-use common::{fixture, ChromeBrowser, Recorder};
+use common::{fixture, ChromeBrowser, Notes, Recorder};
 use kite_mcp::{Server, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -62,9 +62,15 @@ fn scenario(c: &mut Client, approver: &Recorder) {
 
     let tools = c.rpc("tools/list", json!({}));
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for n in ["tabs", "open", "navigate", "snapshot", "click", "type", "fill", "select", "press", "scroll", "hover", "wait", "eval", "text", "screenshot", "close", "back", "forward", "approve"] {
+    for n in ["tabs", "open", "navigate", "snapshot", "click", "type", "fill", "select", "press", "scroll", "hover", "wait", "eval", "text", "screenshot", "close", "back", "forward", "approve", "memory_search", "memory_write"] {
         assert!(names.contains(&n), "missing tool {n}");
     }
+
+    let (out, err) = c.call("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}));
+    assert!(!err && out.contains("Saved"), "{out}");
+    let (out, err) = c.call("memory_search", json!({"query": "window"}));
+    assert!(!err && out.contains("prefers window seats") && out.contains("[travel]"), "{out}");
+    assert!(approver.seen.lock().unwrap().iter().any(|a| a.tool == "memory_write"));
 
     let (snap, err) = c.call("open", json!({"url": fixture("form.html")}));
     assert!(!err, "{snap}");
@@ -125,7 +131,7 @@ fn recorder() -> Arc<Recorder> {
 fn stdio() {
     let Some(browser) = ChromeBrowser::launch() else { return };
     let approver = recorder();
-    let server = Arc::new(Server::new(Arc::new(browser), approver.clone()));
+    let server = Arc::new(Server::new(Arc::new(browser), approver.clone(), Arc::new(Notes::default())));
     let mut c = pipes(move |r, w| kite_mcp::serve_io(server, r, w).unwrap());
     scenario(&mut c, &approver);
 }
@@ -139,7 +145,7 @@ fn start_http(token: &str, approver: Arc<Recorder>) -> Option<(u16, Arc<ChromeBr
     let browser = Arc::new(ChromeBrowser::launch()?);
     let port = free_port();
     let (token, b) = (token.to_string(), browser.clone());
-    std::thread::spawn(move || kite_mcp::serve_http(([127, 0, 0, 1], port).into(), token, b, approver).unwrap());
+    std::thread::spawn(move || kite_mcp::serve_http(([127, 0, 0, 1], port).into(), token, b, approver, Arc::new(Notes::default())).unwrap());
     std::thread::sleep(std::time::Duration::from_millis(200));
     Some((port, browser))
 }

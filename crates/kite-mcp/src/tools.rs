@@ -10,7 +10,7 @@ const REF: &str = "Element ref from a snapshot, like e12.";
 
 fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
     let mut props = props;
-    if !matches!(name, "tabs" | "open" | "approve") {
+    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write") {
         props["tab"] = json!({"type": "integer", "description": TAB});
     }
     json!({
@@ -60,6 +60,13 @@ pub fn list() -> Value {
         tool("back", "Go back in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
         tool("forward", "Go forward in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
         tool("close", "Close a tab (default: the current tab).", json!({}), &[], false),
+        tool("memory_search", "Search the user's memory: notes Kite keeps across chats (preferences, facts about the user, their accounts, projects, past decisions). Search it before tasks that depend on the user's preferences (how they like things written, which sites or accounts they use, where files go). Returns matching notes, best first.",
+            json!({"query": {"type": "string", "description": "Words to look for, e.g. \"favorite airline\"."}}), &["query"], true),
+        tool("memory_write", "Save a lasting fact to the user's memory so later chats know it: a preference, a fact about the user, a decision. One short self-contained sentence per note. Don't save secrets or passwords.",
+            json!({
+                "text": {"type": "string", "description": "The note, e.g. \"The user prefers window seats.\""},
+                "tags": {"type": "string", "description": "Optional words to find it by, space separated."}
+            }), &["text"], false),
         tool("approve", "Permission prompt handler for Claude Code's --permission-prompt-tool. Asks the Kite user to allow a tool call. Not for direct use.",
             json!({
                 "tool_name": {"type": "string"},
@@ -89,6 +96,23 @@ impl Server {
         if name == "tabs" {
             self.check(name, args)?;
             return Ok(text(serde_json::to_string_pretty(&self.browser.tabs())?));
+        }
+        if name == "memory_search" {
+            self.check(name, args.clone())?;
+            let found = self.memory.search(s(&args, "query")?)?;
+            if found.is_empty() {
+                return Ok(text("No notes match."));
+            }
+            let lines: Vec<String> = found
+                .iter()
+                .map(|(t, tags)| if tags.is_empty() { format!("- {t}") } else { format!("- {t} [{tags}]") })
+                .collect();
+            return Ok(text(lines.join("\n")));
+        }
+        if name == "memory_write" {
+            self.check(name, args.clone())?;
+            self.memory.write(s(&args, "text")?, args["tags"].as_str().unwrap_or(""))?;
+            return Ok(text("Saved to memory."));
         }
         if name == "open" {
             self.check(name, args.clone())?;

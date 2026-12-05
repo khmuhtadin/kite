@@ -26,6 +26,8 @@ fn defaults() {
         (act("pay", json!({"amount": 5})), Category::Pay, Decision::Ask),
         (act("sign_in", json!({"url": "https://x.com"})), Category::Signin, Decision::Ask),
         (act("navigate", json!({"url": "https://x.com"})), Category::Browse, Decision::Allow),
+        (act("memory_search", json!({"query": "seat"})), Category::Read, Decision::Allow),
+        (act("mcp__kite__memory_write", json!({"text": "Likes window seats"})), Category::WriteInProject, Decision::Allow),
     ];
     for (a, c, d) in cases {
         assert_eq!(p.decide(&a), (c, d), "{} {}", a.tool, a.args);
@@ -36,6 +38,14 @@ fn defaults() {
 fn write_in_project_can_ask() {
     let p = Policy { write_in_project: Decision::Ask, ..Policy::default() };
     assert_eq!(p.decide(&act("Edit", json!({"file_path": "src/lib.rs"}))).1, Decision::Ask);
+    assert_eq!(p.decide(&act("memory_write", json!({"text": "x"}))).1, Decision::Ask);
+}
+
+#[test]
+fn memory_write_card() {
+    let c = describe(&act("memory_write", json!({"text": "Likes window seats"})));
+    assert_eq!(c.headline, "Save to memory");
+    assert!(c.rows.contains(&("Text".to_string(), "Likes window seats".to_string())));
 }
 
 #[test]

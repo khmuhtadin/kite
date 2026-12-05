@@ -177,6 +177,11 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("send", json!({"to": "a@b.c"}), Send),
         ("pay", json!({"amount": "12.50"}), Pay),
         ("sign_in", json!({"url": "https://github.com"}), Signin),
+        // Kite's memory
+        ("memory_search", json!({"query": "favorite airline"}), Read),
+        ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
+        ("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}), WriteInProject),
+        ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
     ]

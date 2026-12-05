@@ -156,6 +156,9 @@ pub fn classify(a: &Action) -> Category {
         "bash" => classify_shell(&a.args, root),
         "send" | "upload" => Category::Send,
         "pay" => Category::Pay,
+        // Kite's memory (kite.db): reading it is a read; a note is a local write like one in the project.
+        "memory_search" => Category::Read,
+        "memory_write" => Category::WriteInProject,
         "sign_in" | "signin" => Category::Signin,
         // Browser tools from kite-mcp
         "click" | "press" => classify_click(&a.args),
@@ -506,6 +509,7 @@ pub fn describe(a: &Action) -> Card {
     let tool = tool_name(&a.tool);
     let headline = match c {
         Category::Read => "Read".to_string(),
+        Category::WriteInProject if tool == "memory_write" => "Save to memory".to_string(),
         Category::WriteInProject => "Change files in the project".to_string(),
         Category::WriteOutside => "Change files outside the project".to_string(),
         Category::Shell if command(&a.args).is_none() => format!("Use tool {tool}"),

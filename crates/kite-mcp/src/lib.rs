@@ -34,6 +34,13 @@ pub trait Approver: Send + Sync {
     fn approve(&self, a: kite_perm::Action) -> bool;
 }
 
+/// The user's long-term memory (kite-store's FTS5 notes), for `memory_search` / `memory_write`.
+pub trait Memory: Send + Sync {
+    /// Best matches first, as (text, tags).
+    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String)>>;
+    fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>;
+}
+
 /// `mcp.json` written by a running Kite so other agents can reach it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct McpConfig {
@@ -48,18 +55,21 @@ pub fn config_path() -> PathBuf {
 
 const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot` for the current tab). \
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
-Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step.";
+Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
+`memory_search` holds what the user told Kite to remember (preferences, facts about them, their accounts and projects): \
+search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`.";
 
 pub struct Server {
     browser: Arc<dyn Browser>,
     approver: Arc<dyn Approver>,
+    memory: Arc<dyn Memory>,
     current: Mutex<Option<TabId>>,
     agent: Mutex<String>,
 }
 
 impl Server {
-    pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>) -> Server {
-        Server { browser, approver, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
+    pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>) -> Server {
+        Server { browser, approver, memory, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
     }
 
     /// Handle one JSON-RPC message. Returns the response, or None for notifications and responses.
@@ -115,8 +125,8 @@ impl Server {
     }
 }
 
-pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>) -> anyhow::Result<()> {
-    serve_io(Arc::new(Server::new(b, ap)), std::io::stdin().lock(), std::io::stdout())
+pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
+    serve_io(Arc::new(Server::new(b, ap, mem)), std::io::stdin().lock(), std::io::stdout())
 }
 
 /// Newline-delimited JSON-RPC. Each request runs on its own thread, so a pending
@@ -141,9 +151,9 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
 }
 
 /// Streamable HTTP: POST /mcp with `Authorization: Bearer <token>`, JSON responses.
-pub fn serve_http(addr: SocketAddr, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>) -> anyhow::Result<()> {
+pub fn serve_http(addr: SocketAddr, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
     let http = tiny_http::Server::http(addr).map_err(|e| anyhow::anyhow!("listen on {addr}: {e}"))?;
-    let server = Arc::new(Server::new(b, ap));
+    let server = Arc::new(Server::new(b, ap, mem));
     let auth = format!("Bearer {token}");
     for mut req in http.incoming_requests() {
         let (server, auth) = (server.clone(), auth.clone());

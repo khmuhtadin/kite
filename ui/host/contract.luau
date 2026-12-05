@@ -558,4 +558,43 @@ end
 --   set_cli_full_access  arg: boolean
 table.insert(M.actions, "install_cli")
 table.insert(M.actions, "set_cli_full_access")
+-- ── Passwords: saved logins, autofill, save offers (wc/vault) ──────────────────────────────────────────────────
+-- Saved logins are sealed (AES-256-GCM) with a key in the macOS Keychain. No password ever reaches Luau except the
+-- one the user revealed in Settings, for 30 s (`kite.password_revealed`). Private tabs autofill but never save.
+-- An origin is "https://site" (that origin only) or "https://*.site" (the site and its subdomains).
+-- `kite.autofill`: { AutofillTab } pages that show a password field and have saved logins for their origin.
+export type AutofillTab = { tab: number, origin: string, logins: { { id: number, username: string } } }
+-- `kite.save_login`: { tab: number, origin: string, username: string, update: boolean }? a login the user just sent
+--   on that tab: offer "Save login for <site>?" (update: "Update password?", that username is saved).
+-- `kite.passwords`: { entries: { SavedLogin }, never: { string } (origins never offered), touch_id: boolean }
+export type SavedLogin = {
+	id: number,
+	origin: string,
+	username: string,
+	note: string,
+	created: number,   -- unix seconds
+	updated: number,
+	last_used: number, -- 0 = never filled
+}
+-- `kite.password_revealed`: { id: number, secret: string }? after `password_reveal` and Touch ID; nil again after 30 s
+--   or `password_hide`.
+-- Actions:
+--   autofill_fill          arg: { tab: number, id: number } types that login into the tab's form (Touch ID first when
+--                          `touch_id`)
+--   save_login_answer      arg: "save" | "never" | "later"
+--   passwords_refresh      no arg
+--   password_reveal        arg: number (id);  password_hide  no arg
+--   password_save          arg: { id: number?, origin: string, username: string, password: string?, note: string? }
+--                          (no id: a new login, password needed; with id: password nil/"" keeps it)
+--   password_delete        arg: number (id)
+--   passwords_import_csv   no arg; a file picker for a Chrome / Edge / Brave password export (CSV)
+--   passwords_import_browser arg: { from: string } a Chromium-family id (`kite.browsers` with cookies); macOS asks once
+--   passwords_export       no arg; Touch ID, then a save panel (plain-text CSV; the UI confirms first)
+--   set_autofill_touch_id  arg: boolean (turning it off asks for Touch ID)
+--   password_never_remove  arg: string (origin)
+for _, name in { "autofill_fill", "save_login_answer", "passwords_refresh", "password_reveal", "password_hide",
+	"password_save", "password_delete", "passwords_import_csv", "passwords_import_browser", "passwords_export",
+	"set_autofill_touch_id", "password_never_remove" } do
+	table.insert(M.actions, name)
+end
 return M

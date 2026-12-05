@@ -217,6 +217,8 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
         p["config"] = json!({"mcp_servers": {"kite": {
             "url": cfg.mcp_url,
             "default_tools_approval_mode": "approve",
+            // A tool call waits for the user's approval; Codex's default gives up after 60 s and calls again.
+            "tool_timeout_sec": 3600,
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }

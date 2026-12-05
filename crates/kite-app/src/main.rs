@@ -56,6 +56,8 @@ fn main() {
     eprintln!("kite: execute_process {} ms after launch", started.elapsed().as_millis());
     let data = data_dir();
     std::fs::create_dir_all(&data).unwrap();
+    // History, cookies, chats and rules live here: owner only.
+    std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let logs = start_logs();
     store_glue::open(&data.join("kite.db"));
     let settings = Settings {

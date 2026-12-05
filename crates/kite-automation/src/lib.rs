@@ -18,6 +18,10 @@ pub mod snapshot;
 #[cfg(feature = "ws")]
 pub mod ws;
 
+/// Held while Runtime is on to make an isolated world with a binding (the selection popup, the login watch): one
+/// install's `Runtime.disable` must not land before another's world is made.
+pub(crate) static RUNTIME_ON: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub trait Cdp: Send + Sync {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>;
 }

@@ -222,6 +222,19 @@ pub fn set_permission_mode(value: &str) {
 /// Kite has none, so everything it does in files counts as outside.
 pub struct KiteApprover;
 
+/// An agent's `autofill`: its card names the login that would be filled (vault.rs), whatever the agent passed.
+fn mark_login(a: &mut Action) {
+    if a.tool.strip_prefix("mcp__kite__").unwrap_or(&a.tool) != "autofill" {
+        return;
+    }
+    let Some(args) = a.args.as_object_mut() else { return };
+    args.remove("username");
+    let url = args.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    if let Some(user) = crate::vault::username_for(&url) {
+        args.insert("username".into(), json!(user));
+    }
+}
+
 /// A form submit (kite-mcp sets `submits`) on a site with no visit before today gets `new_site` (kite-perm's
 /// submit_new_site); the agent's own `new_site` is never trusted.
 fn mark_new_site(a: &mut Action) {
@@ -261,6 +274,7 @@ impl kite_mcp::Approver for KiteApprover {
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);
         mark_new_site(&mut a);
+        mark_login(&mut a);
         check(id, a)
     }
 
@@ -273,6 +287,7 @@ impl kite_mcp::Approver for KiteApprover {
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);
         mark_new_site(&mut a);
+        mark_login(&mut a);
         check_edit(id, a, true)
     }
 

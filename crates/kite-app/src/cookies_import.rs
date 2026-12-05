@@ -7,7 +7,7 @@ use kite_store::cookies::{read_chrome_cookies, ChromeCookie};
 use serde_json::json;
 
 /// The Keychain service holding a browser's cookie password.
-fn service(id: &str, name: &str) -> String {
+pub(crate) fn service(id: &str, name: &str) -> String {
     match id {
         "chrome" => "Chrome Safe Storage".into(),
         "edge" => "Microsoft Edge Safe Storage".into(),
@@ -16,7 +16,7 @@ fn service(id: &str, name: &str) -> String {
 }
 
 /// `security find-generic-password -w -s <service>` (by service only: account names differ).
-fn keychain_password(service: &str) -> anyhow::Result<String> {
+pub(crate) fn keychain_password(service: &str) -> anyhow::Result<String> {
     let out = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-w", "-s", service]).output()?;
     if !out.status.success() {
         anyhow::bail!("no Keychain item {service:?} (or access was refused)");

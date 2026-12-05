@@ -34,6 +34,7 @@ impl Page<'_> {
     /// The login watch in the main frame's isolated world `LOGIN_WORLD` (CDP `Runtime.bindingCalled` with payload
     /// `{kind: "form", present}` or `{kind: "submit", username, password}`). Again after each load.
     pub fn install_login_watch(&self) -> anyhow::Result<()> {
+        let _on = crate::RUNTIME_ON.lock().unwrap_or_else(|e| e.into_inner());
         self.cdp.send("Runtime.enable", json!({}))?;
         let installed = (|| {
             self.cdp.send("Runtime.addBinding", json!({"name": LOGIN_BINDING, "executionContextName": LOGIN_WORLD}))?;

@@ -112,6 +112,8 @@ struct State {
     /// Chat id -> the model picked for it (none: the agent's default). Kept while Kite runs.
     chat_models: HashMap<i64, String>,
     notices: u64,
+    /// kite-agents' detection of the installed agents has finished.
+    detected: bool,
 }
 
 thread_local! {
@@ -157,6 +159,8 @@ pub const ACTIONS: &[&str] = &[
     "hand_back",
     "queue_message",
     "unqueue_message",
+    "install_cli",
+    "set_cli_full_access",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -173,6 +177,7 @@ pub fn install(host: &ScriptHost) {
                 codex_models: Vec::new(),
                 chat_models: HashMap::new(),
                 notices: 0,
+                detected: false,
             })
     });
     for name in ACTIONS {
@@ -197,7 +202,10 @@ pub fn install(host: &ScriptHost) {
         let codex = found.iter().any(|i| i.kind == AgentKind::Codex);
         orchestra::set_installed(found.clone());
         main_thread::run(move || {
-            with(|st| st.agents = found);
+            with(|st| {
+                st.agents = found;
+                st.detected = true;
+            });
             publish_settings();
         });
         if codex {
@@ -325,6 +333,11 @@ pub fn invoke(name: &str, arg: &Value) {
                 SESSIONS.unqueue(chat, id);
                 publish();
             }
+        }
+        "install_cli" => external::install_cli(),
+        "set_cli_full_access" => {
+            crate::prefs::set("cli_full_access", json!(arg.as_bool().unwrap_or(false)));
+            publish_settings();
         }
         "take_over" => take_over(),
         "hand_back" => hand_back(arg.as_str().unwrap_or("")),
@@ -477,7 +490,13 @@ fn set_model(model: Option<String>) {
 
 /// Stop the open chat's agent and its subagents; other chats keep running.
 pub fn stop_agent() {
-    let Some(Some(id)) = with(|st| st.open) else { return };
+    if let Some(Some(id)) = with(|st| st.open) {
+        stop_chat(id);
+    }
+}
+
+/// Stop chat `id`'s agent and its subagents.
+pub fn stop_chat(id: i64) {
     let stopped = orchestra::stop(id);
     approvals::deny(&stopped);
     SESSIONS.stop(id);
@@ -633,7 +652,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             resume: None,
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
-            full_access: approvals::permission_mode() == "full",
+            full_access: approvals::full_access(id),
             mcp_servers: mcp_servers::load(),
         };
         Some((kind, cfg, preface))
@@ -647,6 +666,81 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
     }
     publish();
     publish_chats();
+}
+
+// --- Tasks from outside Kite (tasks.rs; main thread) ---
+
+/// Whether the installed agents are known yet (a task that arrives right after launch waits for it).
+pub fn detected() -> bool {
+    with(|st| st.detected) == Some(true)
+}
+
+/// `run_task`: a new chat labelled with who asked, and its first turn. The chat the user has open stays open.
+pub fn run_task(t: kite_mcp::tasks::Task) -> anyhow::Result<i64> {
+    let agent = t.agent.unwrap_or("claude-code".into());
+    resolve_agent(&agent)?;
+    let cwd = t.cwd.map(PathBuf::from).unwrap_or_else(default_cwd);
+    std::fs::create_dir_all(&cwd)?;
+    let title = clip(t.title.as_deref().unwrap_or(&t.task).lines().next().unwrap_or(""), 60);
+    let saved = store_glue::with(|s| {
+        let id = s.create_chat(&title, &agent, &cwd.to_string_lossy())?;
+        s.set_chat_origin(id, &t.origin)?;
+        Ok(id)
+    });
+    let id = saved.ok_or_else(|| anyhow::anyhow!("cannot save the chat"))?;
+    if let Some(profile) = &t.profile {
+        crate::profiles::set_chat(id, profile);
+    }
+    if t.full_access {
+        approvals::set_full_access(id);
+    }
+    if let Some(model) = t.model {
+        with(|st| st.chat_models.insert(id, model));
+    }
+    send_to(id, t.task, Vec::new(), String::new());
+    if open_id().is_none() {
+        open_chat(id);
+    }
+    Ok(id)
+}
+
+/// A chat started with `run_task`, as `session_status` reports it. Err: no such chat, or one of the user's own.
+pub fn task_session(id: i64) -> anyhow::Result<kite_mcp::tasks::Session> {
+    let row = store_glue::with(|s| s.chat(id)).ok_or_else(|| anyhow::anyhow!("no session {id}"))?;
+    let Some(origin) = row.origin else { anyhow::bail!("chat {id} was not started from outside Kite") };
+    // A message sent mid-turn (a steer) starts no turn of its own.
+    let pair = |m: &Msg| (if m.steer == Some(true) { "steer".to_string() } else { m.role.clone() }, m.text.clone());
+    let live = with(|st| st.chats.get(&id).map(|c| c.messages.iter().map(pair).collect::<Vec<_>>())).flatten();
+    let messages = live.unwrap_or_else(|| {
+        let rows = store_glue::with(|s| s.messages(id)).unwrap_or_default();
+        rows.into_iter().map(|r| pair(&serde_json::from_value(r.json).unwrap_or_default())).collect()
+    });
+    Ok(kite_mcp::tasks::Session {
+        id,
+        title: row.title,
+        agent: row.agent,
+        origin,
+        working: SESSIONS.working(id),
+        pending: approvals::waiting_headline(id),
+        messages,
+    })
+}
+
+/// `session_list`: the 20 newest chats started from outside.
+pub fn task_sessions() -> Vec<kite_mcp::tasks::Session> {
+    let rows = store_glue::with(|s| s.list_chats()).unwrap_or_default();
+    rows.iter().filter(|c| c.origin.is_some()).take(20).filter_map(|c| task_session(c.id).ok()).collect()
+}
+
+/// `session_steer` (`queue`: `session_queue`): as the user's message in that chat would.
+pub fn task_message(id: i64, message: String, queue: bool) -> anyhow::Result<()> {
+    task_session(id)?;
+    if queue && SESSIONS.queue(id, message.clone()).is_some() {
+        publish();
+        return Ok(());
+    }
+    send_to(id, message, Vec::new(), String::new());
+    Ok(())
 }
 
 /// An agent event of chat `chat` (None: its process ended), on any thread.
@@ -968,6 +1062,8 @@ pub fn publish() {
                     "children": orchestra::children(c.id),
                     "taken_over": c.taken_over,
                     "profile": crate::profiles::of_chat(c.id),
+                    "origin": row.as_ref().and_then(|r| r.origin.clone()),
+                    "full_access": approvals::full_access(c.id),
                     "queue": SESSIONS.queued(c.id).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(),
                 })
             }
@@ -1000,6 +1096,7 @@ fn running() -> Json {
                 "status": if pending { "waiting" } else { "working" },
                 "pending_approval": pending,
                 "profile": crate::profiles::of_chat(id),
+                "origin": row.origin,
             }))
         })
         .collect();
@@ -1011,7 +1108,7 @@ pub fn publish_chats() {
     let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
     let list: Vec<Json> = list
         .iter()
-        .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id}))
+        .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id, "origin": c.origin}))
         .collect();
     with(|st| set(&st.host, "kite.chats", Json::Array(list)));
 }
@@ -1049,7 +1146,14 @@ pub fn publish_settings() {
         set(&st.host, "kite.providers", Json::Array(list));
         set(&st.host, "kite.write_in_project", json!(approvals::write_in_project()));
         set(&st.host, "kite.permission_mode", json!(approvals::permission_mode()));
+        set(&st.host, "kite.cli_full_access", json!(cli_full_access()));
+        set(&st.host, "kite.cli_installed", json!(external::cli_installed()));
     });
+}
+
+/// Settings > Permissions "Allow CLI to request Full Access" (off by default): `kite run --permission full-access`.
+pub fn cli_full_access() -> bool {
+    crate::prefs::get("cli_full_access") == json!(true)
 }
 
 /// NSOpenPanel for a folder (main thread).

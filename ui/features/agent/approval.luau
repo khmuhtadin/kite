@@ -17,13 +17,14 @@ type Approval = contract.Approval
 local C, M = T.color, T.motion
 local Card = {}
 
--- Why a card offers no "allow for session" (kite-perm: never rememberable).
+-- Why a card offers no "allow for session" (kite-perm: never rememberable; "tasks": always kept for the session).
 local NEVER_REMEMBERED: { [string]: string } = {
 	pay = "Payments always ask: this can't be remembered.",
 	send = "Sending always asks: this can't be remembered.",
 	shell_destructive = "Destructive commands always ask.",
 	write_config = "Config changes always ask.",
 	kite_settings = "Changes to Kite always ask.",
+	tasks = "Your yes lasts until Kite quits.",
 }
 
 -- Values the user typed into editable rows (row key -> state), for the card on screen.
@@ -241,7 +242,7 @@ function Card.card(a: Approval): any
 					on_click = function()
 						answer(a, true, nil)
 					end,
-					ui.text { "Allow once" },
+					ui.text { if a.category == "tasks" then "Allow" else "Allow once" },
 					keyHint("↵", not danger),
 				},
 				B.button {

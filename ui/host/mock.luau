@@ -145,7 +145,7 @@ return function(H: any): { [string]: any }
 	})
 	H.chats:set({
 		{ id = 7, title = "Summarize the Q3 report", agent = "claude-code", updated = now - 120 },
-		{ id = 6, title = "Compare flight prices to Lisbon", agent = "codex", updated = now - 3600 * 3 },
+		{ id = 6, title = "Compare flight prices to Lisbon", agent = "codex", updated = now - 3600 * 3, origin = "CLI" },
 		{ id = 5, title = "Fix the flaky login test", agent = "claude-code", updated = now - 86400 },
 		{ id = 4, title = "Draft a reply to Maya about the offsite", agent = "acp:opencode", updated = now - 86400 * 2 },
 		{ id = 3, title = "Clean up ~/Downloads", agent = "claude-code", updated = now - 86400 * 6 },
@@ -195,6 +195,9 @@ return function(H: any): { [string]: any }
 			rows = { { label = "Site", value = "mail.google.com" }, { label = "Script", value = "document.querySelectorAll('tr.zA').length", key = "script" } } },
 		request = { id = "a-req", category = "request", headline = "Call an API", rememberable = true,
 			rows = { { label = "Request", value = "POST https://api.linear.app/graphql" }, { label = "Tool", value = "linear · create_issue" } } },
+		tasks = { id = "a-tasks", category = "tasks", headline = "Let Claude Code run tasks in Kite?", rememberable = false,
+			rows = { { label = "Agent", value = "Claude Code" }, { label = "Tool", value = "run_task" },
+				{ label = "task", value = "Find the cheapest flight to Lisbon in March" } } },
 		kite_settings = { id = "a-ks", category = "kite_settings", headline = "Add a provider to Kite", rememberable = false,
 			rows = { { label = "Provider", value = "OpenRouter" }, { label = "Model", value = "anthropic/claude-sonnet-4.5", key = "model" } } },
 		upload = { id = "a-up", category = "upload", headline = "Upload files to a site", rememberable = true,
@@ -1280,6 +1283,7 @@ return function(H: any): { [string]: any }
 	ui.shared("kite.running", {} :: { contract.RunningChat }):set({
 		{ chat = 5, title = "Fix the flaky login test", agent = "claude-code", status = "waiting", pending_approval = true },
 		{ chat = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", status = "working", pending_approval = false },
+		{ chat = 6, title = "Compare flight prices to Lisbon", agent = "codex", status = "working", pending_approval = false, origin = "CLI" },
 	})
 	ui.shared("kite.pending_count", 0):set(1)
 
@@ -1382,6 +1386,14 @@ return function(H: any): { [string]: any }
 		end)
 		notices += 1
 		H.notice:set({ id = notices, text = "Kite is set up in " .. arg.agent .. ". Restart it to pick it up.", kind = "success" })
+	end
+	mock.install_cli = function()
+		H.cli_installed:set(true)
+		notices += 1
+		H.notice:set({ id = notices, text = "Installed ~/.local/bin/kite (it must be in your PATH)", kind = "success" })
+	end
+	mock.set_cli_full_access = function(on: boolean)
+		H.cli_full_access:set(on)
 	end
 	mock.disconnect_external = function(arg: { agent: string })
 		H.external:update(function(e)
@@ -1548,6 +1560,7 @@ return function(H: any): { [string]: any }
 		end
 	end)
 	chats["6"].profile = "ig-us"
+	chats["6"].origin = "CLI"
 	H.chat:update(function(c)
 		if c then
 			(c :: any).profile = (c :: any).profile or "default"

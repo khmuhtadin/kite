@@ -107,6 +107,20 @@ function S.permissions(): any
 					"danger"
 				),
 			},
+			K.row {
+				lead = K.iconTile("terminal", C.danger_text, C.danger_wash),
+				title = "Allow CLI to request Full Access",
+				note = "Off: kite run --permission full-access is refused. On: a task started that way runs without asking, "
+					.. "whatever the switch above says.",
+				control = Toggle {
+					label = "Allow CLI to request Full Access",
+					tone = "danger",
+					on = H.cli_full_access,
+					on_change = function(on: boolean)
+						H.act("set_cli_full_access", on)
+					end,
+				},
+			},
 		}
 	)
 end

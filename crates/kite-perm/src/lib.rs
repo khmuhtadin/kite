@@ -31,6 +31,9 @@ pub enum Category {
     /// A click or Enter that submits a form on a site the user never visited before today (kite-app sets
     /// `new_site` in args; kite-mcp sets `submits`). Remembered per site.
     SubmitNewSite,
+    /// An agent outside Kite (or the `kite` CLI) starting and steering chats in Kite (`run_task`, `session_*`).
+    /// Asked once per calling client, kept for the session; a task in a folder of its own asks per folder.
+    Tasks,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +155,7 @@ impl Policy {
             Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
             Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
             Category::KiteSettings => !KITE_PERMISSION.contains(&tool_name(&a.tool)),
+            Category::Tasks => true,
             Category::Shell => !command(&a.args)
                 .is_some_and(|cmd| unquote(&cmd).split_whitespace().any(|w| sensitive(w, a.project_root.as_deref()))),
             _ => true,
@@ -166,8 +170,11 @@ impl Policy {
 
     /// The scope an answer is kept for: what the user picked, or Project for an allow in a FirstTime category.
     pub fn answer_scope(&self, a: &Action, allow: bool, picked: Scope) -> Scope {
-        match self.checks.get(&classify(a)) {
+        let c = classify(a);
+        match self.checks.get(&c) {
             Some(Check::FirstTime) if allow && picked == Scope::Once => Scope::Project,
+            // Asked once per client: a plain Allow lasts for the session.
+            _ if c == Category::Tasks && allow => Scope::Session,
             _ => picked,
         }
     }
@@ -181,12 +188,17 @@ impl Policy {
         let rule = Rule { category: c, subject: subject(a, c), allow };
         let list = match scope {
             Scope::Once => return,
-            // Kite's own settings are remembered for the session only.
-            Scope::Session | Scope::Project if c == Category::KiteSettings => &mut self.session,
+            // Kite's own settings and outside clients' tasks are remembered for the session only.
+            Scope::Session | Scope::Project if matches!(c, Category::KiteSettings | Category::Tasks) => &mut self.session,
             Scope::Session => &mut self.session,
             Scope::Project => &mut self.rules,
         };
         list.retain(|r| !(r.category == rule.category && r.subject == rule.subject));
+        // A task allowed in a folder of its own also allows the client's later `session_*` calls.
+        if c == Category::Tasks && allow && rule.subject != a.agent {
+            list.retain(|r| !(r.category == c && r.subject == a.agent));
+            list.push(Rule { category: c, subject: a.agent.clone(), allow });
+        }
         list.push(rule);
     }
 }
@@ -200,6 +212,11 @@ fn subject(a: &Action, c: Category) -> String {
         Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::KiteSettings => tool_name(&a.tool).to_string(),
+        // The calling client, and the folder when a task names one (it becomes that chat's project).
+        Category::Tasks => match str_field(&a.args, &["cwd"]) {
+            Some(cwd) => format!("{}\n{cwd}", a.agent),
+            None => a.agent.clone(),
+        },
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
         // The folder read from: a directory itself, else the file's parent.
         Category::ReadOutside => paths(&a.args)
@@ -276,6 +293,8 @@ pub fn classify(a: &Action) -> Category {
         "agents_available" | "agents_wait" | "agents_list" | "agents_result" | "board_read" | "project_info" => Category::Read,
         "agents_start" | "agents_send" | "agents_cancel" | "board_post" | "tabs_handoff" => Category::Browse,
         "project_note_add" => Category::WriteInProject,
+        // Chats started and steered from outside Kite (kite-mcp tasks.rs).
+        "run_task" | "session_status" | "session_steer" | "session_queue" | "session_stop" | "session_list" => Category::Tasks,
         // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
         "show" | "automation_propose" => Category::Read,
         "sign_in" | "signin" => Category::Signin,
@@ -847,8 +866,9 @@ pub fn describe(a: &Action) -> Card {
             _ => "Change Kite settings".to_string(),
         },
         Category::Request => "Send a request with your session".to_string(),
+        Category::Tasks => format!("Let {} run tasks in Kite?", a.agent),
     };
-    if c == Category::KiteSettings {
+    if c == Category::KiteSettings || c == Category::Tasks {
         let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];
         for (k, v) in a.args.as_object().into_iter().flatten() {
             rows.push((k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())));

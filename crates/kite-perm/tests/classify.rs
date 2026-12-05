@@ -181,6 +181,9 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
         ("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}), WriteInProject),
         ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
+        // Boosts and page dialogs
+        ("mcp__kite__boost_save", json!({"host": "example.com", "css": "body{}"}), WriteConfig),
+        ("dialog", json!({"accept": true}), Browse),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
         // `kind` from a non-ACP agent is ignored

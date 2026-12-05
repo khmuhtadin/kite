@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 const TAB: &str = "Tab id from `tabs`. Default: the tab you last opened or used.";
 const REF: &str = "Element ref from a snapshot, like e12.";
 
-fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+pub(crate) fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
     let mut props = props;
-    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write") {
+    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write" | "boost_save") {
         props["tab"] = json!({"type": "integer", "description": TAB});
     }
     json!({
@@ -22,6 +22,12 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
 }
 
 pub fn list() -> Value {
+    let mut all = core();
+    all.as_array_mut().unwrap().extend(crate::pages::list());
+    all
+}
+
+fn core() -> Value {
     let r = json!({"type": "string", "description": REF});
     json!([
         tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.", json!({}), &[], true),
@@ -76,11 +82,11 @@ pub fn list() -> Value {
     ])
 }
 
-fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
+pub(crate) fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
     args[key].as_str().with_context(|| format!("missing string argument `{key}`"))
 }
 
-fn text(t: impl Into<String>) -> Value {
+pub(crate) fn text(t: impl Into<String>) -> Value {
     json!([{"type": "text", "text": t.into()}])
 }
 
@@ -113,6 +119,9 @@ impl Server {
             self.check(name, args.clone(), chat)?;
             self.memory.write(s(&args, "text")?, args["tags"].as_str().unwrap_or(""))?;
             return Ok(text("Saved to memory."));
+        }
+        if let Some(out) = self.page_tool(name, &args, chat)? {
+            return Ok(out);
         }
         if name == "open" {
             self.check(name, args.clone(), chat)?;
@@ -171,7 +180,7 @@ impl Server {
     }
 
     /// Ask the Approver before a browser action.
-    fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
+    pub(crate) fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
         let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
         if !self.approver.approve(chat, action) {
             bail!("the user denied {tool}");
@@ -194,7 +203,7 @@ impl Server {
         }
     }
 
-    fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
+    pub(crate) fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
         if let Some(t) = args["tab"].as_u64() {
             self.set_current(t);
             return Ok(t);

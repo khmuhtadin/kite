@@ -373,3 +373,17 @@ fn memory_list_and_update() {
     assert!(s.memory_search("window", 10).unwrap().is_empty());
     assert_eq!(s.memory_search("flights", 10).unwrap()[0].text, "Aisle seats");
 }
+
+#[test]
+fn visited_origin_before() {
+    let (_d, s) = store();
+    let t = now();
+    s.add_visit_at("https://old.com/a?b", "Old", t - 3 * 86_400);
+    s.add_visit_at("https://old.com.evil.net/", "Lookalike", t - 3 * 86_400);
+    s.add_visit("https://today.com/x", "Today").unwrap();
+    let day = t - 86_400;
+    assert!(s.visited_origin_before("https://old.com", day).unwrap());
+    assert!(!s.visited_origin_before("https://today.com", day).unwrap(), "only today");
+    assert!(!s.visited_origin_before("https://old.co", day).unwrap(), "a prefix is not the origin");
+    assert!(!s.visited_origin_before("https://new.com", day).unwrap());
+}

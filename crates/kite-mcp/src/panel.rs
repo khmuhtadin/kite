@@ -43,7 +43,8 @@ Keep a short text answer too; the block is shown right where you call this.",
                 "name": str,
                 "prompt": {"type": "string", "description": "What the agent does each run, self-contained."},
                 "schedule": str,
-                "agent": {"type": "string", "description": "Optional agent id (default: this chat's agent)."}
+                "agent": {"type": "string", "description": "Optional agent id (default: this chat's agent)."},
+                "trigger": {"type": "object", "description": "Optional: run only when something happens, checked on the schedule. {kind: \"page_change\", url, selector?, login?} runs when the page's text (or the selector's) changes; login: true reads it with the user's session. {kind: \"check\", prompt} asks a cheap model a yes/no question and runs when the answer turns to yes."}
             }, "required": ["name", "prompt", "schedule"], "additionalProperties": false},
             "annotations": {"readOnlyHint": false},
         }),

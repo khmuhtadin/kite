@@ -197,6 +197,10 @@ return function(H: any): { [string]: any }
 			rows = { { label = "Request", value = "POST https://api.linear.app/graphql" }, { label = "Tool", value = "linear · create_issue" } } },
 		kite_settings = { id = "a-ks", category = "kite_settings", headline = "Add a provider to Kite", rememberable = false,
 			rows = { { label = "Provider", value = "OpenRouter" }, { label = "Model", value = "anthropic/claude-sonnet-4.5", key = "model" } } },
+		upload = { id = "a-up", category = "upload", headline = "Upload files to a site", rememberable = true,
+			rows = { { label = "URL", value = "https://drive.example.com/upload" }, { label = "Path", value = "~/Kite/report.pdf" } } },
+		submit_new_site = { id = "a-new", category = "submit_new_site", headline = "Submit a form on a site you never visited", rememberable = true,
+			rows = { { label = "URL", value = "https://signup.newshop.example/join" }, { label = "Element", value = "Continue" } } },
 		browse = { id = "a-browse", category = "browse", headline = "Open a page in a new tab", rememberable = true,
 			rows = { { label = "URL", value = "https://www.lufthansa.com/de/en/flight-search" } } },
 	}
@@ -468,7 +472,7 @@ return function(H: any): { [string]: any }
 
 	-- ── Safety, Bin, appearance, dictation ──────────────────────────────────────────────────────────────────────
 	local CHECKS = { "read_outside", "write_in_project", "write_outside", "write_config", "shell", "shell_destructive",
-		"send", "pay", "signin", "browse", "script", "request", "kite_settings" }
+		"send", "pay", "signin", "browse", "script", "request", "upload", "submit_new_site", "kite_settings" }
 	local checks = {}
 	for _, c in CHECKS do
 		table.insert(checks, {
@@ -914,7 +918,12 @@ return function(H: any): { [string]: any }
 			last_status = "done", last_chat = 3 },
 		{ id = 2, name = "Price watch", prompt = "Check the price of the Sony WH-1000XM6 on Tokopedia.", agent = "codex",
 			cwd = "~/Projects/notes", schedule = "every 6 hours", enabled = false, proposed = false, next_run = nil,
-			last_run = nil, last_status = nil, last_chat = nil },
+			last_run = nil, last_status = nil, last_chat = nil,
+			trigger = { kind = "page_change", url = "https://www.tokopedia.com/sony/wh-1000xm6", selector = ".price", login = false },
+			trigger_state = "9f2c41d07ab3e815" },
+		{ id = 3, name = "Weekend plan", prompt = "Suggest three things to do this weekend in Jakarta.", agent = "claude-code",
+			cwd = nil, schedule = "every 2 hours", enabled = true, proposed = false, next_run = now + 3600,
+			trigger = { kind = "check", prompt = "Is it Friday after 17:00?" }, trigger_state = "no" },
 	})
 	H.mcp_servers:set({
 		{ name = "github", command = "npx -y @modelcontextprotocol/server-github", url = "", env_keys = { "GITHUB_TOKEN" } },
@@ -952,6 +961,34 @@ return function(H: any): { [string]: any }
 				text = "- A news aggregator for tech and startups\n- Top story: a new Rust release\n\nYou can read, vote and comment." })
 		end)
 	end
+	local queued = 0
+	mock.queue_message = function(text: string)
+		if H.status() ~= "working" then
+			mock.send_message(text)
+			return
+		end
+		queued += 1
+		edit(function(chat)
+			local c = chat :: any
+			c.queue = c.queue or {}
+			table.insert(c.queue, { id = queued, text = text })
+		end)
+	end
+	mock.unqueue_message = function(id: number)
+		edit(function(chat)
+			local c = chat :: any
+			local kept = {}
+			for _, q in c.queue or {} do
+				if q.id ~= id then
+					table.insert(kept, q)
+				end
+			end
+			c.queue = kept
+		end)
+	end
+	mock.set_notifications = function(on: boolean)
+		H.notifications:set(on)
+	end
 	mock.ask_about_page = function(q: string)
 		H.panel:set(true)
 		mock.send_message("About the active tab: " .. q)
@@ -972,7 +1009,8 @@ return function(H: any): { [string]: any }
 				id = math.max(id, a.id + 1)
 			end
 			table.insert(list, { id = id, name = arg.name, prompt = arg.prompt, agent = arg.agent or "claude-code", cwd = arg.cwd,
-				schedule = arg.schedule, enabled = arg.enabled ~= false, proposed = false, next_run = now + 3600 })
+				schedule = arg.schedule, enabled = arg.enabled ~= false, proposed = false, next_run = now + 3600,
+				trigger = if arg.trigger then arg.trigger else nil })
 		end)
 	end
 	mock.update_automation = function(arg: any)

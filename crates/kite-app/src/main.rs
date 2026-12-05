@@ -11,6 +11,7 @@ mod approvals;
 mod bin_ui;
 mod boosts;
 mod browser_api;
+mod notify;
 mod cdp;
 mod control;
 mod click_preview;

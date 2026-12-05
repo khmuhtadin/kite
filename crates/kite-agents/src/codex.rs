@@ -7,10 +7,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Server request waiting for respond(): (json-rpc id, method, params).
 type Pending = Arc<Mutex<HashMap<String, (Value, String, Value)>>>;
+/// The running turn: (a turn was started, its id once `turn/started` named it).
+type Active = Arc<Mutex<(bool, Option<String>)>>;
 
 pub struct CodexSession {
     child: Child,
@@ -18,7 +22,8 @@ pub struct CodexSession {
     rx: Receiver<Event>,
     pending: Pending,
     thread_id: String,
-    next_id: u64,
+    next_id: Arc<AtomicU64>,
+    active: Active,
 }
 
 impl CodexSession {
@@ -48,7 +53,8 @@ impl CodexSession {
 
         let (tx, rx) = channel();
         let pending: Pending = Arc::default();
-        let (pend, w) = (pending.clone(), stdin.clone());
+        let active: Active = Arc::default();
+        let (pend, w, act) = (pending.clone(), stdin.clone(), active.clone());
         std::thread::spawn(move || {
             let mut items: HashMap<String, Value> = HashMap::new();
             let mut last_done = true;
@@ -66,9 +72,17 @@ impl CodexSession {
                             let _ = proc::write_json(&w, &json!({"jsonrpc": "2.0", "id": id, "error": err}));
                         }
                     },
-                    (Some(method), None) => events = parse_notification(method, &v["params"], &mut items),
+                    (Some(method), None) => {
+                        match method {
+                            "turn/started" => *act.lock().unwrap() = (true, v["params"]["turn"]["id"].as_str().map(String::from)),
+                            "turn/completed" => *act.lock().unwrap() = (false, None),
+                            _ => {}
+                        }
+                        events = parse_notification(method, &v["params"], &mut items)
+                    }
                     (None, _) => {
                         if let Some(err) = v.get("error") {
+                            *act.lock().unwrap() = (false, None);
                             events.push(Event::Error(err["message"].as_str().unwrap_or("codex error").to_string()));
                             events.push(Event::Done { cost_usd: None });
                         }
@@ -85,15 +99,41 @@ impl CodexSession {
                 let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
             }
         });
-        Ok(CodexSession { child, stdin, rx, pending, thread_id, next_id: 10 })
+        Ok(CodexSession { child, stdin, rx, pending, thread_id, next_id: Arc::new(AtomicU64::new(10)), active })
     }
 }
 
+/// `turn/start`, or `turn/steer` into the running turn.
+fn prompt(stdin: &Mutex<ChildStdin>, next_id: &AtomicU64, active: &Mutex<(bool, Option<String>)>, thread: &str, text: &str) -> anyhow::Result<()> {
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let input = json!([{"type": "text", "text": text, "text_elements": []}]);
+    // A turn just started has no id until `turn/started`: wait a little for it.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let turn = loop {
+        let (started, turn) = active.lock().unwrap().clone();
+        if !started || turn.is_some() || Instant::now() > deadline {
+            break turn;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let msg = match turn {
+        Some(turn) => json!({"jsonrpc": "2.0", "id": id, "method": "turn/steer", "params": {"threadId": thread, "input": input, "expectedTurnId": turn}}),
+        None => {
+            *active.lock().unwrap() = (true, None);
+            json!({"jsonrpc": "2.0", "id": id, "method": "turn/start", "params": {"threadId": thread, "input": input}})
+        }
+    };
+    proc::write_json(stdin, &msg)
+}
+
 impl Session for CodexSession {
-    fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
-        self.next_id += 1;
-        let params = json!({"threadId": self.thread_id, "input": [{"type": "text", "text": prompt}]});
-        proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": self.next_id, "method": "turn/start", "params": params}))
+    fn send(&mut self, text: &str) -> anyhow::Result<()> {
+        prompt(&self.stdin, &self.next_id, &self.active, &self.thread_id, text)
+    }
+
+    fn sender(&self) -> crate::Sender {
+        let (stdin, next_id, active, thread) = (self.stdin.clone(), self.next_id.clone(), self.active.clone(), self.thread_id.clone());
+        Box::new(move |text| prompt(&stdin, &next_id, &active, &thread, text))
     }
 
     fn next_event(&mut self) -> Option<Event> {
@@ -180,6 +220,14 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }
+    // The user's servers: Codex asks before their tools (an approval to Kite).
+    for m in cfg.mcp_servers.iter().filter(|m| m.name != "kite") {
+        let env: serde_json::Map<String, Value> = m.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        p["config"]["mcp_servers"][&m.name] = match m.command.split_first() {
+            Some((cmd, args)) => json!({"command": cmd, "args": args, "env": env}),
+            None => json!({"url": m.url}),
+        };
+    }
     p
 }
 
@@ -192,6 +240,10 @@ pub fn approval_action(method: &str, params: &Value, items: &HashMap<String, Val
         _ => return None,
     };
     let mut args = params.clone();
+    if tool == "mcpElicitation" {
+        // Rules for a user MCP server's tools are per server (`mcp__<server>`).
+        return Some(action("codex", &format!("mcp__{}", params["serverName"].as_str().unwrap_or("")), args, cfg));
+    }
     if tool == "fileChange" {
         // The request has no paths; they are on the item announced by item/started.
         let item = params["itemId"].as_str().and_then(|i| items.get(i));
@@ -323,6 +375,37 @@ mod tests {
         assert_eq!(p["sandbox"], "workspace-write");
         assert_eq!(p["approvalPolicy"], "untrusted");
         assert_eq!(p["config"]["mcp_servers"]["kite"]["url"], "http://x/mcp");
+        let cfg = SessionConfig {
+            cwd: "/p".into(),
+            mcp_servers: vec![crate::McpServer { name: "fs".into(), command: vec!["fs-mcp".into(), "-v".into()], ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(thread_params(&cfg)["config"]["mcp_servers"]["fs"], json!({"command": "fs-mcp", "args": ["-v"], "env": {}}));
+    }
+
+    #[test]
+    fn steer_goes_into_the_running_turn() {
+        let path = std::env::temp_dir().join(format!("kite-codex-steer-{}", std::process::id()));
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("cat > {}", path.display()))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = Mutex::new(child.stdin.take().unwrap());
+        let (ids, active) = (AtomicU64::new(1), Mutex::new((false, None)));
+        prompt(&stdin, &ids, &active, "t", "first").unwrap();
+        assert_eq!(*active.lock().unwrap(), (true, None));
+        *active.lock().unwrap() = (true, Some("u1".to_string()));
+        prompt(&stdin, &ids, &active, "t", "go left").unwrap();
+        drop(stdin);
+        child.wait().unwrap();
+        let lines: Vec<Value> = std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(lines[0]["method"], "turn/start");
+        assert_eq!(lines[1]["method"], "turn/steer");
+        assert_eq!(lines[1]["params"]["expectedTurnId"], "u1");
+        assert_eq!(lines[1]["params"]["input"][0]["text"], "go left");
     }
 
     #[test]

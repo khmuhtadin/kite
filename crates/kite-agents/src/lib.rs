@@ -59,7 +59,24 @@ pub struct SessionConfig {
     /// Kite is in Full Access (kite-perm Mode::Full). Launch flags stay the same: Kite's approver
     /// answers allow by itself. Only Codex reads this, to widen its own sandbox (see codex.rs).
     pub full_access: bool,
+    /// The user's own MCP servers (Settings), given to the agent next to Kite's.
+    pub mcp_servers: Vec<McpServer>,
 }
+
+/// A user MCP server: a stdio command (`command` non-empty) or a Streamable HTTP `url`.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct McpServer {
+    pub name: String,
+    #[serde(default)]
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
+/// Sends a prompt from any thread, also while `next_event` blocks. During a turn the prompt steers it.
+pub type Sender = Box<dyn Fn(&str) -> anyhow::Result<()> + Send>;
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -87,6 +104,10 @@ pub trait Session: Send {
     fn stop(&mut self);
     /// Stops the session from another thread while `next_event` blocks.
     fn stopper(&self) -> Box<dyn Fn() + Send>;
+    /// Sends prompts from another thread. A prompt sent while a turn runs steers it: Claude gets it as a
+    /// new user message on stdin, Codex as `turn/steer`, ACP cancels the turn and prompts again (an extra
+    /// Done), the OpenAI loop adds it before its next round.
+    fn sender(&self) -> Sender;
     /// The id a later process can resume this conversation with (Claude session, Codex thread), once known.
     fn resume_id(&self) -> Option<String> {
         None

@@ -61,6 +61,7 @@ export type Chat = {
 	status: string,    -- "idle" | "working" | "waiting" (approval pending) | "error"
 	messages: { Message },
 	pending: Approval?,
+	taken_over: boolean?,
 }
 export type Message = {
 	id: number,
@@ -69,6 +70,9 @@ export type Message = {
 	tool: string?,     -- tool name for role "tool"
 	detail: string?,   -- tool input/output, shown when expanded
 	streaming: boolean?,
+	steer: boolean?,
+	blocks: { any }?,  -- { Block } (Agent UX below)
+	math: { any }?,    -- { MathSpan }
 }
 export type Approval = {
 	id: string,
@@ -260,12 +264,89 @@ export type Switcher = { tabs: { number }, index: number }
 --   tidy_tabs        no arg: the default agent (Claude Code's cheapest model, else the first OpenAI-compatible
 --                    provider) groups the current space's loose tabs into tab groups; ends with a `kite.notice`
 -- Commands Rust runs from a page's keys: switch_tab (⌃Tab), switch_tab_back (⌃⇧Tab), space_1 … space_9 (⌃1–9).
+-- ── Agent UX (added before implementation; feat/agentux) ─────────────────────────────────────────────────────────
+-- Message gains (all optional; nil = absent):
+--   steer       true on a user message sent while the agent worked: it steered the running turn (send_message
+--               while status is "working" steers instead of being refused)
+--   blocks      { Block } rich answer blocks (the agent's `show` tool); such a message usually has text ""
+--   math        { MathSpan } TeX spans in `text` (assistant messages, set when the message finishes streaming)
+-- Chat gains: taken_over: boolean?  true after `take_over` until `hand_back`.
+export type Block = {
+	kind: string, -- "comparison" | "products" | "sources" | "checklist" | "table" | "automation" (a proposal card)
+	data: any,
+	-- comparison: { title: string?, columns: { string }, rows: { { label: string, values: { string } } } }
+	-- products:   { items: { { title: string, url: string, price: string?, image: string?, rating: string?, note: string? } } }
+	-- sources:    { items: { { title: string, url: string, snippet: string? } } }
+	-- checklist:  { title: string?, items: { { text: string, done: boolean? } } }
+	-- table:      { columns: { string }, rows: { { string } } }
+	-- automation: { id: number, name: string, prompt: string, schedule: string } (confirm with confirm_automation)
+}
+-- `$…$` inline / `$$…$$` display; start/stop are 1-based inclusive byte indexes with the delimiters
+-- (`string.sub(text, start, stop)`).
+export type MathSpan = { start: number, stop: number, display: boolean }
+
+-- `kite.page_summary`: { tab: number, url: string, title: string, status: string, text: string }? the last
+--   `summarize_page`; status "working" | "done" | "error" (text is the error). Markdown.
+-- `kite.automations`: { Automation }
+export type Automation = {
+	id: number,
+	name: string,
+	prompt: string,
+	agent: string,        -- AgentInfo.id
+	cwd: string?,         -- project folder; nil = ~/Kite
+	schedule: string,     -- "every 30 min" | "every 2 hours" | "hourly" | "daily 08:00" | "weekdays 09:30" |
+	                      -- "weekends 10:00" | "mon 10:00" | cron "0 8 * * 1-5"
+	enabled: boolean,
+	proposed: boolean,    -- proposed by an agent (`automation_propose`), waiting for confirm_automation
+	next_run: number?,    -- unix seconds
+	last_run: number?,
+	last_status: string?, -- "running" | "done" | "error"
+	last_chat: number?,   -- the chat of the last run (open_chat shows it)
+}
+-- `kite.mcp_servers`: { { name: string, command: string, url: string, env_keys: { string } } } the user's MCP
+--   servers (command "" = http url). Env values are never published. Their tools ask before each use
+--   (rememberable per tool).
+-- `kite.skills`: { { name: string, description: string, enabled: boolean, builtin: boolean } } ~/Kite/skills
+--   (enabled) and ~/Kite/skills-disabled.
+-- `kite.memory`: { query: string, entries: { { id: number, text: string, tags: string, created: number } } }
+--   after memory_list (newest first, or search results for query).
+-- `kite.ai_enabled`: boolean (default true). Off: no agent starts, the MCP server is off (`kite.mcp.running`
+--   false), automations wait, `kite.panel` stays false; the UI hides the panel and AI entry points.
+-- Actions:
+--   take_over        no arg; stops the agent's turn and selects + focuses the tab it last used
+--   hand_back        arg: string? what the user did meanwhile; the agent continues with it
+--   summarize_page   no arg; the active tab → `kite.page_summary` (opens the panel)
+--   ask_about_page   arg: string (question about the active tab). The new-tab page's "Ask about this page" entry
+--                    (shown when there is a previous tab) calls this, or summarize_page with no question.
+--   create_automation  arg: { name, prompt, schedule, agent: string?, cwd: string?, enabled: boolean? }
+--   update_automation  arg: { id, ...same fields, each optional }
+--   pause_automation   arg: { id: number, paused: boolean }
+--   run_automation_now arg: number (id)
+--   delete_automation  arg: number (id)
+--   confirm_automation arg: number (id) an agent's proposal starts on its schedule
+--   save_mcp_server    arg: { name: string, command: string?, url: string?, env: { [string]: string }? }
+--                      (command split on spaces; name: letters, digits, - and _; same name replaces)
+--   remove_mcp_server  arg: string (name)
+--   set_skill_enabled  arg: { name: string, enabled: boolean }
+--   memory_list        arg: string? (search words; "" or nil = newest)
+--   memory_add         arg: { text: string, tags: string? }
+--   memory_edit        arg: { id: number, text: string, tags: string }
+--   memory_delete      arg: number (id)
+--   set_ai_enabled     arg: boolean
 
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
 	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest",
 	"connect_external", "disconnect_external" }
+for _, name in {
+	"take_over", "hand_back", "summarize_page", "ask_about_page", "create_automation", "update_automation",
+	"pause_automation", "run_automation_now", "delete_automation", "confirm_automation", "save_mcp_server",
+	"remove_mcp_server", "set_skill_enabled", "memory_list", "memory_add", "memory_edit", "memory_delete",
+	"set_ai_enabled",
+} do
+	table.insert(M.actions, name)
+end
 M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
 
 -- ── Projects, subagents, agent tabs (added before implementation) ────────────────────────────────────────────────

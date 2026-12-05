@@ -49,6 +49,12 @@ H.split = ui.shared("kite.split", { tabs = {}, ratios = {}, shown = false, gap =
 H.peek = ui.shared("kite.peek", nil :: contract.Peek?)
 H.switcher = ui.shared("kite.switcher", nil :: contract.Switcher?)
 H.tidying = ui.shared("kite.tidying", false)
+H.page_summary = ui.shared("kite.page_summary", nil :: { tab: number, url: string, title: string, status: string, text: string }?)
+H.automations = ui.shared("kite.automations", {} :: { contract.Automation })
+H.mcp_servers = ui.shared("kite.mcp_servers", {} :: { { name: string, command: string, url: string, env_keys: { string } } })
+H.skills = ui.shared("kite.skills", {} :: { { name: string, description: string, enabled: boolean, builtin: boolean } })
+H.memory = ui.shared("kite.memory", { query = "", entries = {} } :: { query: string, entries: { { id: number, text: string, tags: string, created: number } } })
+H.ai_enabled = ui.shared("kite.ai_enabled", true)
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.

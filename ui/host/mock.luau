@@ -272,6 +272,11 @@ return function(H: any): { [string]: any }
 		if H.chat:peek() == nil then
 			mock.new_chat({ agent = "claude-code" })
 		end
+		-- While the agent works the message steers the run (contract: Message.steer).
+		if H.status() == "working" then
+			addMessage({ role = "user", text = text, steer = true })
+			return
+		end
 		cancelAll()
 		addMessage({ role = "user", text = text })
 		setStatus("working")
@@ -888,6 +893,181 @@ return function(H: any): { [string]: any }
 	for _, name in { "new_folder", "delete_folder", "move_tab", "split_tabs", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
 		mock[name] = function() end
 	end
+	-- ── Agent UX (contract "Agent UX") ──────────────────────────────────────────────────────────────────────────
+	local DAY = 86400
+	H.automations:set({
+		{ id = 1, name = "Morning news", prompt = "Summarize the top 5 Hacker News stories.", agent = "claude-code", cwd = nil,
+			schedule = "daily 08:00", enabled = true, proposed = false, next_run = now + DAY, last_run = now - 3600,
+			last_status = "done", last_chat = 3 },
+		{ id = 2, name = "Price watch", prompt = "Check the price of the Sony WH-1000XM6 on Tokopedia.", agent = "codex",
+			cwd = "~/Projects/notes", schedule = "every 6 hours", enabled = false, proposed = false, next_run = nil,
+			last_run = nil, last_status = nil, last_chat = nil },
+	})
+	H.mcp_servers:set({
+		{ name = "github", command = "npx -y @modelcontextprotocol/server-github", url = "", env_keys = { "GITHUB_TOKEN" } },
+	})
+	H.skills:set({
+		{ name = "kite-browser", description = "How to use Kite's browser and memory tools.", enabled = true, builtin = true },
+		{ name = "site-gmail", description = "Site knowledge for Gmail (mail.google.com).", enabled = true, builtin = true },
+		{ name = "site-amazon", description = "Site knowledge for Amazon.", enabled = false, builtin = true },
+	})
+	local memories = {
+		{ id = 2, text = "Reports go in ~/Reports.", tags = "files", created = now - DAY },
+		{ id = 1, text = "The user prefers window seats.", tags = "travel", created = now - 9 * DAY },
+	}
+	H.memory:set({ query = "", entries = table.clone(memories) })
+
+	mock.take_over = function()
+		mock.stop_agent()
+		edit(function(chat)
+			chat.taken_over = true
+		end)
+	end
+	mock.hand_back = function(note: string?)
+		edit(function(chat)
+			chat.taken_over = false
+		end)
+		mock.send_message(if note and note ~= "" then "I took over the browser and did: " .. note else "I'm handing the browser back.")
+	end
+	mock.summarize_page = function()
+		local tab = H.active()
+		local base = { tab = if tab then tab.id else 0, url = if tab then tab.url else "", title = if tab then tab.title else "" }
+		H.page_summary:set({ tab = base.tab, url = base.url, title = base.title, status = "working", text = "" })
+		H.panel:set(true)
+		ui.after(900, function()
+			H.page_summary:set({ tab = base.tab, url = base.url, title = base.title, status = "done",
+				text = "- A news aggregator for tech and startups\n- Top story: a new Rust release\n\nYou can read, vote and comment." })
+		end)
+	end
+	mock.ask_about_page = function(q: string)
+		H.panel:set(true)
+		mock.send_message("About the active tab: " .. q)
+	end
+	local function findAutomation(id: number, fn: (a: any) -> ())
+		H.automations:update(function(list)
+			for _, a in list do
+				if a.id == id then
+					fn(a)
+				end
+			end
+		end)
+	end
+	mock.create_automation = function(arg: any)
+		H.automations:update(function(list)
+			local id = 1
+			for _, a in list do
+				id = math.max(id, a.id + 1)
+			end
+			table.insert(list, { id = id, name = arg.name, prompt = arg.prompt, agent = arg.agent or "claude-code", cwd = arg.cwd,
+				schedule = arg.schedule, enabled = arg.enabled ~= false, proposed = false, next_run = now + 3600 })
+		end)
+	end
+	mock.update_automation = function(arg: any)
+		findAutomation(arg.id, function(a)
+			for k, v in arg do
+				a[k] = v
+			end
+		end)
+	end
+	mock.pause_automation = function(arg: { id: number, paused: boolean })
+		findAutomation(arg.id, function(a)
+			a.enabled = not arg.paused
+		end)
+	end
+	mock.run_automation_now = function(id: number)
+		findAutomation(id, function(a)
+			a.last_status, a.last_run = "running", os.time()
+		end)
+		ui.after(1500, function()
+			findAutomation(id, function(a)
+				a.last_status = "done"
+			end)
+		end)
+	end
+	mock.delete_automation = function(id: number)
+		H.automations:update(function(list)
+			for i, a in list do
+				if a.id == id then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+	end
+	mock.confirm_automation = function(id: number)
+		findAutomation(id, function(a)
+			a.proposed, a.enabled = false, true
+		end)
+	end
+	mock.save_mcp_server = function(arg: any)
+		mock.remove_mcp_server(arg.name)
+		local keys = {}
+		for k in arg.env or {} do
+			table.insert(keys, k)
+		end
+		H.mcp_servers:update(function(list)
+			table.insert(list, { name = arg.name, command = arg.command or "", url = arg.url or "", env_keys = keys })
+		end)
+	end
+	mock.remove_mcp_server = function(name: string)
+		H.mcp_servers:update(function(list)
+			for i, m in list do
+				if m.name == name then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+	end
+	mock.set_skill_enabled = function(arg: { name: string, enabled: boolean })
+		H.skills:update(function(list)
+			for _, sk in list do
+				if sk.name == arg.name then
+					sk.enabled = arg.enabled
+				end
+			end
+		end)
+	end
+	local function showMemory(q: string)
+		local found = {}
+		for _, m in memories do
+			if q == "" or string.find(string.lower(m.text .. " " .. m.tags), string.lower(q), 1, true) then
+				table.insert(found, table.clone(m))
+			end
+		end
+		H.memory:set({ query = q, entries = found })
+	end
+	mock.memory_list = function(q: string?)
+		showMemory(q or "")
+	end
+	mock.memory_add = function(arg: { text: string, tags: string? })
+		table.insert(memories, 1, { id = #memories + 10, text = arg.text, tags = arg.tags or "", created = os.time() })
+		showMemory(H.memory:peek().query)
+	end
+	mock.memory_edit = function(arg: { id: number, text: string, tags: string })
+		for _, m in memories do
+			if m.id == arg.id then
+				m.text, m.tags = arg.text, arg.tags
+			end
+		end
+		showMemory(H.memory:peek().query)
+	end
+	mock.memory_delete = function(id: number)
+		for i, m in memories do
+			if m.id == id then
+				table.remove(memories, i)
+				break
+			end
+		end
+		showMemory(H.memory:peek().query)
+	end
+	mock.set_ai_enabled = function(on: boolean)
+		H.ai_enabled:set(on)
+		if not on then
+			mock.stop_agent()
+			H.panel:set(false)
+		end
+	end
 
 	-- ── Scenarios (gallery, snapshots) ──────────────────────────────────────────────────────────────────────────
 	function mock.scenario(name: string)
@@ -904,6 +1084,19 @@ return function(H: any): { [string]: any }
 			local last = base.messages[#base.messages]
 			last.text = string.sub(REPORT, 1, 210)
 			last.streaming = true
+		elseif name == "rich" then
+			table.insert(base.messages, { id = 6, role = "user", text = "Only the ones under $300", steer = true })
+			table.insert(base.messages, { id = 7, role = "assistant", text = "", blocks = {
+				{ kind = "products", data = { items = {
+					{ title = "Sony WH-1000XM5", url = "https://www.amazon.com/dp/B09XS7JWHH", price = "$279", rating = "4.6" },
+					{ title = "Bose QuietComfort 45", url = "https://www.amazon.com/dp/B098FKXT8L", price = "$199", rating = "4.5" },
+				} } },
+			} })
+			local tex = "The area is $\\pi r^2$, and $$\\sum_{i=1}^n i = \\frac{n(n+1)}{2}$$"
+			table.insert(base.messages, { id = 8, role = "assistant", text = tex,
+				math = { { start = 13, stop = 21, display = false }, { start = 28, stop = #tex, display = true } } })
+		elseif name == "taken_over" then
+			base.taken_over = true
 		elseif name == "error" then
 			base.status = "error"
 			table.insert(base.messages, { id = 6, role = "error", text = "Claude Code exited: rate limit reached. Try again in 4 minutes." })

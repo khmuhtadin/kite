@@ -25,6 +25,7 @@ pub fn list() -> Value {
     let mut all = browser_tools();
     all.as_array_mut().unwrap().extend(crate::agents::list());
     all.as_array_mut().unwrap().extend(crate::pages::list());
+    all.as_array_mut().unwrap().extend(crate::panel::list());
     all
 }
 
@@ -123,6 +124,9 @@ impl Server {
         }
         if crate::net::NAMES.contains(&name) {
             return self.call_net(name, args, chat);
+        }
+        if let Some(r) = crate::panel::call(name, &args, chat) {
+            return r;
         }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");

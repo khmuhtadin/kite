@@ -206,6 +206,10 @@ fn project_root(chat: Option<&str>) -> Option<PathBuf> {
 
 impl kite_mcp::Approver for KiteApprover {
     fn approve(&self, chat: Option<&str>, mut a: Action) -> bool {
+        // AI off: the server may still run, but no tool does anything.
+        if !crate::ai::enabled() {
+            return false;
+        }
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);
@@ -214,6 +218,9 @@ impl kite_mcp::Approver for KiteApprover {
 
     /// Claude's permission prompt (`updatedInput`) and Kite's browser tools take edits.
     fn approve_edit(&self, chat: Option<&str>, mut a: Action) -> Option<Value> {
+        if !crate::ai::enabled() {
+            return None;
+        }
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = project_root(chat);

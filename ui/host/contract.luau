@@ -668,4 +668,39 @@ for _, name in { "set_awareness", "pause_awareness", "set_awareness_desktop", "r
 	"set_awareness_summary", "set_awareness_retention", "set_awareness_blocklist", "set_awareness_profile", "delete_all_captures" } do
 	table.insert(M.actions, name)
 end
+
+-- ── Computer use (wc/computer) ──────────────────────────────────────────────────────────────────────────────────
+-- Agents of Kite's chats can drive other Mac apps through Accessibility (kite-mcp `computer_*`: apps, snapshot,
+-- press, type, key, scroll, click, screenshot, open_app, menu). Off by default. Every action asks (approval category
+-- "computer": the card's `preview` is a cropped picture of the target, its rows name the app and the element) unless
+-- the user allowed that app for the session (answer with remember "session"; "project" counts as the session).
+-- Never: Kite, terminals and script runners, Keychain Access, System Settings, macOS password prompts, password
+-- managers, and the user's own additions — refused even with Full Access.
+-- `kite.computer`: Computer.
+export type ComputerControl = {
+	chat: number,
+	title: string,       -- the chat's title
+	app: string,         -- the app it controls, as the Dock names it
+	bundle_id: string,
+	step: string,        -- its last action, one line ("press Send")
+	frame: string?,      -- "host:computer<chat>": the app's window after the last action (needs Screen Recording)
+}
+export type Computer = {
+	enabled: boolean,           -- Settings › Computer Use
+	accessibility: boolean,     -- macOS lets Kite use Accessibility (needed for anything)
+	screen_recording: boolean,  -- macOS lets Kite see windows (screenshots, the card's picture, the live preview)
+	deny: { string },           -- the user's additions to the denylist (bundle ids or app names)
+	active: { ComputerControl }, -- agents controlling an app now; empty when none (the red banner shows while not)
+}
+-- Actions:
+--   computer_set_enabled  arg: boolean (turning it on asks macOS for Accessibility when Kite has none)
+--   computer_permission   arg: "accessibility" | "screen_recording" (asks macOS, opens that System Settings pane)
+--   computer_stop         arg: { chat: number? } ends that chat's turn (nil: every agent controlling an app); the
+--                         banner's Stop, a card's Take over, and Esc twice in any app do this
+--   computer_deny_add     arg: string (bundle id or app name);  computer_deny_remove  arg: string
+--   computer_refresh      no arg (republish `kite.computer`)
+for _, name in { "computer_set_enabled", "computer_permission", "computer_stop", "computer_deny_add", "computer_deny_remove",
+	"computer_refresh" } do
+	table.insert(M.actions, name)
+end
 return M

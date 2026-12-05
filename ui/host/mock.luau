@@ -2113,5 +2113,6 @@ return function(H: any): { [string]: any }
 			H.save_login:set({ tab = active.id, origin = origin, username = "maya.kite@gmail.com", update = false })
 		end
 	end
+	require("./mock_computer")(H, mock)
 	return mock
 end

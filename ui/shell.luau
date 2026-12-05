@@ -12,6 +12,7 @@ local Toast = require("./kit/toast")
 local Sh = require("./kit/shaders")
 local Tabtools = require("./features/tabtools")
 local Activity = require("./features/activity")
+local Computer = require("./features/computer")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -289,6 +290,7 @@ function Shell.view(): any
 			pl = ui.tween(H.sidebar, { from = S.gap, to = 0, duration = M.sidebar, ease = M.ease.move }),
 			pb = S.gap,
 			strip(),
+			Computer.banner(),
 			Shell.page(),
 		},
 		Panel.view(),

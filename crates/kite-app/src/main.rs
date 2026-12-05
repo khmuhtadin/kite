@@ -16,6 +16,8 @@ mod browser_api;
 mod notify;
 mod cdp;
 mod composer;
+mod computer;
+mod computer_mac;
 mod control;
 mod click_preview;
 mod cookies_import;
@@ -168,6 +170,7 @@ fn main() {
             actions(&host);
             agent_runner::install(&host);
             safety::install(&host);
+            computer::install(&host);
             pages::install(&host);
             tab_actions::install(&host);
             profiles::install(&host);

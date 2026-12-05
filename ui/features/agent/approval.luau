@@ -69,6 +69,16 @@ local function editable(id: string, r: contract.ApprovalRow): any
 	return if multiline then ui.textarea(props) else ui.input(props)
 end
 
+-- The app on a computer use card ("Mail" from "Mail (com.apple.mail)").
+local function appName(a: Approval): string
+	for _, r in a.rows do
+		if r.label == "App" then
+			return (string.gsub(r.value, " %(.*%)$", ""))
+		end
+	end
+	return "this app"
+end
+
 local function keyHint(text: string, dark: boolean): any
 	return ui.text {
 		text,
@@ -117,7 +127,7 @@ local function preview(a: Approval): any
 				items = "center",
 				color = C.text_muted,
 				Icons.icon("eye", 13),
-				ui.text { "Clicks", text_size = T.type.small.size, shrink = 0 },
+				ui.text { if a.category == "computer" then "Target" else "Clicks", text_size = T.type.small.size, shrink = 0 },
 				ui.text { a.target, text_size = T.type.small.size, weight = 600, color = C.text, truncate = true },
 			}
 			else nil,
@@ -261,7 +271,12 @@ function Card.card(a: Approval): any
 					answer(a, true, nil, true)
 				end }
 				else nil,
-			if a.rememberable
+			-- Computer use: one app, until Kite quits.
+			if a.category == "computer"
+				then B.button { "Allow " .. appName(a) .. " for this session", tone = "ghost", size = "sm", on_click = function()
+					answer(a, true, "session")
+				end }
+			elseif a.rememberable
 				then ui.row {
 					gap = 6,
 					B.button { "Allow for session", tone = "ghost", size = "sm", grow = 1, basis = 0, on_click = function()

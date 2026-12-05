@@ -79,6 +79,11 @@ local Passwords = require("./features/passwords")
 for _, e in { "settings:awareness", "settings:awareness-off" } do
 	table.insert(ENTRIES, e)
 end
+-- Computer use: Settings › Computer Use, its approval card, the panel and the Activity view while an agent controls
+-- Mail (with the red banner over the page).
+for _, e in { "settings:computer", "approval:computer", "panel:computer", "activity:computer" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -99,7 +104,8 @@ ui.effect(function()
 	Projects.creating:set(e == "panel:newproject")
 	Running.expanded:set(e == "panel:running")
 	Timeline.expanded:set(e == "panel:timeline")
-	H.mock.activity(if e == "activity" then "live" elseif e == "activity:empty" then "empty" else "closed")
+	H.mock.activity(if e == "activity" or e == "activity:computer" then "live" elseif e == "activity:empty" then "empty" else "closed")
+	H.mock.computer(if e == "settings:computer" then "settings" elseif e == "panel:computer" or e == "activity:computer" then "active" else "off")
 	-- Risky checks turned off: their warnings.
 	H.mock.set_check({ category = "pay", check = if e == "settings:risky" then "never" else "always" })
 	H.mock.set_check({ category = "shell_destructive", check = if e == "settings:risky" then "never" else "always" })

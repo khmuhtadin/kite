@@ -40,24 +40,91 @@ T.color = {
 	text = ok(0.94, 0.003, HUE),
 	text_secondary = ok(0.74, 0.006, HUE),
 	text_muted = ok(0.56, 0.006, HUE),
+	inset = ok(0.145, 0.004, HUE), -- code, tool detail, wells
+	elevated = ok(0.225, 0.005, HUE), -- menus, popovers, dialogs, toasts
+	line_subtle = ok(0.255, 0.005, HUE),
+	line_strong = ok(0.38, 0.006, HUE),
+	text_faint = ok(0.44, 0.006, HUE),
 	accent = ok(0.72, 0.13, 265), -- focus, progress
+	on_accent = ok(0.18, 0.02, 265),
+	ink = ok(0.94, 0.003, HUE), -- the primary button's fill
+	on_ink = ok(0.17, 0.004, HUE),
+	scrim = ok(0.08, 0.004, HUE, 0.55),
+	selection = ok(0.72, 0.13, 265, 0.32),
 	clear = "#00000000",
+	-- Approval tints: pay and destructive shell are red, send is amber; the rest stay neutral.
+	danger = ok(0.68, 0.17, 25),
+	danger_wash = ok(0.68, 0.17, 25, 0.10),
+	danger_line = ok(0.68, 0.17, 25, 0.38),
+	warning = ok(0.80, 0.13, 75),
+	warning_wash = ok(0.80, 0.13, 75, 0.09),
+	warning_line = ok(0.80, 0.13, 75, 0.36),
 	-- Agent status (the orb): working, waiting, question, done, error.
 	working = ok(0.80, 0.02, HUE),
 	waiting = ok(0.82, 0.13, 85),
 	question = ok(0.72, 0.13, 250),
 	done = ok(0.76, 0.14, 150),
 	error = ok(0.66, 0.19, 25),
+	orb_ground = ok(0.24, 0.005, HUE),
+	orb_waiting = ok(0.30, 0.05, 85),
+	orb_question = ok(0.28, 0.05, 250),
+	orb_done = ok(0.28, 0.05, 150),
+	orb_error = ok(0.28, 0.06, 25),
 }
 
-T.font = { sans = "Geist", mono = "Geist Mono" }
+-- zgx's own widgets (markdown, toasts, menus, scrollbars, selection) style themselves from these, set on the root.
+local C = T.color
+T.theme = {
+	background = C.window,
+	["surface.sunken"] = C.inset,
+	["surface.base"] = C.page,
+	["surface.raised"] = C.raised,
+	["surface.overlay"] = C.elevated,
+	["text.primary"] = C.text,
+	["text.secondary"] = C.text_secondary,
+	["text.tertiary"] = C.text_muted,
+	["text.disabled"] = C.text_faint,
+	border = C.line,
+	["border.subtle"] = C.line_subtle,
+	["border.strong"] = C.line_strong,
+	accent = C.accent,
+	["accent.text"] = C.on_accent,
+	danger = C.danger,
+	warning = C.warning,
+	success = C.done,
+	selection = C.selection,
+	["selection.inactive"] = C.selection,
+	["selection.radius"] = 3,
+	["focus.ring"] = C.accent,
+	hover = C.raised,
+	pressed = C.selected,
+	["scrollbar.thumb"] = C.line_strong,
+	["scrollbar.thumb.active"] = C.text_faint,
+	["menu.bg"] = C.elevated,
+	["menu.hover"] = C.selected,
+	["popover.bg"] = C.elevated,
+	["input.bg"] = C.field,
+	["font.sans"] = "Geist",
+}
+
+T.font = { sans = "Geist", mono = "Menlo" }
 T.type = {
+	title = { size = 15, weight = 600 },
 	body = { size = 13, weight = 400 },
 	label = { size = 12.5, weight = 500 },
 	small = { size = 11.5, weight = 400 },
+	mono = { size = 11.5, weight = 400 },
+	caps = { size = 10.5, weight = 500 }, -- section labels
 }
 
-T.radius = { sm = 6, md = 8, lg = 10, card = 10 }
+T.radius = { xs = 4, sm = 6, md = 8, lg = 10, card = 10, xl = 12, pill = 999 }
+
+-- Two elevations: raised (menus, popovers) and overlay (dialogs, toasts). Tooltips have none.
+T.shadow = {
+	raised = { { y = 12, blur = 28, color = "#00000066" }, { y = 2, blur = 6, color = "#00000040" } },
+	overlay = { { y = 18, blur = 48, color = "#00000080" }, { y = 2, blur = 8, color = "#0000004D" } },
+	card = { { y = 1, blur = 3, color = "#00000040" } },
+}
 T.size = {
 	sidebar = 248,
 	titlebar = 40, -- the strip the traffic lights sit in
@@ -66,6 +133,16 @@ T.size = {
 	icon = 16,
 	field = 34,
 	gap = 8, -- the window's inner margin around the page card
+	menu_w = 240,
+	menu_row = 30,
+	tooltip = 24,
+	panel = 384, -- the agent panel's default width
+	panel_min = 320,
+	panel_max = 640,
+	button = 30,
+	button_sm = 26,
+	switch_w = 30,
+	switch_h = 18,
 }
 
 -- Motion: durations in ms and anime.js eases. Exits are always shorter than enters.
@@ -77,6 +154,8 @@ T.motion = {
 	slide = 160, -- a highlight sliding between rows
 	press = 80, -- the squish going down
 	tooltip_delay = 500,
+	overlay_enter = 120, -- menus, popovers and tooltips appearing
+	overlay_exit = 80,
 	press_scale = 0.94,
 	spring = { stiffness = 520, damping = 30 },
 	ease = {
@@ -89,7 +168,7 @@ T.motion = {
 	reduced = reduced,
 }
 if reduced then
-	for _, k in { "fast", "base", "medium", "exit", "slide", "press" } do
+	for _, k in { "fast", "base", "medium", "exit", "slide", "press", "overlay_enter", "overlay_exit" } do
 		(T.motion :: any)[k] = (T.motion :: any)[k] * 0.5
 	end
 	T.motion.press_scale = 1

@@ -4,6 +4,9 @@
 local T = require("./kit/tokens")
 local H = require("./host")
 local Sidebar = require("./features/sidebar")
+local Panel = require("./features/agent")
+local Settings = require("./features/settings")
+local Toast = require("./kit/toast")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -27,6 +30,7 @@ function Shell.commands()
 	ui.command { id = "forward", title = "Forward", menu = "History", key = "cmd+]", run = function()
 		H.act("forward")
 	end }
+	Panel.commands()
 end
 
 -- The load bar along the card's top edge: its width eases to the progress, and it fades once loaded.
@@ -54,31 +58,47 @@ local function progressBar()
 	}
 end
 
+-- The page card: the load bar along its top and the web view.
+function Shell.page(): any
+	return ui.column {
+		grow = 1,
+		relative = true,
+		rounded = T.radius.card,
+		overflow = "hidden",
+		bg = C.page,
+		shadow = T.shadow.card,
+		progressBar(),
+		ui.host_view { name = "web", grow = 1 },
+	}
+end
+
+-- What every window root carries: the theme for zgx's own widgets, the settings dialog and the toast stack.
+function Shell.root(props: { [any]: any }): any
+	props.theme = T.theme
+	props.bg = props.bg or C.window
+	props.font = T.font.sans
+	props.color = C.text
+	props.text_size = T.type.body.size
+	table.insert(props, Settings.dialog())
+	table.insert(props, Toast.host())
+	return ui.row(props)
+end
+
 function Shell.view(): any
-	return ui.row {
+	return Shell.root {
 		w_full = true,
 		h_full = true,
-		bg = C.window,
-		font = T.font.sans,
-		color = C.text,
-		text_size = T.type.body.size,
 		Sidebar.view(),
 		ui.column {
 			grow = 1,
 			pt = S.gap,
-			pr = S.gap,
+			pr = function()
+				return if H.panel:get() then 0 else S.gap
+			end,
 			pb = S.gap,
-			ui.column {
-				grow = 1,
-				relative = true,
-				rounded = T.radius.card,
-				overflow = "hidden",
-				bg = C.page,
-				shadow = { y = 1, blur = 3, color = "#00000040" },
-				progressBar(),
-				ui.host_view { name = "web", grow = 1 },
-			},
+			Shell.page(),
 		},
+		Panel.view(),
 	}
 end
 

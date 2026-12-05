@@ -1,0 +1,67 @@
+--!strict
+-- The agent side panel at the window's right (⌘E): header, transcript, the pending approval, and the composer. Its
+-- left edge drags to resize it (kept across launches).
+local T = require("../kit/tokens")
+local Resize = require("../kit/resize")
+local H = require("../host")
+local Header = require("@self/header")
+local Messages = require("@self/messages")
+local Approval = require("@self/approval")
+local Composer = require("@self/composer")
+local Settings = require("./settings")
+
+local S, M = T.size, T.motion
+local Panel = {}
+
+Panel.width = ui.persist("panel_width", S.panel)
+Header.openSettings = function()
+	Settings.open:set(true)
+end
+
+function Panel.commands()
+	ui.command { id = "toggle_panel", title = "Toggle Agent Panel", menu = "View", key = "cmd+e", reserved = true, run = function()
+		H.act("toggle_panel")
+	end }
+	ui.command { id = "new_chat", title = "New Chat", menu = "File", key = "cmd+shift+e", reserved = true, run = function()
+		Header.newChat()
+		ui.after(50, Composer.focus)
+	end }
+	ui.command { id = "stop_agent", title = "Stop Agent", menu = "View", key = "cmd+.", run = function()
+		H.act("stop_agent")
+	end }
+	ui.command { id = "settings", title = "Settings…", menu = "App", key = "cmd+,", run = function()
+		Settings.open:set(true)
+	end }
+end
+
+function Panel.content(): any
+	return ui.column {
+		grow = 1,
+		h_full = true,
+		Header.view(),
+		Messages.view(),
+		Approval.view(),
+		Composer.view(),
+	}
+end
+
+function Panel.view(): any
+	return ui.presence(function()
+		return if H.panel:get() then "open" else nil
+	end, function()
+		return ui.column {
+			w = Panel.width,
+			h_full = true,
+			shrink = 0,
+			relative = true,
+			Resize { value = Panel.width, min = S.panel_min, max = S.panel_max, default = S.panel },
+			Panel.content(),
+		}
+	end, {
+		h_full = true,
+		enter = { opacity = { 0, 1 }, x = { 16, 0 }, duration = M.medium, ease = M.ease.enter },
+		exit = { opacity = { 1, 0 }, x = { 0, 12 }, duration = M.exit, ease = M.ease.exit },
+	})
+end
+
+return Panel

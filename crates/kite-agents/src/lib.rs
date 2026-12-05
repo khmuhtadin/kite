@@ -1,1 +1,78 @@
-// kite-agents: see INTERFACES.md
+//! kite-agents: detect and drive the AI agents installed on this Mac. See INTERFACES.md.
+//!
+//! Every driver turns its agent's protocol into [`Event`]s. Each turn started with
+//! [`Session::send`] ends with [`Event::Done`]; failures emit [`Event::Error`] before it.
+//! Every action that needs approval is an [`Event::Permission`]; the agent waits for
+//! [`Session::respond`]. The app asks kite-perm (or the user) and responds.
+use serde_json::Value;
+use std::path::PathBuf;
+
+mod acp;
+mod claude;
+mod codex;
+mod detect;
+mod mcp;
+mod openai;
+mod proc;
+
+pub use detect::detect;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentKind {
+    ClaudeCode,
+    Codex,
+    Acp { name: String, command: Vec<String> },
+    OpenAi { base_url: String, model: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct Installed {
+    pub kind: AgentKind,
+    pub path: PathBuf,
+    pub version: String,
+    pub signed_in: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SessionConfig {
+    /// Project folder the agent works in.
+    pub cwd: PathBuf,
+    /// Kite MCP server (Streamable HTTP). Empty = no browser tools.
+    pub mcp_url: String,
+    pub mcp_token: String,
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Text(String),
+    Thinking(String),
+    ToolCall { id: String, name: String, input: Value },
+    ToolResult { id: String, output: String, is_error: bool },
+    /// The agent waits until [`Session::respond`] is called with this id.
+    Permission { id: String, action: kite_perm::Action },
+    Done { cost_usd: Option<f64> },
+    Error(String),
+}
+
+pub trait Session: Send {
+    fn send(&mut self, prompt: &str) -> anyhow::Result<()>;
+    /// Blocking. None when the agent process (or loop) ended.
+    fn next_event(&mut self) -> Option<Event>;
+    fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()>;
+    fn stop(&mut self);
+}
+
+pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {
+    Ok(match kind {
+        AgentKind::ClaudeCode => Box::new(claude::ClaudeSession::start(&detect::find("claude")?, cfg)?),
+        AgentKind::Codex => Box::new(codex::CodexSession::start(&detect::find("codex")?, cfg)?),
+        AgentKind::Acp { name, command } => Box::new(acp::AcpSession::start(name, command, cfg)?),
+        AgentKind::OpenAi { base_url, model } => Box::new(openai::OpenAiSession::start(base_url, model, cfg)?),
+    })
+}
+
+fn action(agent: &str, tool: &str, args: Value, cfg: &SessionConfig) -> kite_perm::Action {
+    kite_perm::Action { agent: agent.into(), tool: tool.into(), args, project_root: Some(cfg.cwd.clone()) }
+}

@@ -1,0 +1,270 @@
+//! Codex: `codex app-server`, JSON-RPC over stdio (v2 protocol: thread/start, turn/start).
+//! Approval requests from the server become Event::Permission; respond() answers them.
+use crate::proc::{self, Proc};
+use crate::{action, Event, Session, SessionConfig};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::{Child, ChildStdin};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+
+/// Server request waiting for respond(): (json-rpc id, method, params).
+type Pending = Arc<Mutex<HashMap<String, (Value, String, Value)>>>;
+
+pub struct CodexSession {
+    child: Child,
+    stdin: Arc<Mutex<ChildStdin>>,
+    rx: Receiver<Event>,
+    pending: Pending,
+    thread_id: String,
+    next_id: u64,
+}
+
+impl CodexSession {
+    pub fn start(path: &Path, cfg: SessionConfig) -> anyhow::Result<Self> {
+        let cmd = vec![path.to_string_lossy().into_owned(), "app-server".into()];
+        let mut env = Vec::new();
+        if let Some(k) = &cfg.api_key {
+            env.push(("OPENAI_API_KEY", k.clone()));
+        }
+        let Proc { child, stdin, mut stdout, stderr } = proc::spawn(&cmd, &cfg.cwd, &env)?;
+
+        let init = json!({"clientInfo": {"name": "kite", "title": "Kite", "version": env!("CARGO_PKG_VERSION")}});
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
+        proc::wait_result(&mut stdout, 1).map_err(|e| anyhow::anyhow!("codex: {e} {}", proc::exit_error(&stderr)))?;
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "method": "initialized"}))?;
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": thread_params(&cfg)}))?;
+        let res = proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("codex thread/start: {e}"))?;
+        let thread_id = res["thread"]["id"].as_str().unwrap_or("").to_string();
+
+        let (tx, rx) = channel();
+        let pending: Pending = Arc::default();
+        let (pend, w) = (pending.clone(), stdin.clone());
+        std::thread::spawn(move || {
+            let mut items: HashMap<String, Value> = HashMap::new();
+            let mut last_done = true;
+            while let Some(v) = proc::read_json(&mut stdout) {
+                let mut events = Vec::new();
+                match (v.get("method").and_then(Value::as_str), v.get("id")) {
+                    (Some(method), Some(id)) => match approval_action(method, &v["params"], &items, &cfg) {
+                        Some(a) => {
+                            let pid = proc::id_str(id);
+                            pend.lock().unwrap().insert(pid.clone(), (id.clone(), method.to_string(), v["params"].clone()));
+                            events.push(Event::Permission { id: pid, action: a });
+                        }
+                        None => {
+                            let err = json!({"code": -32601, "message": format!("kite does not handle {method}")});
+                            let _ = proc::write_json(&w, &json!({"jsonrpc": "2.0", "id": id, "error": err}));
+                        }
+                    },
+                    (Some(method), None) => events = parse_notification(method, &v["params"], &mut items),
+                    (None, _) => {
+                        if let Some(err) = v.get("error") {
+                            events.push(Event::Error(err["message"].as_str().unwrap_or("codex error").to_string()));
+                            events.push(Event::Done { cost_usd: None });
+                        }
+                    }
+                }
+                for e in events {
+                    last_done = matches!(e, Event::Done { .. });
+                    if tx.send(e).is_err() {
+                        return;
+                    }
+                }
+            }
+            if !last_done {
+                let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
+            }
+        });
+        Ok(CodexSession { child, stdin, rx, pending, thread_id, next_id: 10 })
+    }
+}
+
+impl Session for CodexSession {
+    fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
+        self.next_id += 1;
+        let params = json!({"threadId": self.thread_id, "input": [{"type": "text", "text": prompt}]});
+        proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": self.next_id, "method": "turn/start", "params": params}))
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.rx.recv().ok()
+    }
+
+    fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()> {
+        let (id, method, params) = self
+            .pending
+            .lock()
+            .unwrap()
+            .remove(permission_id)
+            .ok_or_else(|| anyhow::anyhow!("no pending permission {permission_id}"))?;
+        let result = approval_result(&method, &params, allow);
+        proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for CodexSession {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Ask for everything that is not a known-safe read; sandbox writes to the project.
+pub fn thread_params(cfg: &SessionConfig) -> Value {
+    let mut p = json!({
+        "cwd": cfg.cwd,
+        "approvalPolicy": "untrusted",
+        "sandbox": "workspace-write",
+        "model": cfg.model,
+    });
+    if !cfg.mcp_url.is_empty() {
+        p["config"] = json!({"mcp_servers": {"kite": {
+            "url": cfg.mcp_url,
+            "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
+        }}});
+    }
+    p
+}
+
+pub fn approval_action(method: &str, params: &Value, items: &HashMap<String, Value>, cfg: &SessionConfig) -> Option<kite_perm::Action> {
+    let tool = match method {
+        "item/commandExecution/requestApproval" => "commandExecution",
+        "item/fileChange/requestApproval" => "fileChange",
+        "item/permissions/requestApproval" => "permissions",
+        "mcpServer/elicitation/request" => "mcpElicitation",
+        _ => return None,
+    };
+    let mut args = params.clone();
+    if tool == "fileChange" {
+        // The request has no paths; they are on the item announced by item/started.
+        let item = params["itemId"].as_str().and_then(|i| items.get(i));
+        args["changes"] = item.map(|i| i["changes"].clone()).unwrap_or(Value::Null);
+    }
+    Some(action("codex", tool, args, cfg))
+}
+
+pub fn approval_result(method: &str, params: &Value, allow: bool) -> Value {
+    match method {
+        "item/permissions/requestApproval" if allow => json!({"permissions": params["permissions"], "scope": "turn"}),
+        "item/permissions/requestApproval" => json!({"permissions": {}}),
+        "mcpServer/elicitation/request" => json!({"action": if allow { "accept" } else { "decline" }}),
+        _ => json!({"decision": if allow { "accept" } else { "decline" }}),
+    }
+}
+
+/// Notifications to events. `items` remembers started items (file changes need them later).
+pub fn parse_notification(method: &str, p: &Value, items: &mut HashMap<String, Value>) -> Vec<Event> {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    match method {
+        "item/agentMessage/delta" => vec![Event::Text(s(&p["delta"]))],
+        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => vec![Event::Thinking(s(&p["delta"]))],
+        "item/started" => {
+            let it = &p["item"];
+            let id = s(&it["id"]);
+            items.insert(id.clone(), it.clone());
+            let (name, input) = match it["type"].as_str().unwrap_or("") {
+                "commandExecution" => ("commandExecution".to_string(), json!({"command": it["command"], "cwd": it["cwd"]})),
+                "fileChange" => ("fileChange".to_string(), json!({"changes": it["changes"]})),
+                "mcpToolCall" => (format!("mcp__{}__{}", s(&it["server"]), s(&it["tool"])), it["arguments"].clone()),
+                "webSearch" => ("webSearch".to_string(), json!({"query": it["query"]})),
+                _ => return vec![],
+            };
+            vec![Event::ToolCall { id, name, input }]
+        }
+        "item/completed" => {
+            let it = &p["item"];
+            let id = s(&it["id"]);
+            items.remove(&id);
+            let status = s(&it["status"]);
+            let failed = status == "failed" || status == "declined";
+            match it["type"].as_str().unwrap_or("") {
+                "commandExecution" => {
+                    let code = it["exitCode"].as_i64();
+                    vec![Event::ToolResult { id, output: s(&it["aggregatedOutput"]), is_error: failed || code.is_some_and(|c| c != 0) }]
+                }
+                "fileChange" => vec![Event::ToolResult { id, output: status, is_error: failed }],
+                "mcpToolCall" => {
+                    let output = if it["error"].is_object() {
+                        s(&it["error"]["message"])
+                    } else {
+                        let blocks = it["result"]["content"].as_array().cloned().unwrap_or_default();
+                        blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")
+                    };
+                    vec![Event::ToolResult { id, output, is_error: failed || it["error"].is_object() }]
+                }
+                "webSearch" => vec![Event::ToolResult { id, output: it["results"].to_string(), is_error: false }],
+                _ => vec![],
+            }
+        }
+        "error" if p["willRetry"] != true => vec![Event::Error(s(&p["error"]["message"]))],
+        "turn/completed" => {
+            let mut out = Vec::new();
+            if p["turn"]["status"] == "failed" {
+                out.push(Event::Error(s(&p["turn"]["error"]["message"])));
+            }
+            out.push(Event::Done { cost_usd: None });
+            out
+        }
+        _ => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(line: &str, items: &mut HashMap<String, Value>) -> Vec<Event> {
+        let v: Value = serde_json::from_str(line).unwrap();
+        parse_notification(v["method"].as_str().unwrap(), &v["params"], items)
+    }
+
+    #[test]
+    fn recorded_turn() {
+        let mut items = HashMap::new();
+        let e = n(r#"{"method": "item/started", "params": {"item": {"type": "commandExecution", "id": "exec-edd8", "command": "/bin/zsh -lc 'echo hi > hello.txt'", "cwd": "/tmp/kite-cx/work", "processId": null, "source": "agent", "status": "inProgress", "commandActions": [{"type": "unknown", "command": "echo hi > hello.txt"}]}, "threadId": "t", "turnId": "u", "startedAtMs": 1}}"#, &mut items);
+        assert!(matches!(&e[..], [Event::ToolCall { id, name, .. }] if id == "exec-edd8" && name == "commandExecution"));
+        let e = n(r#"{"method": "item/completed", "params": {"item": {"type": "commandExecution", "id": "exec-edd8", "command": "/bin/zsh -lc 'echo hi > hello.txt'", "cwd": "/tmp/kite-cx/work", "status": "completed", "commandActions": [], "aggregatedOutput": "", "exitCode": 0, "durationMs": 0}, "threadId": "t", "turnId": "u", "completedAtMs": 2}}"#, &mut items);
+        assert!(matches!(&e[..], [Event::ToolResult { is_error: false, .. }]));
+        let e = n(r#"{"method": "item/agentMessage/delta", "params": {"threadId": "t", "turnId": "u", "itemId": "msg_1", "delta": "DONE"}}"#, &mut items);
+        assert!(matches!(&e[..], [Event::Text(t)] if t == "DONE"));
+        let e = n(r#"{"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "items": [], "status": "completed", "error": null}}}"#, &mut items);
+        assert!(matches!(&e[..], [Event::Done { cost_usd: None }]));
+        let e = n(r#"{"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "items": [], "status": "failed", "error": {"message": "usage limit"}}}}"#, &mut items);
+        assert!(matches!(&e[..], [Event::Error(m), Event::Done { .. }] if m == "usage limit"));
+    }
+
+    #[test]
+    fn approvals() {
+        let cfg = SessionConfig { cwd: "/p".into(), ..Default::default() };
+        let mut items = HashMap::new();
+        n(r#"{"method":"item/started","params":{"item":{"type":"fileChange","id":"call_1","changes":[{"path":"/p/a.txt","kind":{"type":"add"},"diff":"hi"}],"status":"inProgress"}}}"#, &mut items);
+        let req: Value = serde_json::from_str(r#"{"method": "item/fileChange/requestApproval", "id": 3, "params": {"threadId": "t", "turnId": "u", "itemId": "call_1", "startedAtMs": 1}}"#).unwrap();
+        let a = approval_action("item/fileChange/requestApproval", &req["params"], &items, &cfg).unwrap();
+        assert_eq!(a.tool, "fileChange");
+        assert_eq!(a.args["changes"][0]["path"], "/p/a.txt");
+        assert_eq!(a.project_root.as_deref(), Some(Path::new("/p")));
+
+        let req: Value = serde_json::from_str(r#"{"method": "item/commandExecution/requestApproval", "id": 1, "params": {"kind": "command", "threadId": "t", "turnId": "u", "itemId": "exec-1", "startedAtMs": 1, "command": "/bin/zsh -lc 'echo hi > hello.txt'", "cwd": "/tmp/kite-cx/work"}}"#).unwrap();
+        let a = approval_action("item/commandExecution/requestApproval", &req["params"], &items, &cfg).unwrap();
+        assert_eq!(a.tool, "commandExecution");
+        assert_eq!(a.args["command"], "/bin/zsh -lc 'echo hi > hello.txt'");
+        assert!(approval_action("item/tool/call", &Value::Null, &items, &cfg).is_none());
+
+        assert_eq!(approval_result("item/commandExecution/requestApproval", &Value::Null, true), json!({"decision": "accept"}));
+        assert_eq!(approval_result("item/fileChange/requestApproval", &Value::Null, false), json!({"decision": "decline"}));
+    }
+
+    #[test]
+    fn never_full_access() {
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), mcp_url: "http://x/mcp".into(), ..Default::default() });
+        assert_eq!(p["sandbox"], "workspace-write");
+        assert_eq!(p["approvalPolicy"], "untrusted");
+        assert_eq!(p["config"]["mcp_servers"]["kite"]["url"], "http://x/mcp");
+    }
+}

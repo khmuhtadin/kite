@@ -26,6 +26,15 @@ H.write_in_project = ui.shared("kite.write_in_project", "allow")
 H.browsers = ui.shared("kite.browsers", {} :: { { id: string, name: string } })
 H.suggestions = ui.shared("kite.suggestions", {} :: { contract.Suggestion })
 H.notice = ui.shared("kite.notice", nil :: { id: number, text: string, kind: string }?)
+H.spaces = ui.shared("kite.spaces", {} :: { contract.Space })
+H.space = ui.shared("kite.space", 0)
+H.folders = ui.shared("kite.folders", {} :: { contract.Folder })
+H.archive = ui.shared("kite.archive", {} :: { contract.Archived })
+H.archive_hours = ui.shared("kite.archive_hours", 12)
+H.split = ui.shared("kite.split", { tabs = {}, ratios = {}, shown = false, gap = 6 } :: contract.Split)
+H.peek = ui.shared("kite.peek", nil :: contract.Peek?)
+H.switcher = ui.shared("kite.switcher", nil :: contract.Switcher?)
+H.tidying = ui.shared("kite.tidying", false)
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.
@@ -36,6 +45,44 @@ H.tabIds = ui.computed(function(): { number }
 	end
 	return ids
 end)
+
+-- The sidebar's rows (tracked), in order: the pinned area, then the current space. A number is a tab id; a string
+-- "f<id>" is a folder's header. Tabs of the other spaces, and tabs under a closed folder, are left out.
+H.rows = ui.computed(function(): { any }
+	local tabs = H.tabs:get()
+	local folders = H.folders:get()
+	local space = H.space:get()
+	local rows = {}
+	local function area(pinned: boolean, parent: number?)
+		for _, f in folders do
+			if (f.space == nil) == pinned and (pinned or f.space == space) and f.parent == parent then
+				table.insert(rows, "f" .. f.id)
+				if f.open then
+					area(pinned, f.id)
+				end
+			end
+		end
+		for _, t in tabs do
+			local p = t :: any
+			if p.visible ~= false and (p.pinned == true) == pinned and p.folder == parent then
+				table.insert(rows, t.id)
+			end
+		end
+	end
+	area(true, nil)
+	area(false, nil)
+	return rows
+end)
+
+-- The folder with id `id` (tracked), or nil.
+function H.folder(id: number): contract.Folder?
+	for _, f in H.folders:get() do
+		if f.id == id then
+			return f
+		end
+	end
+	return nil
+end
 
 -- The tab with id `id` (tracked), or nil once it closed.
 function H.tab(id: number): Tab?

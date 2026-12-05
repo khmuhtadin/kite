@@ -1,7 +1,7 @@
 //! Sub-profiles: separate signed-in identities side by side ("ig-us", "work").
 //! `default` is CEF's global request context (`Web/Default`); every other
 //! profile is a persistent request context of its own, cache in
-//! `Web/profiles/<id>/` (its cookies and storage). Every tab belongs to one
+//! `Web/profile-<id>/` (its cookies and storage). Every tab belongs to one
 //! profile (its popups and peeks too), and a chat's agent opens its tabs in
 //! the chat's profile (kite-mcp `open` / `request`). Private tabs are apart
 //! from all of this (private.rs).
@@ -16,9 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use zgx_script::ScriptHost;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{LazyLock, Mutex},
 };
 
@@ -170,7 +171,9 @@ fn path() -> PathBuf {
 }
 
 fn cache_dir(id: &str) -> PathBuf {
-    crate::data_dir().join("Web/profiles").join(id)
+    // A direct child of CEF's root cache folder: Chrome refuses to create a profile any deeper (it then keeps
+    // the profile in memory only).
+    crate::data_dir().join("Web").join(format!("profile-{id}"))
 }
 
 fn save(saved: &Profiles) {
@@ -187,9 +190,10 @@ pub fn install(host: &ScriptHost) {
         });
     }
     let saved = STATE.lock().unwrap().saved.clone();
-    for entry in std::fs::read_dir(crate::data_dir().join("Web/profiles")).into_iter().flatten().flatten() {
-        let id = entry.file_name().to_string_lossy().to_string();
-        if !saved.exists(&id) {
+    for entry in std::fs::read_dir(crate::data_dir().join("Web")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(id) = name.strip_prefix("profile-") else { continue };
+        if !saved.exists(id) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -241,21 +245,55 @@ fn context(profile: &str) -> Option<RequestContext> {
     if profile == DEFAULT {
         return None;
     }
-    Some(CONTEXTS.with(|c| {
-        c.borrow_mut()
-            .entry(profile.to_string())
-            .or_insert_with(|| {
-                let dir = cache_dir(profile);
-                let _ = std::fs::create_dir_all(&dir);
-                let settings = RequestContextSettings {
-                    cache_path: CefString::from(dir.to_str().unwrap()),
-                    persist_session_cookies: 1,
-                    ..Default::default()
-                };
-                request_context_create_context(Some(&settings), None).expect("profile request context")
-            })
-            .clone()
-    }))
+    Some(CONTEXTS.with(|c| c.borrow().get(profile).cloned()).unwrap_or_else(|| load(profile, || {})))
+}
+
+type Then = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+
+wrap_request_context_handler! {
+    struct Loaded {
+        then: Then,
+    }
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) {
+            if let Some(then) = self.then.borrow_mut().take() {
+                then();
+            }
+        }
+    }
+}
+
+/// Create `profile`'s request context (main thread). CEF loads its Chrome profile from disk after this returns,
+/// and a browser can't be created in it before: `then` runs when it can.
+fn load(profile: &str, then: impl FnOnce() + 'static) -> RequestContext {
+    let dir = cache_dir(profile);
+    let _ = std::fs::create_dir_all(&dir);
+    let settings =
+        RequestContextSettings { cache_path: CefString::from(dir.to_str().unwrap()), persist_session_cookies: 1, ..Default::default() };
+    let then: Then = Rc::new(RefCell::new(Some(Box::new(then))));
+    let context = request_context_create_context(Some(&settings), Some(&mut Loaded::new(then))).expect("profile request context");
+    CONTEXTS.with(|c| c.borrow_mut().insert(profile.to_string(), context.clone()));
+    context
+}
+
+/// At launch, once CEF is up: load every profile, then `done` (the saved tabs open in them).
+pub fn load_all(done: impl FnOnce() + 'static) {
+    let ids: Vec<String> = STATE.lock().unwrap().saved.profiles.iter().map(|p| p.id.clone()).filter(|id| id != DEFAULT).collect();
+    let done: Then = Rc::new(RefCell::new(Some(Box::new(done))));
+    let left = Rc::new(Cell::new(ids.len()));
+    if ids.is_empty() {
+        (done.borrow_mut().take().unwrap())();
+    }
+    for id in ids {
+        let (done, left) = (done.clone(), left.clone());
+        load(&id, move || {
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                (done.borrow_mut().take().unwrap())();
+            }
+        });
+    }
 }
 
 /// A profile's cookie store (main thread), for cookie imports; None for a profile that is gone.
@@ -290,9 +328,12 @@ pub fn invoke(name: &str, a: &Json) {
                 id
             };
             publish();
-            if a["open"].as_bool() == Some(true) {
-                open(&id, tabs::NEW_TAB_URL);
-            }
+            let first_tab = a["open"].as_bool() == Some(true);
+            load(&id.clone(), move || {
+                if first_tab {
+                    open(&id, tabs::NEW_TAB_URL);
+                }
+            });
         }
         "edit_profile" => {
             let Some(id) = s("id") else { return };

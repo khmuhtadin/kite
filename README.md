@@ -130,7 +130,7 @@ An outside agent can also hand Kite a whole task instead of driving the browser 
 | `run_task {task, agent?, model?, profile?, cwd?, title?}` | starts a chat in Kite and returns its session id at once |
 | `session_status {id, since?}` | `status` (`working`, `waiting` for an approval in Kite, `done`, `error`, `stopped`), the last step, the steps since `since`, the pending approval's headline, and the final `answer` when done |
 | `session_steer {id, message}`, `session_queue {id, message}` | a message into the running turn, or as the next turn |
-| `session_stop {id}`, `session_list` | stop a session; list the sessions started from outside |
+| `session_stop {id}`, `session_list` | stop a session; list the sessions this client started |
 
 These chats are labelled with the caller ("via Claude Code") and run in guard mode: their approvals go to you in Kite. Kite asks once per client whether it may run tasks at all.
 

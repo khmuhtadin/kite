@@ -469,6 +469,16 @@ fn a_task_in_its_own_folder_asks_per_folder() {
 }
 
 #[test]
+fn full_access_asks_even_after_a_guard_task_was_allowed() {
+    let mut p = Policy::default();
+    p.remember(&from("CLI", "run_task", json!({"task": "x"})), true, Scope::Session);
+    let full = from("CLI", "run_task", json!({"task": "x", "permission": "full-access"}));
+    assert_eq!(p.decide(&full).1, Decision::Ask);
+    p.remember(&full, true, Scope::Session);
+    assert_eq!(p.decide(&full).1, Decision::Allow);
+}
+
+#[test]
 fn memory_and_history_search_are_reads() {
     let p = Policy::default();
     for tool in ["memory_search", "kite_history_search", "mcp__kite__memory_search"] {

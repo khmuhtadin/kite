@@ -312,7 +312,11 @@ pub fn bridge_io(config: &Path, memory: bool, input: impl BufRead, output: impl 
         }
         let msg: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         if let Some(name) = msg["params"]["clientInfo"]["name"].as_str() {
-            let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+            let mut name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+            // "CLI" is the kite command, the one client that may ask for Full Access.
+            if name == "CLI" {
+                name = "CLI-bridge".into();
+            }
             query = format!("?client={name}");
         }
         let (cfg, output, query) = (cfg.clone(), output.clone(), query.clone());

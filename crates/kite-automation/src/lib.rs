@@ -19,6 +19,17 @@ pub mod snapshot;
 #[cfg(feature = "ws")]
 pub mod ws;
 
+/// Scroll the nearest scrollable box under the middle of the window (else the page) by `dy` pixels.
+const SCROLL_JS: &str = "(dy => {
+  let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) break;
+    el = el.parentElement;
+  }
+  if (!el || el === document.body || el === document.documentElement) el = document.scrollingElement || document.documentElement;
+  el.scrollBy({ top: dy, behavior: 'instant' });
+})";
+
 /// Called with an event's `params`.
 pub type Listener = Box<dyn Fn(&Value) + Send + Sync>;
 
@@ -233,12 +244,10 @@ impl<'a> Page<'a> {
             Some(r) => {
                 self.cdp.send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": parse_ref(r)?}))?;
             }
+            // In script, not a wheel event: a page that is not on screen (a background tab) never answers one.
+            // What scrolls is the box under the middle of the window, as a wheel there would.
             None => {
-                let m = self.cdp.send("Page.getLayoutMetrics", json!({}))?;
-                let vp = &m["cssLayoutViewport"];
-                let x = vp["clientWidth"].as_f64().unwrap_or(800.0) / 2.0;
-                let y = vp["clientHeight"].as_f64().unwrap_or(600.0) / 2.0;
-                self.cdp.send("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy}))?;
+                self.js(&format!("{SCROLL_JS}({dy})"))?;
                 std::thread::sleep(Duration::from_millis(150));
             }
         }

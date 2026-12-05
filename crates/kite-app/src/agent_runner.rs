@@ -1031,9 +1031,24 @@ fn set(host: &ScriptHost, key: &str, value: Json) {
     host.shared(key, Value::Nil).set(Value::from_json(&value.to_string()).unwrap_or(Value::Nil));
 }
 
+/// The UI host. Setting a shared key can run Luau effects that call back into this file at once, so keys are
+/// set with this clone, never under `with`.
+fn host() -> Option<ScriptHost> {
+    with(|st| st.host.clone())
+}
+
+/// Set shared keys (contract.luau).
+fn set_all(values: Vec<(&str, Json)>) {
+    if let Some(host) = host() {
+        for (key, value) in values {
+            set(&host, key, value);
+        }
+    }
+}
+
 /// Publish a shared key (contract.luau).
 pub fn set_shared(key: &str, value: Json) {
-    with(|st| set(&st.host, key, value));
+    set_all(vec![(key, value)]);
 }
 
 /// A shared key's value (main thread), e.g. `kite.agents`; null when unset.
@@ -1043,16 +1058,18 @@ pub fn get_shared(key: &str) -> Json {
 
 /// Register (or with None, drop) an image the UI shows as `host:<name>` (main thread).
 pub fn set_image(name: &str, image: Option<std::sync::Arc<zgx::image::ImageData>>) {
-    with(|st| st.host.image(name, image));
+    if let Some(host) = host() {
+        host.image(name, image);
+    }
 }
 
 /// `kite.notice`: a toast. `value`: { text, kind }; each gets a new id.
 pub fn notice(mut value: Json) {
-    with(|st| {
+    value["id"] = json!(with(|st| {
         st.notices += 1;
-        value["id"] = json!(st.notices);
-        set(&st.host, "kite.notice", value);
-    });
+        st.notices
+    }));
+    set_shared("kite.notice", value);
 }
 
 /// `kite.chat` and `kite.panel`. An approval opens the panel; with no chat
@@ -1061,7 +1078,7 @@ pub fn publish() {
     let open = with(|st| st.open).flatten();
     let pending = approvals::pending(open);
     let running = running();
-    with(|st| {
+    let values = with(|st| {
         if pending.is_some() {
             st.panel = true;
         }
@@ -1094,11 +1111,14 @@ pub fn publish() {
             }),
             None => Json::Null,
         };
-        set(&st.host, "kite.chat", chat);
-        set(&st.host, "kite.panel", json!(st.panel && ai::enabled()));
-        set(&st.host, "kite.running", running);
-        set(&st.host, "kite.pending_count", json!(approvals::count()));
+        vec![
+            ("kite.chat", chat),
+            ("kite.panel", json!(st.panel && ai::enabled())),
+            ("kite.running", running),
+            ("kite.pending_count", json!(approvals::count())),
+        ]
     });
+    set_all(values.unwrap_or_default());
     crate::activity::changed();
 }
 
@@ -1143,14 +1163,14 @@ pub fn publish_chats() {
         .iter()
         .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id, "origin": c.origin}))
         .collect();
-    with(|st| set(&st.host, "kite.chats", Json::Array(list)));
+    set_shared("kite.chats", Json::Array(list));
 }
 
 /// `kite.agents`, `kite.providers`, `kite.write_in_project`, `kite.permission_mode`.
 pub fn publish_settings() {
     let providers = providers::load();
-    with(|st| {
-        let mut agents: Vec<Json> = st
+    let agents = with(|st| {
+        st
             .agents
             .iter()
             .map(|i| {
@@ -1167,21 +1187,24 @@ pub fn publish_settings() {
                 };
                 json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models})
             })
-            .collect();
-        agents.extend(providers.iter().map(|p| {
-            json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model]})
-        }));
-        set(&st.host, "kite.agents", Json::Array(agents));
-        let list: Vec<Json> = providers
-            .iter()
-            .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some()}))
-            .collect();
-        set(&st.host, "kite.providers", Json::Array(list));
-        set(&st.host, "kite.write_in_project", json!(approvals::write_in_project()));
-        set(&st.host, "kite.permission_mode", json!(approvals::permission_mode()));
-        set(&st.host, "kite.cli_full_access", json!(cli_full_access()));
-        set(&st.host, "kite.cli_installed", json!(external::cli_installed()));
+            .collect::<Vec<Json>>()
     });
+    let mut agents = agents.unwrap_or_default();
+    agents.extend(providers.iter().map(|p| {
+        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model]})
+    }));
+    let list: Vec<Json> = providers
+        .iter()
+        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some()}))
+        .collect();
+    set_all(vec![
+        ("kite.agents", Json::Array(agents)),
+        ("kite.providers", Json::Array(list)),
+        ("kite.write_in_project", json!(approvals::write_in_project())),
+        ("kite.permission_mode", json!(approvals::permission_mode())),
+        ("kite.cli_full_access", json!(cli_full_access())),
+        ("kite.cli_installed", json!(external::cli_installed())),
+    ]);
 }
 
 /// Settings > Permissions "Allow CLI to request Full Access" (off by default): `kite run --permission full-access`.

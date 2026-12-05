@@ -4,6 +4,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
+pub mod computer;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
@@ -34,6 +36,9 @@ pub enum Category {
     /// An agent outside Kite (or the `kite` CLI) starting and steering chats in Kite (`run_task`, `session_*`).
     /// Asked once per calling client, kept for the session; a task in a folder of its own asks per folder.
     Tasks,
+    /// Driving another Mac app (kite-mcp `computer_*`): asked for every action unless the user allowed that app
+    /// for the session. Apps on the denylist (`computer::denied`) are refused, in Full Access too.
+    Computer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,11 +101,13 @@ pub struct Policy {
     pub session: Vec<Rule>,
     /// Per-category checks the user set; they win over `write_in_project` and the defaults.
     pub checks: HashMap<Category, Check>,
+    /// Apps the user added to computer use's denylist (bundle ids or names), on top of `computer::DENIED_*`.
+    pub computer_deny: Vec<String>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { mode: Mode::Guard, write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new(), checks: HashMap::new() }
+        Policy { mode: Mode::Guard, write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new(), checks: HashMap::new(), computer_deny: Vec::new() }
     }
 }
 
@@ -124,6 +131,9 @@ impl Policy {
 
     pub fn decide(&self, a: &Action) -> (Category, Decision) {
         let c = classify(a);
+        if c == Category::Computer {
+            return (c, self.decide_computer(a));
+        }
         if c == Category::Read || self.mode == Mode::Full {
             return (c, Decision::Allow);
         }
@@ -151,6 +161,24 @@ impl Policy {
         (c, d)
     }
 
+    /// Computer use: the denylist refuses; Full Access allows; else an allow kept for the app this session, or ask.
+    /// Per-category checks and project rules never apply.
+    fn decide_computer(&self, a: &Action) -> Decision {
+        let bundle = str_field(&a.args, &["bundle_id"]).unwrap_or_default();
+        let name = str_field(&a.args, &["app"]).unwrap_or_default();
+        if computer::denied(&bundle, &name, &self.computer_deny) {
+            return Decision::Deny;
+        }
+        if self.mode == Mode::Full {
+            return Decision::Allow;
+        }
+        let s = subject(a, Category::Computer);
+        match self.session.iter().find(|r| r.category == Category::Computer && r.subject == s) {
+            Some(r) if r.allow => Decision::Allow,
+            _ => Decision::Ask,
+        }
+    }
+
     /// Whether an answer may be kept for the session or project. Destructive commands, Send, Pay,
     /// config writes and sensitive files are asked every time; so is anything without a subject.
     pub fn rememberable(a: &Action) -> bool {
@@ -162,7 +190,7 @@ impl Policy {
             Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
             Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
             Category::KiteSettings => !KITE_PERMISSION.contains(&tool_name(&a.tool)),
-            Category::Tasks => true,
+            Category::Tasks | Category::Computer => true,
             Category::Shell => !command(&a.args)
                 .is_some_and(|cmd| unquote(&cmd).split_whitespace().any(|w| sensitive(w, a.project_root.as_deref()))),
             _ => true,
@@ -185,6 +213,8 @@ impl Policy {
             Some(Check::FirstTime) if allow && picked == Scope::Once => Scope::Project,
             // Asked once per client: a plain Allow lasts for the session.
             _ if c == Category::Tasks && allow => Scope::Session,
+            // "Allow this app for the session": never longer.
+            _ if c == Category::Computer && picked == Scope::Project => Scope::Session,
             _ => picked,
         }
     }
@@ -195,11 +225,15 @@ impl Policy {
         if !self.keeps(a, c) {
             return;
         }
+        // Only an allow for the session is kept for computer use; a deny asks again next time.
+        if c == Category::Computer && (!allow || scope == Scope::Once) {
+            return;
+        }
         let rule = Rule { category: c, subject: subject(a, c), allow };
         let list = match scope {
             Scope::Once => return,
             // Kite's own settings and outside clients' tasks are remembered for the session only.
-            Scope::Session | Scope::Project if matches!(c, Category::KiteSettings | Category::Tasks) => &mut self.session,
+            Scope::Session | Scope::Project if matches!(c, Category::KiteSettings | Category::Tasks | Category::Computer) => &mut self.session,
             // A saved login filled by an agent: per site, for the session only.
             Scope::Project if tool_name(&a.tool) == "autofill" => &mut self.session,
             Scope::Session => &mut self.session,
@@ -226,6 +260,8 @@ fn subject(a: &Action, c: Category) -> String {
         Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::KiteSettings => tool_name(&a.tool).to_string(),
+        // The app, by bundle id.
+        Category::Computer => str_field(&a.args, &["bundle_id"]).unwrap_or_default(),
         // The calling client, the folder when a task names one (it becomes that chat's project), and a CLI
         // task's Full Access: an allowed guard task does not allow a full-access one.
         Category::Tasks => {
@@ -331,6 +367,9 @@ pub fn classify(a: &Action) -> Category {
         "sign_in" | "signin" => Category::Signin,
         // Filling a saved login from Kite's vault (the agent never gets the values).
         "autofill" => Category::Signin,
+        // Driving other Mac apps (kite-mcp computer.rs). Listing what runs is a read.
+        "computer_apps" => Category::Read,
+        t if t.starts_with("computer_") => Category::Computer,
         // Kite's self-control tools: reads are reads, everything else changes Kite.
         t if KITE_READ.contains(&t) => Category::Read,
         t if t.starts_with("kite_") => Category::KiteSettings,
@@ -911,7 +950,30 @@ pub fn describe(a: &Action) -> Card {
         },
         Category::Request => "Send a request with your session".to_string(),
         Category::Tasks => format!("Let {} run tasks in Kite?", a.agent),
+        Category::Computer => computer_headline(tool, &a.args),
     };
+    if c == Category::Computer {
+        let mut rows = vec![("Agent".to_string(), a.agent.clone())];
+        let mut push = |label: &str, value: Option<String>| {
+            if let Some(v) = value.filter(|v| !v.is_empty()) {
+                rows.push((label.to_string(), v));
+            }
+        };
+        let app = str_field(&a.args, &["app"]).unwrap_or_default();
+        let bundle = str_field(&a.args, &["bundle_id"]).unwrap_or_default();
+        push("App", Some(if bundle.is_empty() { app } else { format!("{app} ({bundle})") }));
+        push("Element", str_field(&a.args, &["label"]));
+        push("Text", str_field(&a.args, &["text"]));
+        push("Keys", str_field(&a.args, &["keys"]));
+        push("Menu", field(&a.args, "path").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" › ")));
+        if let (Some(x), Some(y)) = (field(&a.args, "x").and_then(Value::as_f64), field(&a.args, "y").and_then(Value::as_f64)) {
+            push("Point", Some(format!("{x:.0}, {y:.0} in the window")));
+        }
+        if let (Some(dx), Some(dy)) = (field(&a.args, "dx").and_then(Value::as_f64), field(&a.args, "dy").and_then(Value::as_f64)) {
+            push("Scroll", Some(format!("{dx:.0}, {dy:.0}")));
+        }
+        return Card { headline, rows };
+    }
     if c == Category::KiteSettings || c == Category::Tasks {
         let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];
         for (k, v) in a.args.as_object().into_iter().flatten() {
@@ -962,4 +1024,26 @@ pub fn describe(a: &Action) -> Card {
     push("Currency", str_field(&a.args, &["currency"]));
     push("Folder", a.project_root.as_ref().map(|p| p.display().to_string()));
     Card { headline, rows }
+}
+
+/// "Press “Send” in Mail", "Type in TextEdit", ...
+fn computer_headline(tool: &str, args: &Value) -> String {
+    let app = str_field(args, &["app"]).unwrap_or_else(|| "an app".into());
+    let label = str_field(args, &["label"]).filter(|l| !l.is_empty());
+    let on = |verb: &str| match &label {
+        Some(l) => format!("{verb} \u{201c}{l}\u{201d} in {app}"),
+        None => format!("{verb} in {app}"),
+    };
+    match tool {
+        "computer_snapshot" => format!("Read what {app} shows"),
+        "computer_screenshot" => format!("Take a screenshot of {app}"),
+        "computer_press" => on("Press"),
+        "computer_type" => format!("Type in {app}"),
+        "computer_key" => format!("Press keys in {app}"),
+        "computer_scroll" => format!("Scroll in {app}"),
+        "computer_click" => on("Click"),
+        "computer_menu" => format!("Use a menu of {app}"),
+        "computer_open_app" => format!("Open {app}"),
+        _ => format!("Control {app}"),
+    }
 }

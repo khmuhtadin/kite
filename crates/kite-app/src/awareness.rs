@@ -132,15 +132,13 @@ fn capture(tab: TabId) {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXIsProcessTrusted() -> u8;
-    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
     fn AXUIElementCopyAttributeValue(element: *const c_void, attribute: *const c_void, value: *mut *const c_void) -> i32;
     fn CFRelease(cf: *const c_void);
 }
 
 fn trusted() -> bool {
-    unsafe { AXIsProcessTrusted() != 0 }
+    crate::computer_mac::accessibility()
 }
 
 /// "granted", "denied" (asked, not given) or "not_asked".
@@ -157,12 +155,7 @@ fn accessibility() -> &'static str {
 /// macOS's own prompt, which leads to System Settings.
 fn request_accessibility() {
     prefs::set("awareness_ax_asked", json!(true));
-    unsafe {
-        let key = NSString::from_str("AXTrustedCheckOptionPrompt");
-        let yes: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithBool: true];
-        let options: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionaryWithObject: &*yes, forKey: &*key];
-        AXIsProcessTrustedWithOptions(Retained::as_ptr(&options) as *const c_void);
-    }
+    crate::computer_mac::ask_accessibility();
 }
 
 fn open_accessibility_settings() {

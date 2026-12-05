@@ -10,6 +10,7 @@ local Orb = require("../kit/orb")
 local Tip = require("../kit/tooltip")
 local Tabtools = require("./tabtools")
 local Names = require("./agent/names")
+local Computer = require("./computer")
 local H = require("../host")
 local contract = require("../host/contract")
 type ActivityTab = contract.ActivityTab
@@ -376,10 +377,23 @@ local function view(): any
 			end },
 		},
 		ui.show(function()
-			return #ids:get() > 0
+			return #ids:get() > 0 or #Computer.chats:get() > 0
 		end, function()
 			return ui.scroll {
 				grow = 1,
+				-- Other Mac apps agents control (computer use), first.
+				ui.each(Computer.chats, Computer.card, {
+					key = function(chat: number)
+						return chat
+					end,
+					direction = "row",
+					flex_wrap = true,
+					gap = 14,
+					px = 28,
+					pt = 14,
+					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
+					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+				}),
 				ui.each(ids, card, {
 					key = function(tab: number)
 						return tab

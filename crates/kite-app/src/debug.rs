@@ -225,6 +225,8 @@ struct CGRect {
 }
 type CFTypeRef = *const c_void;
 
+// computer_mac.rs declares it too, with its own CGRect.
+#[allow(clashing_extern_declarations)]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGWindowListCreateImage(bounds: CGRect, option: u32, window: u32, image_option: u32) -> CFTypeRef;

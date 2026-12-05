@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod agents;
 pub mod cli;
+pub mod computer;
 mod net;
 pub use net::watch_text;
 mod pages;
@@ -184,7 +185,9 @@ impl Server {
             "tools/list" => {
                 // Starting chats from outside is for agents outside Kite; a chat's own agent has `agents_start`.
                 let tasks = if chat.is_none() { tasks::list() } else { Vec::new() };
-                Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list(), tasks].concat())}))
+                // Driving other apps is for Kite's own chats, whose Stop and cards are in Kite.
+                let computer = if chat.is_some() { computer::list() } else { Vec::new() };
+                Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list(), tasks, computer].concat())}))
             }
             "tools/call" => match params["name"].as_str() {
                 None => Err((-32602, "missing tool name".to_string())),

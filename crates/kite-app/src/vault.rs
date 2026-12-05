@@ -551,7 +551,7 @@ pub fn install(host: &ScriptHost) {
     pages::publish("kite.password_revealed", Json::Null);
 }
 
-fn invoke(name: &str, arg: &Value) {
+pub(crate) fn invoke(name: &str, arg: &Value) {
     let v: Json = serde_json::from_str(&arg.to_json()).unwrap_or(Json::Null);
     match name {
         "autofill_fill" => {

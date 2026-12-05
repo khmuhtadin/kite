@@ -89,7 +89,7 @@ fn watch_permissions(last: Option<(bool, bool)>) {
     engine::run_after(Duration::from_secs(2), move || watch_permissions(Some(now)));
 }
 
-fn invoke(name: &str, arg: &zgx_script::Value) {
+pub(crate) fn invoke(name: &str, arg: &zgx_script::Value) {
     let arg: Json = serde_json::from_str(&arg.to_json()).unwrap_or(Json::Null);
     match name {
         "computer_set_enabled" => {

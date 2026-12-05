@@ -149,6 +149,10 @@ fn run(host: &ScriptHost, line: &str) {
                 crate::tab_actions::invoke(name, &json);
             } else if crate::profiles::ACTIONS.contains(&name) {
                 crate::profiles::invoke(name, &serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null));
+            } else if crate::vault::ACTIONS.contains(&name) {
+                crate::vault::invoke(name, &value);
+            } else if crate::computer::ACTIONS.contains(&name) {
+                crate::computer::invoke(name, &value);
             } else if name == "toggle_sidebar" {
                 host.run_command(name);
             } else {

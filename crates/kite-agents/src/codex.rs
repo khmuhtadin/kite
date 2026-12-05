@@ -263,16 +263,28 @@ pub fn approval_result(method: &str, params: &Value, allow: bool) -> Value {
     }
 }
 
+/// The key in `items` of the agent message the last text came from.
+const LAST_MESSAGE: &str = "kite:last agent message";
+
 /// Notifications to events. `items` remembers started items (file changes need them later).
 pub fn parse_notification(method: &str, p: &Value, items: &mut HashMap<String, Value>) -> Vec<Event> {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     match method {
-        "item/agentMessage/delta" => vec![Event::Text(s(&p["delta"]))],
+        // Two agent messages in a row (no tool call between) are one bubble in Kite: keep them apart.
+        "item/agentMessage/delta" => {
+            let id = json!(s(&p["itemId"]));
+            let before = items.insert(LAST_MESSAGE.into(), id.clone());
+            let gap = if before.is_some_and(|b| b != id) { "\n\n" } else { "" };
+            vec![Event::Text(format!("{gap}{}", s(&p["delta"])))]
+        }
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => vec![Event::Thinking(s(&p["delta"]))],
         "item/started" => {
             let it = &p["item"];
             let id = s(&it["id"]);
             items.insert(id.clone(), it.clone());
+            if it["type"] != "agentMessage" && it["type"] != "reasoning" {
+                items.remove(LAST_MESSAGE);
+            }
             let (name, input) = match it["type"].as_str().unwrap_or("") {
                 "commandExecution" => ("commandExecution".to_string(), json!({"command": it["command"], "cwd": it["cwd"]})),
                 "fileChange" => ("fileChange".to_string(), json!({"changes": it["changes"]})),
@@ -309,6 +321,7 @@ pub fn parse_notification(method: &str, p: &Value, items: &mut HashMap<String, V
         }
         "error" if p["willRetry"] != true => vec![Event::Error(s(&p["error"]["message"]))],
         "turn/completed" => {
+            items.remove(LAST_MESSAGE);
             let mut out = Vec::new();
             if p["turn"]["status"] == "failed" {
                 out.push(Event::Error(s(&p["turn"]["error"]["message"])));
@@ -327,6 +340,21 @@ mod tests {
     fn n(line: &str, items: &mut HashMap<String, Value>) -> Vec<Event> {
         let v: Value = serde_json::from_str(line).unwrap();
         parse_notification(v["method"].as_str().unwrap(), &v["params"], items)
+    }
+
+    #[test]
+    fn agent_messages_in_a_row_are_kept_apart() {
+        let mut items = HashMap::new();
+        let delta = |item: &str, text: &str| format!(r#"{{"method": "item/agentMessage/delta", "params": {{"itemId": "{item}", "delta": "{text}"}}}}"#);
+        let texts = |e: Vec<Event>| e.into_iter().map(|e| if let Event::Text(t) = e { t } else { panic!() }).collect::<String>();
+        assert_eq!(texts(n(&delta("m1", "Waiting."), &mut items)), "Waiting.");
+        assert_eq!(texts(n(&delta("m1", " Still."), &mut items)), " Still.");
+        assert_eq!(texts(n(&delta("m2", "Page two"), &mut items)), "\n\nPage two");
+        // After a tool call, or in the next turn, the text starts a message of its own.
+        n(r#"{"method": "item/started", "params": {"item": {"type": "mcpToolCall", "id": "c1", "server": "kite", "tool": "wait", "arguments": {}}}}"#, &mut items);
+        assert_eq!(texts(n(&delta("m3", "Done"), &mut items)), "Done");
+        n(r#"{"method": "turn/completed", "params": {"turn": {"status": "completed"}}}"#, &mut items);
+        assert_eq!(texts(n(&delta("m4", "Next"), &mut items)), "Next");
     }
 
     #[test]

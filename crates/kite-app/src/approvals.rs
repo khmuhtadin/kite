@@ -214,7 +214,7 @@ fn mark_new_site(a: &mut Action) {
         return;
     }
     let visited = store_glue::with(|s| s.visited_origin_before(&origin, start_of_today()));
-    args.insert("new_site".into(), json!(visited == Some(false)));
+    args.insert("new_site".into(), json!(visited != Some(true)));
 }
 
 /// Local midnight, unix seconds.

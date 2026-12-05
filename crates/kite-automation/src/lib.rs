@@ -181,9 +181,11 @@ impl<'a> Page<'a> {
                 if (file(this.control)) return this.control;
                 const label = this.closest && this.closest('label');
                 if (label && file(label.control)) return label.control;
-                for (let e = this; e && e.querySelector; e = e.parentElement) {
+                // A few levels up, never past the form: an unrelated input elsewhere on the page is not it.
+                for (let e = this, n = 0; e && e.querySelector && n < 4; e = e.parentElement, n++) {
                     const f = e.querySelector('input[type=file]');
                     if (f) return f;
+                    if (e.tagName === 'FORM') break;
                 }
                 return null;
             }"#}),
@@ -199,7 +201,7 @@ impl<'a> Page<'a> {
         let f = r#"function(enter){
             const e = this.nodeType === 9 ? this.activeElement : this;
             if (!e) return false;
-            if (enter) return !!e.form && e.tagName === 'INPUT' && !['button','checkbox','radio','file','reset'].includes(e.type);
+            if (enter && e.form && e.tagName === 'INPUT' && !['button','checkbox','radio','file','reset'].includes(e.type)) return true;
             const b = e.closest ? e.closest('button,input') : null;
             return !!b && !!b.form && (b.type === 'submit' || b.type === 'image');
         }"#;

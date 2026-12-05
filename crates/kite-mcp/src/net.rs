@@ -130,7 +130,10 @@ pub fn watch_text(browser: &dyn crate::Browser, url: &str, selector: Option<&str
         Some(t) => t,
         None => {
             let t = browser.open("about:blank")?;
-            Page::new(browser.cdp(t)?.as_ref()).navigate(&format!("{site}/"))?;
+            if let Err(e) = browser.cdp(t).and_then(|cdp| Page::new(cdp.as_ref()).navigate(&format!("{site}/"))) {
+                let _ = browser.close(t);
+                return Err(e);
+            }
             t
         }
     };

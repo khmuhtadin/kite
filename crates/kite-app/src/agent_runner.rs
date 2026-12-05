@@ -43,7 +43,12 @@ impl kite_agents::sessions::Hooks for Hooks {
         deliver(chat, event);
     }
     fn run_queued(&self, chat: i64, prompt: String) {
-        main_thread::run(move || send_to(chat, prompt));
+        main_thread::run(move || {
+            // Another turn started meanwhile (a steer ran on): wait for it to end too.
+            if SESSIONS.queue(chat, prompt.clone()).is_none() && ai::enabled() {
+                send_to(chat, prompt);
+            }
+        });
     }
 }
 

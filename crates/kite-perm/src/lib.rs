@@ -418,6 +418,9 @@ fn classify_write(args: &Value, root: Option<&Path>) -> Category {
     let ps = paths(args);
     if ps.iter().any(|p| config(p, root)) {
         Category::WriteConfig
+    } else if ps.iter().any(|p| kite_own(p, root)) {
+        // Memory and skills steer every later chat: changing them by hand asks, even when the project is ~/Kite.
+        Category::WriteOutside
     } else if !ps.is_empty() && ps.iter().all(|p| inside(p, root)) {
         Category::WriteInProject
     } else {
@@ -553,6 +556,11 @@ fn resolve(p: &str, base: Option<&Path>) -> Option<PathBuf> {
 
 fn inside(p: &str, root: Option<&Path>) -> bool {
     inside_from(p, root, root)
+}
+
+/// `p` (relative to the project) is in Kite's own memory or skills folder.
+fn kite_own(p: &str, root: Option<&Path>) -> bool {
+    ["memory", "skills"].iter().any(|d| inside_from(p, Some(&home().join("Kite").join(d)), root))
 }
 
 /// `p` (relative to `base`) is in `root`.

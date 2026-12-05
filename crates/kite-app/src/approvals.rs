@@ -4,8 +4,8 @@
 //! Ask shows one card in the open chat (`kite.chat.pending`) and blocks the
 //! calling (worker) thread until `answer` is called. Never call `check` on
 //! the main thread.
-use crate::{agent_runner, main_thread, store_glue};
-use kite_perm::{Action, Category, Decision, Mode, Policy, Scope};
+use crate::{agent_runner, approval_edits, appearance, click_preview, main_thread, store_glue};
+use kite_perm::{Action, Category, Check, Decision, Mode, Policy, Scope};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -23,7 +23,10 @@ struct Waiting {
     id: String,
     action: Action,
     card: Value,
-    answer: mpsc::Sender<bool>,
+    /// Rows may be edited (approval_edits); the answer then carries the edited args.
+    editable: bool,
+    /// The args to run with, or None: denied.
+    answer: mpsc::Sender<Option<Value>>,
 }
 
 fn rules_path() -> PathBuf {
@@ -32,15 +35,22 @@ fn rules_path() -> PathBuf {
 
 /// Blocks until the user answers when the policy says Ask.
 pub fn check(action: Action) -> bool {
+    check_edit(action, false).is_some()
+}
+
+/// `check`, returning the args to run with (the user may edit them when `editable`). None: denied.
+/// A `preview` arg (kite-mcp's JPEG of the target) is taken out and shown on the card.
+pub fn check_edit(mut action: Action, editable: bool) -> Option<Value> {
+    let preview = action.args.as_object_mut().and_then(|o| o.remove("preview")).and_then(|v| v.as_str().map(String::from));
     let (category, decision) = POLICY.lock().unwrap().decide(&action);
     match decision {
-        Decision::Allow => true,
-        Decision::Deny => false,
-        Decision::Ask => ask(action, category),
+        Decision::Allow => Some(action.args),
+        Decision::Deny => None,
+        Decision::Ask => ask(action, category, editable, preview),
     }
 }
 
-fn ask(action: Action, category: Category) -> bool {
+fn ask(action: Action, category: Category, editable: bool, preview: Option<String>) -> Option<Value> {
     let id = format!("a{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let card = kite_perm::describe(&action);
     let card = json!({
@@ -50,11 +60,22 @@ fn ask(action: Action, category: Category) -> bool {
         "rows": card.rows.iter().map(|(label, value)| json!({"label": label, "value": value})).collect::<Vec<_>>(),
         "rememberable": Policy::rememberable(&action),
     });
+    let mut card = card;
+    approval_edits::extend(&mut card, &action, editable);
+    if preview.is_some() {
+        card["preview"] = json!(format!("host:preview_{id}"));
+        card["target"] = action.args["label"].clone();
+    }
     eprintln!("kite: approval {id}: {}", card["headline"]);
     let (tx, rx) = mpsc::channel();
-    WAITING.lock().unwrap().push(Waiting { id, action, card, answer: tx });
-    main_thread::run(agent_runner::publish);
-    rx.recv().unwrap_or(false)
+    WAITING.lock().unwrap().push(Waiting { id: id.clone(), action, card, editable, answer: tx });
+    main_thread::run(move || {
+        if let Some(jpeg) = preview {
+            click_preview::show(&id, &jpeg);
+        }
+        agent_runner::publish();
+    });
+    rx.recv().unwrap_or(None)
 }
 
 /// The card to show: the oldest unanswered one.
@@ -62,29 +83,35 @@ pub fn pending() -> Option<Value> {
     WAITING.lock().unwrap().first().map(|w| w.card.clone())
 }
 
-/// The user's answer (main thread). `remember`: "session" | "project".
-pub fn answer(id: &str, allow: bool, remember: Option<&str>) {
+/// The user's answer (main thread). `remember`: "session" | "project". `edits`: { row key = value }
+/// for editable rows; `to_bin`: run a plain `rm` as a move to Kite's Bin.
+pub fn answer(id: &str, allow: bool, remember: Option<&str>, edits: &Value, to_bin: bool) {
     let mut waiting = WAITING.lock().unwrap();
     let Some(index) = waiting.iter().position(|w| w.id == id) else { return };
     let w = waiting.remove(index);
-    let scope = match remember {
+    click_preview::clear(&w.id);
+    let args = if allow { approval_edits::apply(&w.action, w.editable, edits, to_bin) } else { None };
+    let allow = args.is_some();
+    let picked = match remember {
         Some("session") => Scope::Session,
         Some("project") => Scope::Project,
         _ => Scope::Once,
     };
     let mut policy = POLICY.lock().unwrap();
+    let scope = policy.answer_scope(&w.action, allow, picked);
     policy.remember(&w.action, allow, scope);
     if scope == Scope::Project {
         if let Err(e) = policy.save(&rules_path()) {
             eprintln!("kite: rules.json: {e:#}");
         }
     }
-    let _ = w.answer.send(allow);
+    let _ = w.answer.send(args);
     // A remembered answer may settle others that wait.
     waiting.retain(|w| match policy.decide(&w.action).1 {
         Decision::Ask => true,
         d => {
-            let _ = w.answer.send(d == Decision::Allow);
+            click_preview::clear(&w.id);
+            let _ = w.answer.send((d == Decision::Allow).then(|| w.action.args.clone()));
             false
         }
     });
@@ -93,7 +120,8 @@ pub fn answer(id: &str, allow: bool, remember: Option<&str>) {
 /// Refuse everything still waiting (the agent was stopped).
 pub fn deny_all() {
     for w in WAITING.lock().unwrap().drain(..) {
-        let _ = w.answer.send(false);
+        click_preview::clear(&w.id);
+        let _ = w.answer.send(None);
     }
 }
 
@@ -133,7 +161,8 @@ pub fn set_permission_mode(value: &str) {
     if mode == Mode::Full {
         eprintln!("kite: permission mode FULL ACCESS: every agent action is allowed without asking");
         for w in WAITING.lock().unwrap().drain(..) {
-            let _ = w.answer.send(true);
+            click_preview::clear(&w.id);
+            let _ = w.answer.send(Some(w.action.args.clone()));
         }
     } else {
         eprintln!("kite: permission mode guard");
@@ -145,10 +174,88 @@ pub fn set_permission_mode(value: &str) {
 /// Kite has none, so everything it does in files counts as outside.
 pub struct KiteApprover;
 
+fn project_root(chat: Option<&str>) -> Option<PathBuf> {
+    let id = chat.and_then(|c| c.parse::<i64>().ok());
+    id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd))
+}
+
 impl kite_mcp::Approver for KiteApprover {
     fn approve(&self, chat: Option<&str>, mut a: Action) -> bool {
-        let id = chat.and_then(|c| c.parse::<i64>().ok());
-        a.project_root = id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd));
+        a.project_root = project_root(chat);
         check(a)
+    }
+
+    /// Claude's permission prompt (`updatedInput`) and Kite's browser tools take edits.
+    fn approve_edit(&self, chat: Option<&str>, mut a: Action) -> Option<Value> {
+        a.project_root = project_root(chat);
+        check_edit(a, true)
+    }
+
+    /// Outline the target when the user wants it always, or when this action will be asked.
+    fn preview(&self, chat: Option<&str>, a: &Action) -> bool {
+        let mut a = a.clone();
+        a.project_root = project_root(chat);
+        appearance::show_click_target() || POLICY.lock().unwrap().decide(&a).1 == Decision::Ask
+    }
+}
+
+// --- Per-category checks (Settings) ---
+
+/// Categories the user can set, and whether turning one off deserves a warning.
+const CHECKABLE: &[(Category, bool)] = &[
+    (Category::ReadOutside, false),
+    (Category::WriteInProject, false),
+    (Category::WriteOutside, false),
+    (Category::WriteConfig, true),
+    (Category::Shell, false),
+    (Category::ShellDestructive, true),
+    (Category::Send, false),
+    (Category::Pay, true),
+    (Category::Signin, false),
+    (Category::Browse, false),
+    (Category::Script, false),
+];
+
+fn check_name(c: Check) -> &'static str {
+    match c {
+        Check::Always => "always",
+        Check::FirstTime => "first_time",
+        Check::Never => "never",
+    }
+}
+
+/// `kite.checks`: { category, check ("always" | "first_time" | "never", what applies now), warn }.
+pub fn checks() -> Value {
+    let policy = POLICY.lock().unwrap();
+    let list: Vec<Value> = CHECKABLE
+        .iter()
+        .map(|&(c, warn)| {
+            let check = policy.checks.get(&c).copied().unwrap_or(match c {
+                Category::Browse => Check::Never,
+                Category::WriteInProject if policy.write_in_project == Decision::Allow => Check::Never,
+                _ => Check::Always,
+            });
+            json!({"category": c, "check": check_name(check), "warn": warn})
+        })
+        .collect();
+    Value::Array(list)
+}
+
+/// `set_check`: { category, check }.
+pub fn set_check(category: &str, check: &str) {
+    let Ok(c) = serde_json::from_value::<Category>(json!(category)) else { return };
+    let check = match check {
+        "always" => Check::Always,
+        "first_time" => Check::FirstTime,
+        "never" => Check::Never,
+        _ => return,
+    };
+    if check == Check::Never && CHECKABLE.iter().any(|&(k, warn)| k == c && warn) {
+        eprintln!("kite: the {category} check is now OFF");
+    }
+    let mut policy = POLICY.lock().unwrap();
+    policy.checks.insert(c, check);
+    if let Err(e) = policy.save(&rules_path()) {
+        eprintln!("kite: rules.json: {e:#}");
     }
 }

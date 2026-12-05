@@ -57,7 +57,8 @@ plist() { # path executable identifier is-helper
   <key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
   $( [ "$4" = 1 ] && echo '<key>LSUIElement</key><true/>' )
   $( [ "$4" = 0 ] && echo '<key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
-  <key>NSMicrophoneUsageDescription</key><string>A website wants to use the microphone.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Kite uses the microphone for dictation in the agent composer, and when a website asks for it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Kite turns your speech into text on this Mac (on-device) when you dictate to an agent.</string>
   <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>' )
 </dict>
 </plist>

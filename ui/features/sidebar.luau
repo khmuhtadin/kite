@@ -1,6 +1,10 @@
 --!strict
--- The vertical tab sidebar: the strip the traffic lights sit in (with back, forward and reload), the omnibox, a
--- New Tab row and the tabs. Rows animate in and out, and slide on a 520/30 spring when the list moves.
+-- The vertical tab sidebar: the strip the traffic lights sit in (hide, back, forward, reload), the omnibox, a New Tab
+-- row and the tabs. Rows animate in and out, and slide on a spring when the list moves. The active tab carries Kite's
+-- dithered orange glow; a loading one, the kite tail sweeping across it.
+--
+-- ⌘S hides it (`kite.sidebar`): the page takes the full width as the sidebar folds away, and resting the pointer on
+-- the window's left edge peeks it back in, over the page.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
@@ -14,9 +18,20 @@ type Tab = contract.Tab
 local C, S, M = T.color, T.size, T.motion
 local Sidebar = {}
 
+-- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
+Sidebar.peek = ui.state("sidebar_peek", false)
+
+function Sidebar.toggle()
+	Sidebar.peek:set(false)
+	H.act("toggle_sidebar")
+end
+
 -- The omnibox field, so ⌘L and ⌘T can focus it.
 Sidebar.omnibox = ui.ref()
 function Sidebar.focusOmnibox()
+	if not H.sidebar:peek() then
+		Sidebar.peek:set(true)
+	end
 	local el = Sidebar.omnibox:get()
 	if el then
 		el:focus()
@@ -24,22 +39,12 @@ function Sidebar.focusOmnibox()
 	end
 end
 
-local function toolbar()
+-- Back, forward and reload (stop while loading); the sidebar's strip and the page's own while it's hidden.
+function Sidebar.navButtons(): ...any
 	local function active(): Tab?
 		return H.active()
 	end
-	return ui.row {
-		h = S.titlebar,
-		window_drag = true,
-		items = "center",
-		gap = 2,
-		pr = 8,
-		-- Clear of the traffic lights.
-		pl = function()
-			local area = ui.window.titlebar_area:get()
-			return if area then area.x + 4 else 78
-		end,
-		ui.div { grow = 1 },
+	return
 		B.icon {
 			icon = "back",
 			tooltip = "Back",
@@ -74,7 +79,35 @@ local function toolbar()
 			reload = B.icon { icon = "reload", tooltip = "Reload", keys = "⌘R", on_click = function()
 				H.act("reload")
 			end },
-		}),
+		})
+end
+
+function Sidebar.toggleButton(): any
+	return B.icon {
+		icon = "sidebar",
+		tooltip = "Toggle sidebar",
+		keys = "⌘S",
+		on_click = Sidebar.toggle,
+	}
+end
+
+-- Clear of the traffic lights.
+function Sidebar.lightsInset(): number
+	local area = ui.window.titlebar_area:get()
+	return if area then area.x + 2 else 78
+end
+
+local function toolbar()
+	return ui.row {
+		h = S.titlebar,
+		window_drag = true,
+		items = "center",
+		gap = 2,
+		pr = 10,
+		pl = Sidebar.lightsInset,
+		Sidebar.toggleButton(),
+		ui.div { grow = 1 },
+		Sidebar.navButtons(),
 	}
 end
 
@@ -97,9 +130,9 @@ local function suggestions(shown: any, sel: any, go: (url: string) -> ())
 		end)
 		return B.pressable {
 			press_scale = 1,
-			h = 40,
-			px = 8,
-			gap = 9,
+			h = 46,
+			px = 10,
+			gap = 11,
 			rounded = T.radius.sm,
 			role = "option",
 			label = s.title,
@@ -108,20 +141,29 @@ local function suggestions(shown: any, sel: any, go: (url: string) -> ())
 			on_press = function()
 				go(s.url)
 			end,
-			ui.div { color = C.text_muted, Icons.icon(if s.kind == "bookmark" then "star" else "clock", 14) },
+			ui.div {
+				w = 26,
+				h = 26,
+				rounded = T.radius.sm,
+				items = "center",
+				justify = "center",
+				bg = C.inset,
+				color = if s.kind == "bookmark" then C.accent_text else C.text_muted,
+				Icons.icon(if s.kind == "bookmark" then "star" else "clock", 14),
+			},
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				gap = 1,
+				gap = 2,
 				ui.text { s.title, truncate = true, text_size = T.type.body.size },
-				ui.text { (string.gsub(s.url, "^https?://", "")), truncate = true, color = C.text_muted, text_size = T.type.small.size },
+				ui.text { (string.gsub(s.url, "^https?://", "")), truncate = true, color = C.text_muted, text_size = T.type.small.size, font = T.font.mono },
 			},
 		}
 	end
 	return ui.show(shown, function()
 		return ui.column(Menu.panel {
-			mx = 8,
-			p = 4,
+			mx = 10,
+			p = 5,
 			gap = 0,
 			role = "listbox",
 			ui.each(H.suggestions, row, {
@@ -170,17 +212,17 @@ local function omnibox()
 		end
 	end)
 	return ui.row {
-		mx = 8,
+		mx = 10,
 		h = S.field,
-		px = 10,
-		gap = 8,
+		px = 12,
+		gap = 9,
 		items = "center",
 		rounded = T.radius.md,
-		bg = ui.tween(focused, { from = C.field, to = C.raised, duration = M.fast, ease = M.ease.out }),
+		bg = ui.tween(focused, { from = C.field, to = C.inset, duration = M.fast, ease = M.ease.out }),
 		border = 1,
-		border_color = ui.tween(focused, { from = C.clear, to = C.accent, duration = M.base, ease = M.ease.out }),
-		color = C.text_muted,
-		Icons.icon("search", 14),
+		border_color = ui.tween(focused, { from = C.line_subtle, to = C.accent, duration = M.base, ease = M.ease.out }),
+		color = ui.tween(focused, { from = C.text_muted, to = C.accent_text, duration = M.base, ease = M.ease.out }),
+		Icons.icon("search", 15),
 		ui.input {
 			ref = Sidebar.omnibox,
 			label = "Address and search",
@@ -257,7 +299,7 @@ local function favicon(tab: () -> Tab?)
 		items = "center",
 		justify = "center",
 		color = C.text_muted,
-		opacity = ui.tween(faded, { from = 1, to = 0.45, duration = M.base }),
+		opacity = ui.tween(faded, { from = 1, to = 0.4, duration = M.base }),
 		ui.show(
 			hasIcon,
 			function()
@@ -268,7 +310,7 @@ local function favicon(tab: () -> Tab?)
 					end,
 					w = S.icon,
 					h = S.icon,
-					rounded = 3,
+					rounded = 4,
 				}
 			end,
 			function()
@@ -298,17 +340,22 @@ local function tabRow(id: number)
 		local t = tab()
 		return t ~= nil and t.sleeping
 	end)
+	-- The moon shows on a sleeping row until the pointer brings the close button.
+	local moonShown = ui.computed(function()
+		return sleeping:get() and not closeShown:get()
+	end)
 	return B.pressable {
 		press_scale = 1, -- rows select on press, they don't squish
 		h = S.row,
-		mx = 8,
-		pl = 10,
+		mx = 10,
+		pl = 11,
 		pr = 4,
-		gap = 9,
+		gap = 10,
 		relative = true,
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
-		-- The selection slides to the row that takes it (layout_id hands its box over).
+		-- The selection slides to the row that takes it (layout_id hands its box over): a lit fill, Kite's dithered
+		-- orange glow from the left edge, and the notch.
 		ui.show(active, function()
 			return ui.div {
 				absolute = true,
@@ -318,10 +365,15 @@ local function tabRow(id: number)
 				bottom = 0,
 				rounded = T.radius.md,
 				bg = C.selected,
+				border = 1,
+				border_color = C.line_subtle,
+				overflow = "hidden",
 				layout_id = "tab_selection",
+				ui.div(Sh.fill({ absolute = true, left = 0, top = 0, bottom = 0, w = "70%" }, Sh.recipe.glow, C.accent, 0.34)),
+				ui.div { absolute = true, left = 0, top = 9, bottom = 9, w = 3, rounded = 2, bg = C.accent },
 			}
 		end),
-		-- A dithered wash sweeps the row while its page loads.
+		-- The kite tail sweeps the row while its page loads.
 		ui.show(loading, function()
 			return ui.div(Sh.fill({
 				absolute = true,
@@ -331,7 +383,7 @@ local function tabRow(id: number)
 				bottom = 0,
 				rounded = T.radius.md,
 				pointer_events = false,
-			}, Sh.recipe.loading, C.text, 0.14))
+			}, Sh.recipe.loading, C.accent, 0.2))
 		end),
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
@@ -348,18 +400,40 @@ local function tabRow(id: number)
 			grow = 1,
 			truncate = true,
 			text_size = T.type.body.size,
+			weight = function()
+				return if active:get() then 500 else 400
+			end,
 			color = ui.tween(active, { from = C.text_secondary, to = C.text, duration = M.fast }),
 			opacity = ui.tween(sleeping, { from = 1, to = 0.5, duration = M.base }),
 		},
 		ui.div {
-			opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
-			B.icon {
-				icon = "close",
-				tooltip = "Close Tab",
-				keys = "⌘W",
-				on_click = function()
-					H.act("close_tab", id)
-				end,
+			relative = true,
+			w = S.icon_button,
+			h = S.icon_button,
+			shrink = 0,
+			ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				w = S.icon_button,
+				h = S.icon_button,
+				items = "center",
+				justify = "center",
+				color = C.text_faint,
+				pointer_events = false,
+				opacity = ui.tween(moonShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+				Icons.icon("moon", 13),
+			},
+			ui.div {
+				opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+				B.icon {
+					icon = "close",
+					tooltip = "Close Tab",
+					keys = "⌘W",
+					on_click = function()
+						H.act("close_tab", id)
+					end,
+				},
 			},
 		},
 	}
@@ -368,38 +442,42 @@ end
 local function newTabRow()
 	return B.pressable {
 		h = S.row,
-		mx = 8,
-		pl = 10,
-		gap = 9,
+		mx = 10,
+		pl = 11,
+		pr = 12,
+		gap = 10,
 		rounded = T.radius.md,
 		color = C.text_muted,
-		hover = { bg = C.raised, color = C.text_secondary },
+		hover = { bg = C.raised, color = C.text },
 		on_click = function()
 			H.act("new_tab")
 			Sidebar.focusOmnibox()
 		end,
-		Icons.icon("plus", 15),
-		ui.text { "New Tab", text_size = T.type.body.size },
+		ui.div { w = S.icon, items = "center", Icons.icon("plus", 16) },
+		ui.text { "New Tab", grow = 1, text_size = T.type.body.size },
+		ui.text { "⌘T", color = C.text_faint, text_size = T.type.small.size },
 	}
 end
 
--- The agent button at the sidebar's foot: the status orb, and the panel's shortcut.
+-- The agent button at the sidebar's foot: the status orb, the open chat, and the panel's shortcut.
 local function agentRow()
 	return B.pressable {
-		h = 34,
-		mx = 8,
-		mb = 8,
-		pl = 9,
-		pr = 10,
-		gap = 9,
-		rounded = T.radius.md,
+		h = 44,
+		mx = 10,
+		mb = 10,
+		pl = 10,
+		pr = 12,
+		gap = 10,
+		rounded = T.radius.lg,
 		color = C.text_secondary,
+		border = 1,
+		border_color = ui.tween(H.panel, { from = C.line_subtle, to = C.accent_line, duration = M.base, ease = M.ease.out }),
 		hover = { bg = C.raised, color = C.text },
-		bg = ui.tween(H.panel, { from = C.clear, to = C.raised, duration = M.base, ease = M.ease.out }),
+		bg = ui.tween(H.panel, { from = C.card, to = C.raised, duration = M.base, ease = M.ease.out }),
 		on_click = function()
 			H.act("toggle_panel")
 		end,
-		Orb { status = H.status, size = 16 },
+		Orb { status = H.status, size = 20 },
 		ui.text {
 			function()
 				local chat = H.chat:get()
@@ -407,11 +485,13 @@ local function agentRow()
 			end,
 			grow = 1,
 			truncate = true,
+			weight = 500,
 		},
-		ui.text { "⌘E", color = C.text_muted, text_size = T.type.small.size },
+		ui.text { "⌘E", color = C.text_faint, text_size = T.type.small.size },
 	}
 end
 
+-- The sidebar's content, as tall as its column.
 function Sidebar.view(): any
 	return ui.column {
 		w = S.sidebar,
@@ -420,8 +500,18 @@ function Sidebar.view(): any
 		gap = 6,
 		toolbar(),
 		ui.column { gap = 4, omnibox() },
-		ui.div { h = 4 },
+		ui.div { h = 6 },
 		newTabRow(),
+		ui.text {
+			"TABS",
+			px = 21,
+			pt = 10,
+			pb = 4,
+			color = C.text_faint,
+			text_size = T.type.caps.size,
+			weight = T.type.caps.weight,
+			letter_spacing = 0.8,
+		},
 		ui.scroll {
 			grow = 1,
 			ui.each(H.tabIds, tabRow, {
@@ -437,6 +527,74 @@ function Sidebar.view(): any
 		},
 		agentRow(),
 	}
+end
+
+-- The pointer on the left edge or over the peeking sidebar; it goes a moment after the pointer leaves both.
+local edgeHot, sidebarHot = false, false
+local function hoverChanged()
+	if edgeHot then
+		Sidebar.peek:set(true)
+	elseif not sidebarHot then
+		ui.after(220, function()
+			if not edgeHot and not sidebarHot then
+				Sidebar.peek:set(false)
+			end
+		end)
+	end
+end
+
+-- The sidebar in the window: a spacer whose width folds between the sidebar's and nothing (the page reflows with
+-- it, the web view included), and the sidebar itself over it, sliding out as it hides. Hidden, a thin zone on the
+-- left edge peeks it in over the page, lifted on the overlay shadow. Returns the spacer, the edge and the sidebar:
+-- put the spacer first in the window's row and the other two last.
+function Sidebar.dock(): (any, any, any)
+	local hidden = ui.computed(function()
+		return not H.sidebar:get()
+	end)
+	local shown = ui.computed(function()
+		return H.sidebar:get() or Sidebar.peek:get()
+	end)
+	local spacer = ui.div {
+		w = ui.tween(H.sidebar, { from = 0, to = S.sidebar, duration = M.sidebar, ease = M.ease.move }),
+		shrink = 0,
+		h_full = true,
+	}
+	local edge = ui.show(hidden, function()
+		return ui.div {
+			absolute = true,
+			left = 0,
+			top = S.titlebar,
+			bottom = 0,
+			w = S.edge,
+			z = 4,
+			on_hover = function(inside: boolean)
+				edgeHot = inside
+				hoverChanged()
+			end,
+		}
+	end)
+	local sidebar = ui.column {
+		absolute = true,
+		left = 0,
+		top = 0,
+		bottom = 0,
+		w = S.sidebar,
+		z = 5,
+		hit = "target",
+		x = ui.tween(shown, { from = -S.sidebar - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
+		bg = C.window,
+		border_sides = { 0, 1, 0, 0 },
+		border_color = ui.tween(hidden, { from = C.clear, to = C.line, duration = M.base }),
+		shadow = function()
+			return if H.sidebar:get() then false else T.shadow.overlay
+		end,
+		on_hover = function(inside: boolean)
+			sidebarHot = inside
+			hoverChanged()
+		end,
+		Sidebar.view(),
+	}
+	return spacer, edge, sidebar
 end
 
 return Sidebar

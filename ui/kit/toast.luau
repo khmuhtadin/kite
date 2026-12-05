@@ -43,25 +43,35 @@ function Toast.show(text: string, opts: { kind: string? }?)
 end
 
 local ICONS = { success = "check", error = "warning", info = "sparkle" }
-local TINTS = { success = C.done, error = C.danger, info = C.text_secondary }
+local TINTS = { success = C.done, error = C.danger, info = C.accent }
 
 local function card(t: Item): any
 	return ui.row {
-		h = 40,
-		pl = 12,
+		h = 46,
+		pl = 6,
 		pr = 6,
-		gap = 10,
+		gap = 11,
 		items = "center",
 		rounded = T.radius.lg,
 		bg = C.elevated,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		shadow = T.shadow.overlay,
 		color = C.text,
 		text_size = T.type.body.size,
 		role = "status",
-		ui.div { color = TINTS[t.kind] or C.text_secondary, Icons.icon(ICONS[t.kind] or "sparkle", 15) },
-		ui.text { t.text, grow = 1 },
+		-- A tinted chip with the kind's icon, then the message.
+		ui.div {
+			w = 32,
+			h = 32,
+			rounded = T.radius.sm,
+			items = "center",
+			justify = "center",
+			bg = C.raised,
+			color = TINTS[t.kind] or C.accent,
+			Icons.icon(ICONS[t.kind] or "sparkle", 16),
+		},
+		ui.text { t.text, grow = 1, max_w = 420, truncate = true },
 		B.icon { icon = "close", tooltip = "Dismiss", on_click = function()
 			Toast.dismiss(t.id)
 		end },

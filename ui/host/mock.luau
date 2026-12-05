@@ -70,12 +70,14 @@ return function(H: any): { [string]: any }
 	end
 
 	-- ── Sample data ─────────────────────────────────────────────────────────────────────────────────────────────
+	-- Names and versions as Rust publishes them: `--version`'s first line, raw.
 	H.agents:set({
-		{ id = "claude-code", name = "Claude Code", version = "2.1.4", signed_in = true, kind = "claude", models = { "opus", "sonnet", "haiku" } },
-		{ id = "codex", name = "Codex", version = "0.48.0", signed_in = true, kind = "codex", models = { "gpt-5-codex", "gpt-5", "gpt-5-mini" } },
-		{ id = "acp:gemini", name = "Gemini CLI", version = "0.9.1", signed_in = false, kind = "acp", models = {} },
-		{ id = "acp:opencode", name = "OpenCode", version = "0.15.2", signed_in = true, kind = "acp", models = {} },
-		{ id = "openai:OpenRouter", name = "OpenRouter", version = nil, signed_in = true, kind = "openai", models = { "anthropic/claude-sonnet-4.5" } },
+		{ id = "claude-code", name = "Claude Code", version = "2.1.337 (Claude Code)", signed_in = true, kind = "claude", models = { "opus", "sonnet", "haiku" } },
+		{ id = "codex", name = "Codex", version = "codex-cli 0.171.0", signed_in = true, kind = "codex", models = { "gpt-5-codex", "gpt-5", "gpt-5-mini" } },
+		{ id = "acp:opencode", name = "opencode", version = "1.0.14", signed_in = true, kind = "acp", models = {} },
+		{ id = "acp:kimi", name = "kimi", version = "kimi, version 1.5", signed_in = true, kind = "acp", models = {} },
+		{ id = "acp:gemini", name = "gemini", version = "0.9.1", signed_in = false, kind = "acp", models = {} },
+		{ id = "openai:OpenRouter", name = "OpenRouter", version = "anthropic/claude-sonnet-4.5", signed_in = true, kind = "openai", models = { "anthropic/claude-sonnet-4.5" } },
 	})
 	H.providers:set({
 		{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", has_key = true },
@@ -418,6 +420,12 @@ return function(H: any): { [string]: any }
 	end
 	mock.set_write_in_project = function(v: string)
 		H.write_in_project:set(v)
+	end
+	mock.set_permission_mode = function(v: string)
+		H.permission_mode:set(if v == "full" then "full" else "guard")
+	end
+	mock.toggle_sidebar = function()
+		H.sidebar:set(not H.sidebar:peek())
 	end
 	mock.set_model = function(model: string?)
 		edit(function(chat)

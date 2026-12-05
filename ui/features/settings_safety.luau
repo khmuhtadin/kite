@@ -1,95 +1,114 @@
 --!strict
--- Settings pages for safety and looks: per-category checks (ask / first time / off, with a warning for the
--- risky ones) and "show where it will click", Kite's Bin (restore, empty), and appearance (theme, density, text
--- size, effects, shortcut preset). Plain controls; the redesign styles them.
+-- Settings › Permissions (a check per kite-perm category: ask always, ask the first time, or off, with a warning for
+-- the risky ones; showing where an agent will click; Full Access) and Settings › Bin (what agents deleted).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
+local Icons = require("../kit/icons")
 local Toggle = require("../kit/toggle")
+local Segmented = require("../kit/segmented")
+local Toast = require("../kit/toast")
 local H = require("../host")
+local Cat = require("./agent/categories")
+local K = require("./settings_kit")
 
-local C = T.color
+local C, M = T.color, T.motion
 local S = {}
 
-local LABELS: { [string]: string } = {
-	read_outside = "Reading files outside the project",
-	write_in_project = "Writing in the project folder",
-	write_outside = "Writing outside the project",
-	write_config = "Changing agent, git or shell settings",
-	shell = "Running commands",
-	shell_destructive = "Destructive commands (rm -rf, force push…)",
-	send = "Sending messages, posts and emails",
-	pay = "Payments",
-	signin = "Signing in",
-	browse = "Browsing",
-	script = "Running JavaScript in pages",
-}
-
-local function note(text: string, color: any?): any
-	return ui.text { text, color = color or C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 17 }
-end
-
-local function choice(current: string, value: string, label: string, on_pick: () -> ()): any
-	return B.button { label, tone = if current == value then "primary" else "ghost", size = "sm", on_click = on_pick }
-end
+local RISKY = { pay = true, send = true, shell_destructive = true, write_config = true }
 
 local function checkRow(c: { category: string, check: string, warn: boolean }): any
-	local function set(v: string)
-		return function()
-			H.act("set_check", { category = c.category, check = v })
-		end
-	end
+	local info = Cat.info(c.category)
+	local tint = Cat.tint(c.category)
+	local risky = c.warn or RISKY[c.category] == true
 	return ui.column {
-		px = 12,
-		py = 10,
-		gap = 6,
+		px = 16,
+		py = 12,
+		gap = 10,
 		ui.row {
-			gap = 8,
+			gap = 14,
 			items = "center",
-			ui.text { LABELS[c.category] or c.category, weight = 500, grow = 1 },
-			choice(c.check, "always", "Ask", set("always")),
-			choice(c.check, "first_time", "First time", set("first_time")),
-			choice(c.check, "never", "Off", set("never")),
+			K.iconTile(info.icon, if info.tint then tint.ink else nil, if info.tint then tint.wash else nil),
+			ui.column {
+				grow = 1,
+				min_w = 0,
+				gap = 3,
+				ui.text { info.title, weight = 500, text_size = T.type.label.size + 0.5, truncate = true },
+				ui.text { info.note, color = C.text_muted, text_size = T.type.small.size, truncate = true },
+			},
+			Segmented {
+				label = info.title,
+				size = "sm",
+				value = function()
+					return c.check
+				end,
+				options = { { "always", "Ask" }, { "first_time", "First time" }, { "never", "Off" } },
+				on_pick = function(v: any)
+					H.act("set_check", { category = c.category, check = v })
+				end,
+			},
 		},
-		if c.warn and c.check == "never"
-			then note("Off: agents can do this without asking you. Turn it back on unless you are testing.", C.danger)
+		if risky and c.check == "never"
+			then ui.div { pl = 48, K.callout("Off: agents can do this without asking you. Turn it back on unless you are testing.", "danger") }
 			else nil,
 	}
 end
 
-function S.checks(): any
-	return ui.column {
-		gap = 12,
-		ui.text { "Checks", weight = 600, text_size = T.type.label.size },
-		note("What Kite asks you before an agent acts. Any check can be turned off; \"First time\" asks once per site, command or file and remembers your yes."),
+function S.permissions(): any
+	local full = ui.computed(function()
+		return H.permission_mode:get() == "full"
+	end)
+	return K.page(
+		"Permissions",
+		"What Kite asks you before an agent acts. \"First time\" asks once per site, command or file and remembers your yes. Secrets like ~/.ssh always ask.",
+		K.label("Checks"),
+		K.listCard(H.checks, checkRow, function(c: any)
+			return c.category .. ":" .. c.check
+		end),
+		K.label("Clicks"),
+		K.card({
+			K.row {
+				lead = K.iconTile("eye"),
+				title = "Show where it will click",
+				note = "Outline the element and show a picture of it before every click and typing, not only the ones Kite asks about.",
+				control = Toggle {
+					label = "Show where it will click",
+					on = H.show_click_target,
+					on_change = function(on: boolean)
+						H.act("set_show_click_target", on)
+					end,
+				},
+			},
+		}),
+		K.label("Danger zone"),
 		ui.column {
 			rounded = T.radius.lg,
 			border = 1,
-			border_color = C.line_subtle,
-			bg = C.page,
-			ui.each(H.checks, checkRow, {
-				key = function(c: any)
-					return c.category .. ":" .. c.check
-				end,
-			}),
-		},
-		ui.row {
-			gap = 12,
-			items = "center",
-			ui.column {
-				grow = 1,
-				gap = 3,
-				ui.text { "Show where it will click", weight = 500 },
-				note("Outline the element and show a picture of it before every click and typing, not only the ones Kite asks about."),
+			border_color = ui.tween(full, { from = C.line_subtle, to = C.danger_line, duration = M.base, ease = M.ease.out }),
+			bg = ui.tween(full, { from = C.card, to = C.danger_surface, duration = M.base, ease = M.ease.out }),
+			K.row {
+				lead = K.iconTile("bolt", C.danger_text, C.danger_wash),
+				title = "Full Access",
+				note = "Agents act without asking. Meant for testing.",
+				control = Toggle {
+					label = "Full Access",
+					tone = "danger",
+					on = full,
+					on_change = function(on: boolean)
+						H.act("set_permission_mode", if on then "full" else "guard")
+					end,
+				},
 			},
-			Toggle {
-				label = "Show where it will click",
-				on = H.show_click_target,
-				on_change = function(on: boolean)
-					H.act("set_show_click_target", on)
-				end,
+			ui.div {
+				mx = 16,
+				mb = 16,
+				K.callout(
+					"With Full Access on, every agent action runs without your approval: shell commands (rm included), "
+						.. "writes anywhere on this Mac, sending messages and payments. Turn it on only in a folder you can lose.",
+					"danger"
+				),
 			},
-		},
-	}
+		}
+	)
 end
 
 local function age(secs: number): string
@@ -98,19 +117,12 @@ local function age(secs: number): string
 end
 
 local function binRow(item: { id: string, name: string, original: string, deleted_at: number }): any
-	return ui.row {
-		px = 12,
-		py = 9,
-		gap = 10,
-		items = "center",
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			gap = 2,
-			ui.text { item.name, weight = 500, truncate = true },
-			ui.text { item.original .. " · " .. age(item.deleted_at), color = C.text_muted, text_size = T.type.small.size, truncate = true },
-		},
-		B.button { "Restore", tone = "ghost", size = "sm", on_click = function()
+	local left = math.max(0, 30 - math.floor((os.time() - item.deleted_at) / 86400))
+	return K.row {
+		lead = K.iconTile(if string.find(item.name, "%.") then "file" else "folder"),
+		title = item.name,
+		note = item.original .. "  ·  deleted " .. age(item.deleted_at) .. "  ·  " .. left .. " days left",
+		control = B.button { "Restore", size = "sm", icon = "refresh", on_click = function()
 			H.act("bin_restore", item.id)
 		end },
 	}
@@ -118,98 +130,49 @@ end
 
 function S.bin(): any
 	H.act("bin_refresh")
-	return ui.column {
-		gap = 12,
-		ui.row {
-			items = "center",
-			ui.text { "Bin", weight = 600, text_size = T.type.label.size, grow = 1 },
-			B.button { "Empty Bin", tone = "danger", size = "sm", on_click = function()
-				H.act("bin_empty")
-			end },
-		},
-		note("Files agents delete wait here for 30 days, then go for good. A plain rm can be sent here from its approval card."),
+	local confirm = ui.state("bin_confirm", false)
+	return K.page(
+		"Bin",
+		"Files agents delete wait here for 30 days, then go for good. A plain rm can be sent here from its approval card.",
 		ui.show(function()
 			return #H.bin:get() > 0
 		end, function()
 			return ui.column {
-				rounded = T.radius.lg,
-				border = 1,
-				border_color = C.line_subtle,
-				bg = C.page,
-				ui.each(H.bin, binRow, {
-					key = function(i: any)
-						return i.id
-					end,
-				}),
+				gap = 22,
+				K.label("Deleted by agents", ui.show(confirm, function()
+					return ui.row {
+						gap = 6,
+						items = "center",
+						ui.text { "Delete for good?", color = C.danger_text, text_size = T.type.small.size },
+						B.button { "Cancel", tone = "ghost", size = "sm", on_click = function()
+							confirm:set(false)
+						end },
+						B.button { "Empty Bin", tone = "danger", size = "sm", on_click = function()
+							confirm:set(false)
+							H.act("bin_empty")
+							Toast.show("The Bin is empty")
+						end },
+					}
+				end, function()
+					return B.button { "Empty Bin…", tone = "ghost", size = "sm", icon = "trash", on_click = function()
+						confirm:set(true)
+					end }
+				end)),
+				K.listCard(H.bin, binRow, function(i: any)
+					return i.id
+				end),
 			}
 		end, function()
-			return note("The Bin is empty.")
-		end),
-	}
-end
-
-local function appearanceRow(label: string, key: string, options: { { any } }): any
-	return ui.row {
-		gap = 8,
-		items = "center",
-		ui.text { label, weight = 500, grow = 1 },
-		ui.row {
-			gap = 4,
-			ui.each(ui.computed(function()
-				local current = H.appearance:get()[key]
-				local list = {}
-				for _, o in options do
-					table.insert(list, { value = o[1], label = o[2], on = current == o[1] })
-				end
-				return list
-			end), function(o: any)
-				return B.button { o.label, tone = if o.on then "primary" else "ghost", size = "sm", on_click = function()
-					H.act("set_appearance", { [key] = o.value })
-				end }
-			end, {
-				key = function(o: any)
-					return tostring(o.value) .. ":" .. tostring(o.on)
-				end,
-			}),
-		},
-	}
-end
-
-function S.appearance(): any
-	return ui.column {
-		gap = 14,
-		ui.text { "Appearance", weight = 600, text_size = T.type.label.size },
-		appearanceRow("Theme", "theme", { { "auto", "Auto" }, { "light", "Light" }, { "dark", "Dark" } }),
-		appearanceRow("Density", "density", { { "compact", "Compact" }, { "comfortable", "Comfortable" } }),
-		appearanceRow("Text size", "text_size", { { 12, "Small" }, { 13, "Default" }, { 15, "Large" } }),
-		appearanceRow("Dither", "dither", { { true, "On" }, { false, "Off" } }),
-		appearanceRow("Grain", "grain", { { true, "On" }, { false, "Off" } }),
-		ui.row {
-			gap = 8,
-			items = "center",
-			ui.text { "Keyboard shortcuts", weight = 500, grow = 1 },
-			ui.row {
-				gap = 4,
-				ui.each(ui.computed(function()
-					local s = H.shortcuts:get()
-					local list = {}
-					for _, p in s.presets do
-						table.insert(list, { name = p, on = p == s.preset })
-					end
-					return list
-				end), function(p: any)
-					local label = string.upper(string.sub(p.name, 1, 1)) .. string.sub(p.name, 2)
-					return B.button { label, tone = if p.on then "primary" else "ghost", size = "sm", on_click = function()
-						H.act("set_shortcut_preset", p.name)
-					end }
-				end, {
-					key = function(p: any)
-						return p.name .. ":" .. tostring(p.on)
-					end,
-				}),
-			},
-		},
-	}
+			return ui.column {
+				items = "center",
+				gap = 10,
+				py = 48,
+				ui.div { color = C.text_faint, Icons.icon("trash", 28) },
+				ui.text { "The Bin is empty", font = T.font.display, text_size = T.type.title.size + 3 },
+				ui.text { "Nothing an agent deleted in the last 30 days.", color = C.text_muted, text_size = T.type.small.size },
+			}
+		end)
+	)
 end
 
 return S

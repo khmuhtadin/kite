@@ -137,7 +137,22 @@ impl Server {
             let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
             args["url"] = json!(url);
         }
-        self.check(name, args.clone(), chat)?;
+        // Show where it will act: outline the element, and a cropped screenshot for the card.
+        let mut outlined = false;
+        if let (Some(r), true) = (r, matches!(name, "click" | "press" | "type" | "fill" | "select" | "hover")) {
+            if self.approver.preview(chat, &self.action(name, args.clone())) && page.highlight(r).is_ok() {
+                outlined = true;
+                if let Ok(jpeg) = page.capture_around(r, 80.0) {
+                    args["preview"] = json!(base64::engine::general_purpose::STANDARD.encode(jpeg));
+                }
+            }
+        }
+        let checked = self.check_edit(name, args.clone(), chat);
+        if outlined {
+            let _ = page.unhighlight();
+        }
+        // The user may have edited the text to type.
+        let mut args = checked?;
 
         let out = match name {
             "navigate" => format!("{}\n\n{}", page.navigate(s(&args, "url")?)?, page.snapshot()?),
@@ -170,13 +185,21 @@ impl Server {
         Ok(text(out))
     }
 
+    fn action(&self, tool: &str, args: Value) -> kite_perm::Action {
+        kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None }
+    }
+
     /// Ask the Approver before a browser action.
     fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
-        let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
-        if !self.approver.approve(chat, action) {
-            bail!("the user denied {tool}");
+        self.check_edit(tool, args, chat).map(|_| ())
+    }
+
+    /// `check`, returning the args as the user approved them (possibly edited).
+    fn check_edit(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<Value> {
+        match self.approver.approve_edit(chat, self.action(tool, args)) {
+            Some(args) => Ok(args),
+            None => bail!("the user denied {tool}"),
         }
-        Ok(())
     }
 
     /// Claude Code --permission-prompt-tool contract.
@@ -187,8 +210,8 @@ impl Server {
             args: args["input"].clone(),
             project_root: None,
         };
-        if self.approver.approve(chat, action) {
-            json!({"behavior": "allow", "updatedInput": args["input"]})
+        if let Some(input) = self.approver.approve_edit(chat, action) {
+            json!({"behavior": "allow", "updatedInput": input})
         } else {
             json!({"behavior": "deny", "message": "The user denied this in Kite."})
         }

@@ -1,6 +1,7 @@
 //! kite-perm: classify agent actions and decide allow / ask / deny. See INTERFACES.md.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +49,13 @@ pub enum Mode {
 #[serde(rename_all = "snake_case")]
 pub enum Scope { Once, Session, Project }
 
+/// The user's per-category setting (Settings > Checks). No entry: the defaults below.
+/// Always: ask (remembered rules still apply). FirstTime: ask once per subject, then the answer is
+/// kept, even for categories that are otherwise never remembered. Never: the check is off (allow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check { Always, FirstTime, Never }
+
 /// What the approval UI shows: a headline and exact values (path, command, amount, ...).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
@@ -74,11 +82,13 @@ pub struct Policy {
     /// Session-scoped rules, never saved.
     #[serde(skip)]
     pub session: Vec<Rule>,
+    /// Per-category checks the user set; they win over `write_in_project` and the defaults.
+    pub checks: HashMap<Category, Check>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { mode: Mode::Guard, write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new() }
+        Policy { mode: Mode::Guard, write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new(), checks: HashMap::new() }
     }
 }
 
@@ -105,7 +115,11 @@ impl Policy {
         if c == Category::Read || self.mode == Mode::Full {
             return (c, Decision::Allow);
         }
-        if Policy::rememberable(a) {
+        let check = self.checks.get(&c).copied();
+        if check == Some(Check::Never) {
+            return (c, Decision::Allow);
+        }
+        if self.keeps(a, c) {
             let s = subject(a, c);
             let rule = self.session.iter().chain(self.rules.iter()).find(|r| r.category == c && r.subject == s);
             if let Some(r) = rule {
@@ -113,6 +127,7 @@ impl Policy {
             }
         }
         let d = match c {
+            _ if check.is_some() => Decision::Ask,
             Category::WriteInProject => self.write_in_project,
             Category::Browse => Decision::Allow,
             _ => Decision::Ask,
@@ -134,12 +149,25 @@ impl Policy {
         ok && !subject(a, c).is_empty()
     }
 
-    /// Remember the user's answer. Once remembers nothing; neither does anything not `rememberable`.
+    /// Whether answers for this action are kept: `rememberable`, or its category is set to FirstTime.
+    fn keeps(&self, a: &Action, c: Category) -> bool {
+        Policy::rememberable(a) || (self.checks.get(&c) == Some(&Check::FirstTime) && !subject(a, c).is_empty())
+    }
+
+    /// The scope an answer is kept for: what the user picked, or Project for an allow in a FirstTime category.
+    pub fn answer_scope(&self, a: &Action, allow: bool, picked: Scope) -> Scope {
+        match self.checks.get(&classify(a)) {
+            Some(Check::FirstTime) if allow && picked == Scope::Once => Scope::Project,
+            _ => picked,
+        }
+    }
+
+    /// Remember the user's answer. Once remembers nothing; neither does anything not kept (`keeps`).
     pub fn remember(&mut self, a: &Action, allow: bool, scope: Scope) {
-        if !Policy::rememberable(a) {
+        let c = classify(a);
+        if !self.keeps(a, c) {
             return;
         }
-        let c = classify(a);
         let rule = Rule { category: c, subject: subject(a, c), allow };
         let list = match scope {
             Scope::Once => return,
@@ -213,7 +241,7 @@ pub fn classify(a: &Action) -> Category {
         "execute" => classify_shell(&a.args, root),
         // Kite's own tools
         "read_file" | "list" | "grep" => classify_read(&a.args, root),
-        "write_file" | "edit_file" => classify_write(&a.args, root),
+        "write_file" | "edit_file" | "delete_file" => classify_write(&a.args, root),
         "bash" => classify_shell(&a.args, root),
         "send" | "upload" => Category::Send,
         "pay" => Category::Pay,

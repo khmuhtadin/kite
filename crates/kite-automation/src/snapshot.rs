@@ -1,6 +1,6 @@
 //! Accessibility.getFullAXTree -> compact indented text with refs.
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 pub const MAX_SNAPSHOT: usize = 40_000;
@@ -13,13 +13,17 @@ const TRANSPARENT: &[&str] = &[
     "DescriptionListTerm", "group", "Unknown", "LabelText", "MenuListPopup",
 ];
 
+/// What a password field's value shows as: never its text, never its length.
+pub const PASSWORD_MASK: &str = "••••";
+
 /// Render the AX tree. Refs are `e<backendDOMNodeId>`, so they stay valid
-/// for as long as the DOM node lives, across snapshots.
-pub fn render(nodes: &[Value]) -> String {
+/// for as long as the DOM node lives, across snapshots. `passwords`: the backend ids of password inputs; their
+/// value shows as `password: ••••` (so does any value Chrome already masks with bullets).
+pub fn render(nodes: &[Value], passwords: &HashSet<i64>) -> String {
     let by_id: HashMap<&str, &Value> = nodes.iter().filter_map(|n| Some((n["nodeId"].as_str()?, n))).collect();
     let mut out = String::new();
     if let Some(root) = nodes.first() {
-        walk(root, &by_id, 0, "", &mut out);
+        walk(root, &by_id, passwords, 0, "", &mut out);
     }
     if out.len() > MAX_SNAPSHOT {
         let mut cut = MAX_SNAPSHOT;
@@ -32,7 +36,7 @@ pub fn render(nodes: &[Value]) -> String {
     out
 }
 
-fn walk(n: &Value, by_id: &HashMap<&str, &Value>, depth: usize, parent_name: &str, out: &mut String) {
+fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, depth: usize, parent_name: &str, out: &mut String) {
     let role = n["role"]["value"].as_str().unwrap_or("");
     let name = n["name"]["value"].as_str().unwrap_or("").trim();
     let ignored = n["ignored"].as_bool().unwrap_or(false);
@@ -49,7 +53,7 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, depth: usize, parent_name: &st
     }
     if ignored || (TRANSPARENT.contains(&role) && name.is_empty()) || role.is_empty() {
         for c in children() {
-            walk(c, by_id, depth, parent_name, out);
+            walk(c, by_id, passwords, depth, parent_name, out);
         }
         return;
     }
@@ -65,7 +69,11 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, depth: usize, parent_name: &st
         Value::Number(x) => x.to_string(),
         _ => String::new(),
     };
-    if !value.is_empty() && value != name {
+    let password = n["backendDOMNodeId"].as_i64().is_some_and(|id| passwords.contains(&id))
+        || (!value.is_empty() && value.chars().all(|c| c == '•'));
+    if password {
+        let _ = write!(out, " password: {}", if value.is_empty() { "(empty)" } else { PASSWORD_MASK });
+    } else if !value.is_empty() && value != name {
         let _ = write!(out, " value=\"{}\"", clip(&value, 200));
     }
     for p in n["properties"].as_array().into_iter().flatten() {
@@ -87,8 +95,12 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, depth: usize, parent_name: &st
         let _ = write!(out, " [ref=e{id}]");
     }
     out.push('\n');
+    // A password field's inner text is its (masked) value: left out.
+    if password {
+        return;
+    }
     for c in children() {
-        walk(c, by_id, depth + 1, &format!("{name} {value}"), out);
+        walk(c, by_id, passwords, depth + 1, &format!("{name} {value}"), out);
     }
 }
 

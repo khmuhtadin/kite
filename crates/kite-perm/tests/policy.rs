@@ -494,3 +494,30 @@ fn memory_and_history_search_are_reads() {
         assert_eq!(p.decide(&from("Claude Code", tool, json!({"query": "seat"}))), (Category::Read, Decision::Allow), "{tool}");
     }
 }
+
+#[test]
+fn autofill_asks_per_site_for_the_session_and_shows_only_site_and_username() {
+    let a = act("mcp__kite__autofill", json!({"url": "https://mail.a.com/login?x=1", "ref": "e4", "username": "ann@a.com"}));
+    let mut p = Policy::default();
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Ask));
+    assert!(Policy::rememberable(&a));
+    let card = describe(&a);
+    assert_eq!(card.headline, "Fill your saved login");
+    assert_eq!(
+        card.rows,
+        vec![
+            ("Agent".to_string(), "claude".to_string()),
+            ("Site".to_string(), "https://mail.a.com".to_string()),
+            ("Username".to_string(), "ann@a.com".to_string()),
+        ]
+    );
+    // "Remember for the project" is kept for the session only, and only for that site.
+    p.remember(&a, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Allow));
+    let other = act("autofill", json!({"url": "https://evil.com/", "username": "ann@a.com"}));
+    assert_eq!(p.decide(&other), (Category::Signin, Decision::Ask));
+    let path = tmp_file("autofill");
+    p.save(&path).unwrap();
+    assert_eq!(Policy::load(&path).unwrap().decide(&a), (Category::Signin, Decision::Ask));
+}

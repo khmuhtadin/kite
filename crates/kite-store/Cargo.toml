@@ -9,3 +9,4 @@ serde_json.workspace = true
 anyhow.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tempfile = "3.27.0"
+ring = "0.17"

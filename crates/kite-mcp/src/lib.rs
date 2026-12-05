@@ -53,6 +53,16 @@ pub trait Browser: Send + Sync {
     fn save_boost(&self, _host: &str, _css: &str, _js: &str) -> anyhow::Result<()> {
         bail!("this browser has no boosts")
     }
+    /// Fill the user's saved login for the tab's site into its login form (the one around ref `within`), after the
+    /// Approver allowed `autofill`. Returns what the agent is told: never the username or the password.
+    fn autofill(&self, _tab: TabId, _within: Option<&str>) -> anyhow::Result<String> {
+        bail!("this browser has no saved logins")
+    }
+    /// `text` (a tool's output about the tab) with the saved passwords of the tab's site masked. Every page tool's
+    /// output goes through it before the agent gets it.
+    fn scrub(&self, _tab: TabId, text: String) -> String {
+        text
+    }
 }
 
 /// Blocks until the user answers. `chat` is the Kite chat the calling agent belongs to (`?chat=<id>` on
@@ -101,6 +111,7 @@ pub fn config_path() -> PathBuf {
 const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot` for the current tab). \
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
+To sign in, use `autofill` (the user's saved login, typed in for you); never ask the user for a password. \
 `memory_search` searches what Kite remembers about the user (Markdown files: preferences, people, projects, sites, what was done on which day): \
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \

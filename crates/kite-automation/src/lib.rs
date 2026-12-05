@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 mod click_preview;
 mod keys;
+pub mod login;
 pub mod net;
 pub mod readable;
 pub mod snapshot;
@@ -84,14 +85,28 @@ impl<'a> Page<'a> {
         }
         let nodes = tree["nodes"].as_array().context("no AX nodes")?;
         let url = self.js("location.href")?;
-        Ok(format!("url: {}\n{}", url.as_str().unwrap_or(""), snapshot::render(nodes)))
+        let passwords = self.password_inputs()?;
+        Ok(format!("url: {}\n{}", url.as_str().unwrap_or(""), snapshot::render(nodes, &passwords)))
+    }
+
+    /// Backend node ids of the document's password inputs (their values are never shown).
+    fn password_inputs(&self) -> anyhow::Result<HashSet<i64>> {
+        let doc = self.cdp.send("DOM.getDocument", json!({"depth": 0}))?;
+        let root = doc["root"]["nodeId"].as_i64().context("no document node")?;
+        let found = self.cdp.send("DOM.querySelectorAll", json!({"nodeId": root, "selector": "input[type=password]"}))?;
+        let mut out = HashSet::new();
+        for id in found["nodeIds"].as_array().into_iter().flatten() {
+            let node = self.cdp.send("DOM.describeNode", json!({"nodeId": id}))?;
+            out.insert(node["node"]["backendNodeId"].as_i64().context("no backend node id")?);
+        }
+        Ok(out)
     }
 
     /// Accessible name of a ref ("Place order"), or of the focused element when `r` is None.
     /// Used to describe actions for permission checks.
     pub fn label(&self, r: Option<&str>) -> anyhow::Result<String> {
         let Some(r) = r else {
-            let v = self.js("(e => e ? (e.getAttribute('aria-label') || e.innerText || e.value || '') : '')(document.activeElement)")?;
+            let v = self.js("(e => e ? (e.getAttribute('aria-label') || e.innerText || (e.type === 'password' ? '' : e.value) || '') : '')(document.activeElement)")?;
             return Ok(snapshot::clip(v.as_str().unwrap_or("").trim(), 100));
         };
         let t = self.cdp.send("Accessibility.getPartialAXTree", json!({"backendNodeId": parse_ref(r)?, "fetchRelatives": false}))?;
@@ -403,7 +418,8 @@ impl<'a> Page<'a> {
     }
 
     fn value_note(&self, id: i64) -> String {
-        match self.call_on(id, "function(){ return 'value' in this ? this.value : this.textContent }", json!(null)) {
+        let f = "function(){ return this.type === 'password' ? '••••' : 'value' in this ? this.value : this.textContent }";
+        match self.call_on(id, f, json!(null)) {
             Ok(Value::String(v)) => format!(", value now {:?}", snapshot::clip(&v, 100)),
             _ => String::new(),
         }

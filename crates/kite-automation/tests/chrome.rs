@@ -214,3 +214,77 @@ fn selection_popup_calls_its_binding() {
     page.navigate(&fixture("article.html")).unwrap();
     page.install_selection_popup().unwrap();
 }
+
+/// Serve one HTML file over http on 127.0.0.1 (a login needs a real origin; file:// has none). Returns the origin.
+fn serve(name: &str) -> String {
+    use std::io::{Read, Write};
+    let html = std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
+            let _ = s.write_all(&html);
+        }
+    });
+    origin
+}
+
+#[test]
+fn login_fill_watch_and_redaction() {
+    let Some(bin) = Chrome::binary() else {
+        eprintln!("SKIP: chrome-headless-shell not found (set KITE_CHROME)");
+        return;
+    };
+    let origin = serve("login.html");
+    let chrome = Chrome::launch(&bin).unwrap();
+    let (_, ws) = chrome.new_tab(&format!("{origin}/login")).unwrap();
+    let cdp = WsCdp::connect(&ws).unwrap();
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Log in".into()), ..Default::default() }).unwrap();
+    page.install_login_watch().unwrap();
+    assert_eq!(page.eval("typeof kiteLogin").unwrap(), "undefined", "page scripts don't see the binding");
+    page.eval("1").unwrap();
+    let payloads = |cdp: &WsCdp| -> Vec<serde_json::Value> {
+        cdp.take_events()
+            .into_iter()
+            .filter(|e| e["method"] == "Runtime.bindingCalled" && e["params"]["name"] == "kiteLogin")
+            .map(|e| serde_json::from_str(e["params"]["payload"].as_str().unwrap()).unwrap())
+            .collect()
+    };
+    assert_eq!(payloads(&cdp), vec![serde_json::json!({"kind": "form", "present": true})]);
+
+    // Another origin is refused and nothing is typed.
+    assert!(page.fill_login("https://evil.example", None, "ann@example.com", "hunter2-secret").is_err());
+    assert_eq!(page.eval("document.getElementById('pw').value").unwrap(), "");
+
+    page.fill_login(&origin, None, "ann@example.com", "hunter2-secret").unwrap();
+    assert_eq!(page.eval("document.getElementById('user').value").unwrap(), "ann@example.com");
+    assert_eq!(page.eval("document.getElementById('pw').value").unwrap(), "hunter2-secret");
+    // Filling again replaces, never appends.
+    page.fill_login(&origin, None, "ann@example.com", "hunter2-secret").unwrap();
+    assert_eq!(page.eval("document.getElementById('pw').value").unwrap(), "hunter2-secret");
+
+    let snap = page.snapshot().unwrap();
+    println!("{snap}");
+    assert!(snap.contains("textbox \"Password\" password: •••• "), "{snap}");
+    assert!(snap.contains("textbox \"PIN\" password: •••• [ref="), "shadow DOM password too: {snap}");
+    assert!(!snap.contains("hunter2") && !snap.contains("shadow-pin") && !snap.contains("•••••"), "{snap}");
+    assert!(snap.contains("value=\"ann@example.com\""));
+
+    // Typing into a password field reports no value; neither does the focused field's label.
+    let pw = find(&snap, "textbox", "Password");
+    let out = page.type_text(&pw, "!").unwrap();
+    assert!(!out.contains("hunter2"), "{out}");
+    page.eval("document.getElementById('pw').setAttribute('aria-label', '')").unwrap();
+    assert!(!page.label(None).unwrap().contains("hunter2"));
+
+    // A real click on the submit button reports the login for saving.
+    payloads(&cdp);
+    page.click(&find(&snap, "button", "Log in")).unwrap();
+    page.eval("1").unwrap();
+    let got = payloads(&cdp);
+    assert!(got.contains(&serde_json::json!({"kind": "submit", "username": "ann@example.com", "password": "hunter2-secret!"})), "{got:?}");
+}

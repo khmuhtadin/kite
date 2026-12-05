@@ -2260,6 +2260,7 @@ name = "kite-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ring",
  "rusqlite",
  "serde_json",
  "tempfile",

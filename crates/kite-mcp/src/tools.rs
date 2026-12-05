@@ -66,6 +66,8 @@ fn browser_tools() -> Value {
             }), &[], true),
         tool("eval", "Run a JavaScript expression in the page and return its JSON value. Promises are awaited. Prefer the other tools for clicking and typing: they use real input events.",
             json!({"expression": {"type": "string"}}), &["expression"], false),
+        tool("autofill", "Fill the user's saved login (Kite's password vault) for the tab's site into the page's login form: the username and password fields get typed in. You never see the username or the password, and the user approves. Then submit the form as usual (click its button). Fails when nothing is saved for the site.",
+            json!({"ref": {"type": "string", "description": "Optional: a field or button of the login form, when the page has more than one form."}}), &[], false),
         tool("text", "Readable text of the page: title, url and visible text. Cheaper than snapshot when you only need to read.", json!({}), &[], true),
         tool("screenshot", "PNG screenshot of the visible part of the page. Use only when visual layout or images matter; snapshot and text are cheaper.", json!({}), &[], true),
         tool("back", "Go back in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
@@ -202,7 +204,8 @@ impl Server {
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
             let changed = page.navigate(s(&args, "url")?)?;
-            return Ok(text(format!("opened tab {tab} (profile {profile})\n{changed}\n\n{}", page.snapshot()?)));
+            let out = format!("opened tab {tab} (profile {profile})\n{changed}\n\n{}", page.snapshot()?);
+            return Ok(text(self.browser.scrub(tab, out)));
         }
 
         let tab = self.tab(&args)?;
@@ -243,7 +246,12 @@ impl Server {
         // The user may have edited the text to type.
         let mut args = checked?;
 
-        let out = match name {
+        if name == "screenshot" {
+            let png = base64::engine::general_purpose::STANDARD.encode(page.screenshot()?);
+            return Ok(json!([{"type": "image", "data": png, "mimeType": "image/png"}]));
+        }
+        // Errors can carry page text too (a thrown value in `eval`): both go through `scrub`.
+        let run = || -> anyhow::Result<String> { Ok(match name {
             "navigate" => format!("{}\n\n{}", page.navigate(s(&args, "url")?)?, page.snapshot()?),
             "snapshot" => page.snapshot()?,
             "click" => page.click(s(&args, "ref")?)?,
@@ -260,10 +268,7 @@ impl Server {
             }
             "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
             "text" => page.text()?,
-            "screenshot" => {
-                let png = base64::engine::general_purpose::STANDARD.encode(page.screenshot()?);
-                return Ok(json!([{"type": "image", "data": png, "mimeType": "image/png"}]));
-            }
+            "autofill" => self.browser.autofill(tab, r)?,
             "back" => page.back()?,
             "forward" => page.forward()?,
             "close" => {
@@ -271,8 +276,9 @@ impl Server {
                 format!("closed tab {tab}")
             }
             _ => unreachable!(),
-        };
-        Ok(text(out))
+        }) };
+        let out = run().map_err(|e| anyhow::anyhow!("{}", self.browser.scrub(tab, format!("{e:#}"))))?;
+        Ok(text(self.browser.scrub(tab, out)))
     }
 
     fn action(&self, tool: &str, args: Value) -> kite_perm::Action {

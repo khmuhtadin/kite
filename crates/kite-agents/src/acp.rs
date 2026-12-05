@@ -98,12 +98,22 @@ impl Session for AcpSession {
     }
 
     fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()> {
-        let (id, method, p) = self
+        self.respond_edited(permission_id, allow, None)
+    }
+
+    /// Only fs/write_text_file takes edits: its `content`.
+    fn respond_edited(&mut self, permission_id: &str, allow: bool, input: Option<Value>) -> anyhow::Result<()> {
+        let (id, method, mut p) = self
             .pending
             .lock()
             .unwrap()
             .remove(permission_id)
             .ok_or_else(|| anyhow::anyhow!("no pending permission {permission_id}"))?;
+        if let (Some(content), "fs/write_text_file") = (input.as_ref().map(|i| i["content"].clone()), method.as_str()) {
+            if content.is_string() {
+                p["content"] = content;
+            }
+        }
         let reply = if method == "session/request_permission" {
             Ok(json!({"outcome": pick_option(&p["options"], allow)}))
         } else if !allow {

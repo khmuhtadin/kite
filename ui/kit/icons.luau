@@ -49,6 +49,7 @@ local PATHS = {
 	unlock = svg('<rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.7-1.5"/>'),
 	-- Kite's mark: the kite and its tail.
 	kite = svg('<path d="M12 2.5l6.5 7-6.5 7-6.5-7z"/><path d="M12 2.5v14M5.5 9.5h13"/><path d="M12 16.5c-1 2 1 2.5 0 4.5"/>'),
+	mic = svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
 	sparkle = svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'),
 }
 

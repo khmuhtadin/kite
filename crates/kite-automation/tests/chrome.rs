@@ -125,3 +125,18 @@ fn navigation_back_forward_wait() {
     assert!(page.wait(&Wait { text: Some("never there".into()), ms: Some(300), ..Default::default() }).is_err());
     assert!(page.navigate("http://127.0.0.1:1/").is_err());
 }
+
+#[test]
+fn highlight_and_capture_target() {
+    let Some((_chrome, cdp)) = setup("form.html") else { return };
+    let page = Page::new(&cdp);
+    let button = find(&page.snapshot().unwrap(), "button", "Create account");
+    page.highlight(&button).unwrap();
+    assert_eq!(page.eval("!!document.getElementById('__kite_target')").unwrap(), serde_json::json!(true));
+    let jpeg = page.capture_around(&button, 80.0).unwrap();
+    assert_eq!(&jpeg[..2], &[0xff, 0xd8], "a JPEG");
+    page.unhighlight().unwrap();
+    assert_eq!(page.eval("!!document.getElementById('__kite_target')").unwrap(), serde_json::json!(false));
+    // The outline never takes the click.
+    assert!(page.click(&button).unwrap().contains("Submitted"));
+}

@@ -34,6 +34,11 @@ impl kite_agents::sessions::Hooks for Hooks {
     fn approve(&self, chat: i64, action: kite_perm::Action) -> bool {
         approvals::check(Some(chat), action)
     }
+    fn approve_edited(&self, chat: i64, action: kite_perm::Action) -> (bool, Option<serde_json::Value>) {
+        let editable = crate::approval_edits::event_supports_edits(&action);
+        let args = approvals::check_edit(Some(chat), action, editable);
+        (args.is_some(), args.filter(|_| editable))
+    }
     fn event(&self, chat: i64, event: Option<Event>) {
         deliver(chat, event);
     }
@@ -217,7 +222,8 @@ pub fn invoke(name: &str, arg: &Value) {
         "stop_agent" => stop_agent(),
         "answer_approval" => {
             if let Some(id) = s(&arg["id"]) {
-                approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str());
+                let to_bin = arg["to_bin"].as_bool().unwrap_or(false);
+                approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str(), &arg["edits"], to_bin);
                 publish();
             }
         }
@@ -648,6 +654,11 @@ pub fn set_shared(key: &str, value: Json) {
 /// A shared key's value (main thread), e.g. `kite.agents`; null when unset.
 pub fn get_shared(key: &str) -> Json {
     with(|st| serde_json::from_str(&st.host.shared(key, Value::Nil).signal().get().to_json()).unwrap_or(Json::Null)).unwrap_or(Json::Null)
+}
+
+/// Register (or with None, drop) an image the UI shows as `host:<name>` (main thread).
+pub fn set_image(name: &str, image: Option<std::sync::Arc<zgx::image::ImageData>>) {
+    with(|st| st.host.image(name, image));
 }
 
 /// `kite.notice`: a toast. `value`: { text, kind }; each gets a new id.

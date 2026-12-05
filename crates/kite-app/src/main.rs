@@ -1,20 +1,29 @@
 //! Kite: a light AI browser. One process: CEF (Chrome runtime) for pages,
 //! zgx + Luau (`ui/`) for the shell. See PLAN.md.
 mod agent_runner;
+mod appearance;
+mod approval_edits;
 mod approvals;
+mod bin_ui;
 mod browser_api;
 mod cdp;
 mod control;
+mod click_preview;
+mod cookies_import;
 mod debug;
+mod dictation;
 mod engine;
 mod external;
+mod import_more;
 mod library;
 mod mac_app;
 mod main_thread;
 mod mcp_host;
 mod orchestra;
 mod projects;
+mod prefs;
 mod providers;
+mod safety;
 mod store_glue;
 mod tabs;
 
@@ -115,6 +124,7 @@ fn main() {
 
             actions(&host);
             agent_runner::install(&host);
+            safety::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

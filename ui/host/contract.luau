@@ -74,9 +74,15 @@ export type Approval = {
 	id: string,
 	category: string,  -- kite-perm Category in snake_case: read, read_outside, write_in_project, write_outside, write_config, shell, shell_destructive, send, pay, signin, browse, script
 	headline: string,
-	rows: { { label: string, value: string } },
+	rows: { ApprovalRow },
 	rememberable: boolean, -- kite-perm Policy::rememberable: false for shell_destructive, send, pay, write_config, sensitive files
+	preview: string?,  -- "host:preview_<id>": a cropped screenshot with the target element outlined (browser actions)
+	target: string?,   -- the target element's label, shown with the preview
+	bin: boolean?,     -- a plain `rm` that can go to Kite's Bin instead: answer with `to_bin = true`
 }
+-- `key` set: the user may edit `value` before allowing; send it back in `answer_approval`'s `edits[key]`.
+-- Only where Kite can hand the edit to the agent (Claude, Kite's browser tools, OpenAI providers, ACP file writes).
+export type ApprovalRow = { label: string, value: string, key: string? }
 
 -- `kite.chats`: { { id: number, title: string, agent: string, updated: number } }, newest first.
 -- `kite.panel`: boolean, whether the agent side panel is open.
@@ -126,6 +132,33 @@ export type Suggestion = { title: string, url: string, kind: string } -- kind: "
 --   connect_external     arg: { agent: "claude-code" | "codex" } one click "Use Kite with Claude Code / Codex";
 --                        ends with a `kite.notice` and a new `kite.external`
 --   disconnect_external  arg: { agent: "claude-code" | "codex" }
+-- ── Safety, import, dictation, appearance (added before implementation) ────────────────────────────────────────
+-- answer_approval also takes `edits: { [string]: string }?` (row key -> new value) and `to_bin: boolean?`.
+-- import_browser `from` also: "safari" (needs Full Disk Access; the notice explains), "firefox", "zen", "dia",
+--   "comet", "helium", "vivaldi", "opera", "edge". `kite.browsers` entries gain `cookies: boolean` (Chromium family).
+-- `kite.checks`: { { category: string, check: string, warn: boolean } } per kite-perm category (not read):
+--   check "always" (ask) | "first_time" (ask once per site/command/path, then keep the allow) | "never" (check off),
+--   what applies now. warn: turning it off is risky (pay, shell_destructive, write_config): show a warning.
+-- `kite.bin`: { { id: string, name: string, original: string, deleted_at: number } } newest first: what agents
+--   deleted (Kite's delete tool, or an `rm` moved to the Bin), kept 30 days.
+-- `kite.show_click_target`: boolean, outline the element and show a preview before every click/type (not only asked ones).
+-- `kite.appearance`: { theme: "auto" | "light" | "dark", density: "compact" | "comfortable", text_size: number (11-18),
+--   dither: boolean, grain: boolean }
+-- `kite.shortcuts`: { preset: string, presets: { string }, keys: { [string]: string } } command id -> key ("cmd+shift+e").
+-- `kite.dictation`: { state: "idle" | "listening" | "error", text: string, final: boolean, error: string? } on-device
+--   speech to text; `text` grows while listening; final = true once after stop, with the whole text.
+-- Actions:
+--   set_check              arg: { category: string, check: "always" | "first_time" | "never" }
+--   set_appearance         arg: any subset of `kite.appearance`
+--   set_shortcut_preset    arg: "kite" | "arc" | "chrome" | "safari"
+--   set_show_click_target  arg: boolean
+--   bin_refresh            no arg (republish `kite.bin`, e.g. when Settings opens the Bin)
+--   bin_restore            arg: string (bin id); a notice tells where it went back
+--   bin_empty              no arg
+--   import_cookies         arg: { from: string } a Chromium-family id; macOS asks once for its Keychain password
+--   dictation_start, dictation_stop   no arg (push to talk)
+export type BinItem = { id: string, name: string, original: string, deleted_at: number }
+export type CheckSetting = { category: string, check: string, warn: boolean }
 
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
@@ -185,4 +218,8 @@ export type RunningChat = {
 	status: string,           -- "working" | "waiting"
 	pending_approval: boolean, -- open the chat to answer it
 }
+for _, name in { "set_check", "set_appearance", "set_shortcut_preset", "set_show_click_target", "bin_refresh",
+	"bin_restore", "bin_empty", "import_cookies", "dictation_start", "dictation_stop" } do
+	table.insert(M.actions, name)
+end
 return M

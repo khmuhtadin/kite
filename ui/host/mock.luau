@@ -85,7 +85,11 @@ return function(H: any): { [string]: any }
 	})
 	H.mcp:set({ port = 47615, running = true })
 	H.write_in_project:set("allow")
-	H.browsers:set({ { id = "chrome", name = "Chrome" }, { id = "arc", name = "Arc" }, { id = "aside", name = "Aside" } })
+	H.browsers:set({
+		{ id = "chrome", name = "Chrome", cookies = true }, { id = "arc", name = "Arc", cookies = true },
+		{ id = "aside", name = "Aside", cookies = true }, { id = "safari", name = "Safari", cookies = false },
+		{ id = "firefox", name = "Firefox", cookies = false },
+	})
 
 	local REPORT = table.concat({
 		"Here's the summary of **Q3-report.pdf** (14 pages):",
@@ -167,15 +171,18 @@ return function(H: any): { [string]: any }
 		write_outside = { id = "a-wo", category = "write_outside", headline = "Write outside the project folder", rememberable = true,
 			rows = { { label = "File", value = "~/.zshrc" }, { label = "Change", value = "+1 line: export PATH=\"$HOME/.bun/bin:$PATH\"" } } },
 		shell = { id = "a-sh", category = "shell", headline = "Run a command", rememberable = true,
-			rows = { { label = "Command", value = "npm install --save-dev vitest" }, { label = "In", value = "~/Projects/web" } } },
+			rows = { { label = "Command", value = "npm install --save-dev vitest", key = "command" }, { label = "In", value = "~/Projects/web" } } },
 		shell_destructive = { id = "a-shd", category = "shell_destructive", headline = "Run a destructive command", rememberable = false,
-			rows = { { label = "Command", value = "rm -rf ~/Downloads/old-builds" }, { label = "In", value = "~/Downloads" } } },
+			bin = true, rows = { { label = "Command", value = "rm -rf old-builds", key = "command" }, { label = "In", value = "~/Downloads" } } },
 		send = { id = "a-send", category = "send", headline = "Send an email", rememberable = false,
 			rows = { { label = "To", value = "maya@studio.co" }, { label = "Subject", value = "Re: Offsite in April" }, { label = "From", value = "Gmail · me@hey.com" } } },
 		pay = { id = "a-pay", category = "pay", headline = "Pay on amazon.com", rememberable = false,
 			rows = { { label = "Amount", value = "$48.20" }, { label = "Merchant", value = "Amazon.com" }, { label = "Card", value = "Visa ···· 4242" } } },
 		signin = { id = "a-signin", category = "signin", headline = "Sign in to github.com", rememberable = true,
 			rows = { { label = "Site", value = "github.com" }, { label = "Account", value = "me@hey.com" } } },
+		click = { id = "a-click", category = "send", headline = "Send", rememberable = false, target = "Post reply",
+			rows = { { label = "URL", value = "https://x.com/home" }, { label = "Element", value = "Post reply" },
+				{ label = "Text", value = "Congrats on the launch!", key = "text" } } },
 		browse = { id = "a-browse", category = "browse", headline = "Open a page in a new tab", rememberable = true,
 			rows = { { label = "URL", value = "https://www.lufthansa.com/de/en/flight-search" } } },
 	}
@@ -438,6 +445,99 @@ return function(H: any): { [string]: any }
 			notices += 1
 			H.notice:set({ id = notices, text = "Imported 214 bookmarks and 8,412 history entries from " .. arg.from, kind = "success" })
 		end)
+	end
+
+	-- ── Safety, Bin, appearance, dictation ──────────────────────────────────────────────────────────────────────
+	local CHECKS = { "read_outside", "write_in_project", "write_outside", "write_config", "shell", "shell_destructive",
+		"send", "pay", "signin", "browse", "script" }
+	local checks = {}
+	for _, c in CHECKS do
+		table.insert(checks, {
+			category = c,
+			check = if c == "browse" or c == "write_in_project" then "never" else "always",
+			warn = c == "pay" or c == "shell_destructive" or c == "write_config",
+		})
+	end
+	H.checks:set(checks)
+	mock.set_check = function(arg: { category: string, check: string })
+		H.checks:update(function(list)
+			for _, c in list do
+				if c.category == arg.category then
+					c.check = arg.check
+				end
+			end
+		end)
+	end
+	H.bin:set({
+		{ id = "2026-12-04/1796400000-0-old-builds", name = "old-builds", original = "~/Downloads/old-builds", deleted_at = now - 3600 },
+		{ id = "2026-11-20/1795200000-1-draft.md", name = "draft.md", original = "~/Projects/notes/draft.md", deleted_at = now - 15 * 86400 },
+	})
+	mock.bin_refresh = function() end
+	mock.bin_restore = function(id: string)
+		H.bin:update(function(list)
+			for i, item in list do
+				if item.id == id then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+	end
+	mock.bin_empty = function()
+		H.bin:set({})
+	end
+	mock.set_show_click_target = function(on: boolean)
+		H.show_click_target:set(on)
+	end
+	mock.set_appearance = function(arg: { [string]: any })
+		H.appearance:update(function(a)
+			for k, v in arg do
+				a[k] = v
+			end
+		end)
+	end
+	local PRESETS = { "kite", "arc", "chrome", "safari" }
+	local function presetKeys(p: string): { [string]: string }
+		local keys = { new_tab = "cmd+t", close_tab = "cmd+w", focus_omnibox = "cmd+l", reload = "cmd+r", back = "cmd+[",
+			forward = "cmd+]", toggle_panel = "cmd+e", new_chat = "cmd+shift+e", toggle_sidebar = "cmd+s" }
+		if p ~= "kite" then
+			keys.toggle_panel = "cmd+shift+a"
+		end
+		if p == "arc" then
+			keys.new_chat = "cmd+option+n"
+		elseif p == "chrome" then
+			keys.toggle_sidebar = "cmd+option+s"
+		elseif p == "safari" then
+			keys.toggle_sidebar = "cmd+shift+l"
+		end
+		return keys
+	end
+	H.shortcuts:set({ preset = "kite", presets = PRESETS, keys = presetKeys("kite") })
+	mock.set_shortcut_preset = function(p: string)
+		H.shortcuts:set({ preset = p, presets = PRESETS, keys = presetKeys(p) })
+	end
+	mock.import_cookies = function(arg: { from: string })
+		ui.after(600, function()
+			notices += 1
+			H.notice:set({ id = notices, text = "Imported 1,284 cookies from " .. arg.from .. ": sites stay signed in", kind = "success" })
+		end)
+	end
+	local SPOKEN = "Find me a window seat on the Friday flight to Lisbon"
+	local stopListening: (() -> ())? = nil
+	mock.dictation_start = function()
+		local at = 0
+		H.dictation:set({ state = "listening", text = "", final = false, error = nil })
+		stopListening = ui.every(120, function()
+			at = math.min(#SPOKEN, at + 6)
+			H.dictation:set({ state = "listening", text = string.sub(SPOKEN, 1, at), final = false, error = nil })
+		end)
+	end
+	mock.dictation_stop = function()
+		if stopListening then
+			stopListening()
+			stopListening = nil
+		end
+		H.dictation:set({ state = "idle", text = SPOKEN, final = true, error = nil })
 	end
 
 	-- ── Omnibox suggestions ─────────────────────────────────────────────────────────────────────────────────────

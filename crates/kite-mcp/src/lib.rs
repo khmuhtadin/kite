@@ -36,6 +36,15 @@ pub trait Browser: Send + Sync {
 /// (`kite mcp`), which has no project.
 pub trait Approver: Send + Sync {
     fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool;
+    /// Like `approve`, returning the args to run with (the user may have edited them). None: denied.
+    fn approve_edit(&self, chat: Option<&str>, a: kite_perm::Action) -> Option<Value> {
+        let args = a.args.clone();
+        self.approve(chat, a).then_some(args)
+    }
+    /// Outline the target element and attach `args.preview` (base64 JPEG around it) before asking.
+    fn preview(&self, _chat: Option<&str>, _a: &kite_perm::Action) -> bool {
+        false
+    }
 }
 
 /// The user's long-term memory (kite-store's FTS5 notes), for `memory_search` / `memory_write`.

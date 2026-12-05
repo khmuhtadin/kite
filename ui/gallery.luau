@@ -29,6 +29,9 @@ local ENTRIES = {
 	"settings", "settings:providers", "settings:permissions", "settings:full", "settings:mcp", "settings:import",
 	"shell:hidden", "shell:peek", "shell:full", "sidebar", "kit",
 }
+for _, e in { "approval:click", "settings:checks", "settings:bin", "settings:appearance" } do
+	table.insert(ENTRIES, e)
+end
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.

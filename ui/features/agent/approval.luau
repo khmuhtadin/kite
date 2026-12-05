@@ -33,8 +33,44 @@ local TINTS = {
 	none = { ink = C.accent_text, wash = C.accent_wash, line = C.line, surface = C.elevated },
 }
 
-local function answer(a: Approval, allow: boolean, remember: string?)
-	H.act("answer_approval", { id = a.id, allow = allow, remember = remember })
+-- Values the user typed into editable rows (row key -> state), for the card on screen.
+local edits: { [string]: any } = {}
+
+local function answer(a: Approval, allow: boolean, remember: string?, to_bin: boolean?)
+	local changed: { [string]: string } = {}
+	for _, r in a.rows do
+		local st = if r.key then edits[r.key] else nil
+		if st and st:peek() ~= r.value then
+			changed[r.key :: string] = st:peek()
+		end
+	end
+	H.act("answer_approval", { id = a.id, allow = allow, remember = remember, edits = changed, to_bin = to_bin })
+end
+
+-- An editable value: a field holding the agent's value, which the user may change before allowing.
+local function editable(id: string, r: contract.ApprovalRow): any
+	local st = ui.state("approval_edit:" .. id .. ":" .. (r.key :: string), r.value)
+	edits[r.key :: string] = st
+	local multiline = string.find(r.value, "\n") ~= nil or #r.value > 80
+	local props = {
+		label = r.label,
+		value = st,
+		grow = 1,
+		basis = 0,
+		min_w = 0,
+		h = if multiline then 96 else 22,
+		wrap = multiline,
+		bg = C.field,
+		border = 1,
+		border_color = C.line_subtle,
+		rounded = T.radius.sm,
+		px = 6,
+		font = T.font.mono,
+		text_size = T.type.mono.size,
+		color = C.text,
+		caret_color = C.accent,
+	}
+	return if multiline then ui.textarea(props) else ui.input(props)
 end
 
 local function keyHint(text: string, dark: boolean): any
@@ -52,12 +88,13 @@ function Card.card(a: Approval): any
 	local tint = TINTS[cat.tint or "none"]
 	local ref = ui.ref()
 	local rows = {}
+	table.clear(edits)
 	for _, r in a.rows do
 		table.insert(rows, ui.row {
 			gap = 12,
 			items = "start",
 			ui.text { r.label, w = 68, shrink = 0, color = C.text_muted, text_size = T.type.small.size, mt = 1 },
-			ui.text {
+			if r.key then editable(a.id, r) else ui.text {
 				r.value,
 				grow = 1,
 				basis = 0,
@@ -127,6 +164,14 @@ function Card.card(a: Approval): any
 				ui.text { a.headline, weight = 600, text_size = T.type.title.size - 0.5, truncate = true },
 			},
 		},
+		-- Where it will click: the element outlined in a picture of the page.
+		if a.preview
+			then ui.column {
+				gap = 4,
+				ui.image { src = a.preview, w_full = true, h = 140, fit = "contain", rounded = T.radius.md, bg = C.inset },
+				if a.target then ui.text { "Target: " .. a.target, text_size = T.type.small.size, color = C.text_muted, truncate = true } else nil,
+			}
+			else nil,
 		-- The exact values.
 		ui.column {
 			gap = 8,
@@ -165,6 +210,11 @@ function Card.card(a: Approval): any
 					keyHint("esc", false),
 				},
 			},
+			if a.bin
+				then B.button { "Move to Bin instead", tone = "secondary", size = "sm", icon = "trash", on_click = function()
+					answer(a, true, nil, true)
+				end }
+				else nil,
 			if a.rememberable
 				then ui.row {
 					gap = 6,

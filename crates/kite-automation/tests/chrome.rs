@@ -185,4 +185,7 @@ fn selection_popup_calls_its_binding() {
     assert_eq!(called.len(), 1, "{called:?}");
     let payload: serde_json::Value = serde_json::from_str(called[0]["params"]["payload"].as_str().unwrap()).unwrap();
     assert_eq!(payload, serde_json::json!({"kind": "summarize", "text": "A good kite needs a light frame — bamboo works best."}));
+    // Again after the next load (Kite installs it on every load end).
+    page.navigate(&fixture("article.html")).unwrap();
+    page.install_selection_popup().unwrap();
 }

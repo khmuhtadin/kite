@@ -9,7 +9,7 @@
 //! (main_thread::run), are saved to kite.db when a turn ends, and are
 //! published when their chat is open. Opening or closing a chat never stops
 //! an agent; Stop stops the open chat and its subagents.
-use crate::{agentux, ai, approvals, external, library, main_thread, mcp_host, mcp_servers, orchestra, projects, providers, rich, steer, store_glue, tabs};
+use crate::{agentux, ai, approvals, composer, external, library, main_thread, mcp_host, mcp_servers, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,9 @@ struct Msg {
     /// TeX spans in `text` (rich::math_spans).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     math: Option<Vec<Json>>,
+    /// What went with a user message: `{kind, title}` chips (composer.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<Vec<Json>>,
 }
 
 struct Chat {
@@ -170,6 +173,7 @@ pub fn install(host: &ScriptHost) {
     let port = if ai::enabled() { mcp_host::start() } else { 0 };
     host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
     agentux::install(host);
+    composer::install(host);
     publish();
     publish_chats();
     publish_settings();
@@ -233,11 +237,11 @@ pub fn invoke(name: &str, arg: &Value) {
                 open_chat(id);
             }
         }
-        "send_message" => {
-            if let Some(text) = s(&arg).filter(|t| !t.trim().is_empty()) {
-                send_message(text);
-            }
-        }
+        "send_message" => match s(&arg) {
+            Some(text) if !text.trim().is_empty() => send_message(text),
+            Some(_) => {}
+            None => composer::send(&arg),
+        },
         "stop_agent" => stop_agent(),
         "take_tab" => {
             if let Some(tab) = arg["tab"].as_u64() {
@@ -304,6 +308,7 @@ pub fn invoke(name: &str, arg: &Value) {
         "take_over" => take_over(),
         "hand_back" => hand_back(arg.as_str().unwrap_or("")),
         _ if projects::invoke(name, &arg) => {}
+        _ if composer::invoke(name, &arg) => {}
         _ => agentux::invoke(name, &arg),
     }
 }
@@ -508,6 +513,11 @@ pub fn shutdown() {
 }
 
 pub fn send_message(prompt: String) {
+    send_with(prompt, Vec::new(), String::new());
+}
+
+/// A message with what the composer attached: `chips` show with it, `attached` goes before it to the agent only.
+pub fn send_with(prompt: String, chips: Vec<Json>, attached: String) {
     if !ai::enabled() {
         notice(json!({"text": "AI is off (Settings)", "kind": "info"}));
         return;
@@ -527,9 +537,10 @@ pub fn send_message(prompt: String) {
     if SESSIONS.working(id) {
         with(|st| {
             let Some(c) = st.chats.get_mut(&id) else { return };
-            c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), steer: Some(true), ..Default::default() });
+            let context = (!chips.is_empty()).then(|| chips.clone());
+            c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), steer: Some(true), context, ..Default::default() });
         });
-        if !SESSIONS.steer(id, prompt) {
+        if !SESSIONS.steer(id, format!("{attached}{prompt}")) {
             eprintln!("kite: chat {id}: the turn ended before the steer");
         }
         publish();
@@ -540,7 +551,8 @@ pub fn send_message(prompt: String) {
         let model = st.chat_models.get(&id).cloned();
         let c = st.chats.get_mut(&id)?;
         let earlier = c.messages.clone();
-        c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), ..Default::default() });
+        let context = (!chips.is_empty()).then(|| chips.clone());
+        c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), context, ..Default::default() });
         if c.title == "New chat" {
             c.title = clip(prompt.lines().next().unwrap_or(""), 60);
             store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
@@ -586,7 +598,7 @@ pub fn send_message(prompt: String) {
     })
     .flatten();
     if let Some((kind, cfg, preface)) = turn {
-        let prompt = format!("{}{}{preface}{prompt}", context(), projects::context(id));
+        let prompt = format!("{}{}{preface}{attached}{prompt}", context(), projects::context(id));
         if let Err(e) = SESSIONS.send(id, kind, cfg, prompt) {
             eprintln!("kite: chat {id}: {e:#}");
         }
@@ -680,6 +692,56 @@ fn take_over() {
 fn hand_back(note: &str) {
     with(|st| st.open_chat().map(|c| c.taken_over = false));
     send_message(steer::hand_back_prompt(note));
+}
+
+/// The folder a message would run in: the open chat's, else the next new chat's.
+pub fn chat_cwd() -> PathBuf {
+    with(|st| st.open_chat().map(|c| c.cwd.clone()).or(st.next_cwd.clone()))
+        .flatten()
+        .or_else(projects::default_cwd)
+        .unwrap_or_else(default_cwd)
+}
+
+/// A new open chat Kite answers itself (a one-shot run, composer.rs's selection actions): the user's message is
+/// shown with its chip, and the chat works until `local_reply`. Follow-ups go to the chat's agent as usual.
+pub fn local_chat(title: &str, text: String, chip: Json) -> Option<i64> {
+    let agent = with(|st| st.open_chat().map(|c| c.agent.clone())).flatten().unwrap_or("claude-code".into());
+    new_chat(agent, None);
+    let id = with(|st| {
+        let c = st.chats.get_mut(&st.open?)?;
+        c.title = clip(title, 60);
+        c.status = "working";
+        c.push(&mut st.next_msg, Msg { role: "user".into(), text, context: Some(vec![chip]), ..Default::default() });
+        store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
+        c.persist();
+        Some(c.id)
+    })
+    .flatten();
+    publish();
+    publish_chats();
+    id
+}
+
+/// The answer (or error) of a `local_chat`.
+pub fn local_reply(chat: i64, reply: anyhow::Result<String>) {
+    let m = match reply {
+        Ok(text) => Msg { role: "assistant".into(), math: Some(rich::math_spans(&text)).filter(|m| !m.is_empty()), text, ..Default::default() },
+        Err(e) => Msg { role: "error".into(), text: format!("{e:#}"), ..Default::default() },
+    };
+    let shown = with(|st| {
+        let c = st.chats.get_mut(&chat)?;
+        c.push(&mut st.next_msg, m.clone());
+        c.status = "idle";
+        c.persist();
+        Some(())
+    })
+    .flatten();
+    match shown {
+        Some(()) => publish(),
+        None => {
+            store_glue::with(|s| s.add_message(chat, &m.role, &serde_json::to_value(&m)?));
+        }
+    }
 }
 
 /// A `show` block (or an automation proposal) into a chat: in memory when loaded, else straight to kite.db.

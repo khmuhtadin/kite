@@ -44,7 +44,7 @@ impl kite_automation::Cdp for TabCdp {
             let host = browser.host().unwrap();
             OBSERVERS.with(|o| {
                 o.borrow_mut().entry(tab).or_insert_with(|| {
-                    host.add_dev_tools_message_observer(Some(&mut Observer::new())).expect("devtools observer")
+                    host.add_dev_tools_message_observer(Some(&mut Observer::new(tab))).expect("devtools observer")
                 });
             });
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
@@ -83,11 +83,13 @@ pub fn forget(tab: TabId) {
 }
 
 wrap_dev_tools_message_observer! {
-    struct Observer;
+    struct Observer {
+        tab: TabId,
+    }
 
     impl DevToolsMessageObserver {
-        // Every message (replies and events). Replies carry our id; events
-        // are not used (kite-automation polls).
+        // Every message (replies and events). Replies carry our id; the only
+        // event used is the selection popup's binding call (kite-automation polls).
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
             let Some(msg) = message.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 0 };
             if let Some(id) = msg["id"].as_i64() {
@@ -96,6 +98,8 @@ wrap_dev_tools_message_observer! {
                     None => Ok(msg["result"].clone()),
                 };
                 reply(id as i32, r);
+            } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
+                crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             }
             1
         }

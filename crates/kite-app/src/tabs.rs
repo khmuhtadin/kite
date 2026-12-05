@@ -991,6 +991,9 @@ wrap_client! {
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(crate::pages::jsdialog_handler(self.tab))
         }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(crate::pages::context_menu_handler(self.tab))
+        }
     }
 }
 

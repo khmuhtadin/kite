@@ -513,11 +513,15 @@ pub fn shutdown() {
 }
 
 pub fn send_message(prompt: String) {
-    send_with(prompt, Vec::new(), String::new());
+    send_with(None, prompt, Vec::new(), String::new());
 }
 
 /// A message with what the composer attached: `chips` show with it, `attached` goes before it to the agent only.
-pub fn send_with(prompt: String, chips: Vec<Json>, attached: String) {
+/// `chat`: the chat it was written in (it is opened again if the user moved on meanwhile); None: the open chat.
+pub fn send_with(chat: Option<i64>, prompt: String, chips: Vec<Json>, attached: String) {
+    if let Some(id) = chat.filter(|id| Some(*id) != open_id()) {
+        open_chat(id);
+    }
     if !ai::enabled() {
         notice(json!({"text": "AI is off (Settings)", "kind": "info"}));
         return;

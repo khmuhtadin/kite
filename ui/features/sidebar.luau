@@ -478,8 +478,12 @@ local function tabRow(id: number)
 		end,
 		hover = { bg = C.raised },
 		label = function()
-			local t = tab()
-			return if t then t.title else ""
+			local t = tab() :: any
+			if not t then
+				return ""
+			end
+			local p = if t.profile and t.profile ~= "default" then H.profile(t.profile) else nil
+			return if p then t.title .. " (" .. p.name .. ")" else t.title
 		end,
 		-- A tab group's rail along its rows.
 		ui.show(function()

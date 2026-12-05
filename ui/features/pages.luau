@@ -14,6 +14,7 @@ local Toggle = require("../kit/toggle")
 local Tip = require("../kit/tooltip")
 local Sh = require("../kit/shaders")
 local H = require("../host")
+local Passwords = require("./passwords")
 
 local C, S, M = T.color, T.size, T.motion
 local Pages = {}
@@ -415,6 +416,7 @@ function Pages.chips(): any
 			return ui.row {
 				gap = 0,
 				items = "center",
+				Passwords.chip(),
 				-- The bolt shows once the site has a boost; the shield's card offers one otherwise.
 				ui.show(function()
 					return boostFor(activeSite()) ~= nil or boostOpen:get()
@@ -894,6 +896,7 @@ function Pages.overlay(): any
 		bottom = 0,
 		pointer_events = false,
 		lock(),
+		Passwords.offer(),
 		sheet(),
 	}
 end

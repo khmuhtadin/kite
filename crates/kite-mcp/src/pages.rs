@@ -32,7 +32,7 @@ impl Server {
                 let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
                 checked["url"] = json!(url);
                 self.check(name, checked, chat)?;
-                let Some(dialog) = self.browser.dialog(tab) else {
+                let Some(dialog) = self.browser.dialog(tab).map(|d| self.browser.scrub(tab, d)) else {
                     return Ok(Some(text("No dialog is open.")));
                 };
                 let Some(accept) = args["accept"].as_bool() else {

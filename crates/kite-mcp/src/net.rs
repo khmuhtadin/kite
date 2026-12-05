@@ -67,13 +67,15 @@ impl Server {
             }
             "network" => {
                 let tab = self.tab(&args)?;
-                if args.get("url").is_none() {
-                    args["url"] = json!(self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default());
-                }
+                // Always the tab's: rules (and the saved-password guard) match the page that is listened to.
+                args["url"] = json!(self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default());
                 self.check(name, args.clone(), chat)?;
                 let cdp = self.browser.cdp(tab)?;
-                let log = Page::new(cdp.as_ref()).network(args["seconds"].as_f64().unwrap_or(2.0), args["reload"] == true)?;
-                Ok(text(format!("{} calls captured in tab {tab} (still capturing on this page)\n{}", log.len(), serde_json::to_string_pretty(&log)?)))
+                let log = Page::new(cdp.as_ref())
+                    .network(args["seconds"].as_f64().unwrap_or(2.0), args["reload"] == true)
+                    .map_err(|e| anyhow::anyhow!("{}", self.browser.scrub(tab, format!("{e:#}"))))?;
+                let out = format!("{} calls captured in tab {tab} (still capturing on this page)\n{}", log.len(), serde_json::to_string_pretty(&log)?);
+                Ok(text(self.browser.scrub(tab, out)))
             }
             "request" => {
                 let tab_arg = args["tab"].as_u64();
@@ -85,8 +87,10 @@ impl Server {
                 self.check(name, args, chat)?;
                 let tab = self.request_tab(tab_arg, &r.url, chat)?;
                 let cdp = self.browser.cdp(tab)?;
-                let out = Page::new(cdp.as_ref()).request(&r)?;
-                Ok(text(format!("tab {tab}\n{}", serde_json::to_string_pretty(&out)?)))
+                let out = Page::new(cdp.as_ref())
+                    .request(&r)
+                    .map_err(|e| anyhow::anyhow!("{}", self.browser.scrub(tab, format!("{e:#}"))))?;
+                Ok(text(self.browser.scrub(tab, format!("tab {tab}\n{}", serde_json::to_string_pretty(&out)?))))
             }
             _ => bail!("unknown tool {name}"),
         }

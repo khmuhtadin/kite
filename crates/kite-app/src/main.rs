@@ -54,6 +54,7 @@ mod tab_model;
 mod timeline;
 mod tabs;
 mod tasks;
+mod vault;
 mod zoom;
 
 use cef::{args::Args, *};

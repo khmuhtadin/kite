@@ -125,6 +125,7 @@ pub fn forget(tab: TabId) {
     OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
     LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
     crate::activity::forget(tab);
+    crate::vault::forget(tab);
 }
 
 wrap_dev_tools_message_observer! {
@@ -145,6 +146,9 @@ wrap_dev_tools_message_observer! {
                 reply(id as i32, r);
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
+            } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::login::LOGIN_BINDING {
+                // Saved logins (vault.rs). The payload can hold what the user typed as a password: never logged.
+                crate::vault::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if let Some(method) = msg["method"].as_str() {
                 let listener = LISTENERS.lock().unwrap().get(&(self.tab, method.to_string())).cloned();
                 if let Some(listener) = listener {

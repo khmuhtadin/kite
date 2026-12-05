@@ -1908,5 +1908,144 @@ return function(H: any): { [string]: any }
 			end)
 		end
 	end
+
+	-- ── Passwords (wc/vault): saved logins, the autofill chip, a save offer, Settings › Passwords ───────────────
+	H.passwords:set({
+		entries = {
+			{ id = 1, origin = "https://accounts.google.com", username = "maya.kite@gmail.com", note = "", created = now - 86400 * 200, updated = now - 86400 * 30, last_used = now - 3600 },
+			{ id = 2, origin = "https://github.com", username = "maya-kite", note = "", created = now - 86400 * 90, updated = now - 86400 * 90, last_used = now - 86400 * 2 },
+			{ id = 3, origin = "https://*.atlassian.net", username = "maya@kite.dev", note = "Work SSO", created = now - 86400 * 40, updated = now - 86400 * 40, last_used = now - 86400 * 9 },
+			{ id = 4, origin = "https://www.flytap.com", username = "maya.kite@gmail.com", note = "", created = now - 86400 * 12, updated = now - 86400 * 12, last_used = 0 },
+			{ id = 5, origin = "https://linear.app", username = "maya@kite.dev", note = "", created = now - 86400 * 70, updated = now - 86400 * 5, last_used = now - 600 },
+			{ id = 6, origin = "https://news.ycombinator.com", username = "mayak", note = "", created = now - 86400 * 400, updated = now - 86400 * 400, last_used = 0 },
+		},
+		never = { "https://www.facebook.com" },
+		touch_id = true,
+	})
+	local nextLogin = 6
+	local function updatePasswords(f: (any) -> ())
+		H.passwords:update(f)
+	end
+	local function notify(text: string, kind: string?)
+		notices += 1
+		H.notice:set({ id = notices, text = text, kind = kind or "success" })
+	end
+	mock.autofill_fill = function(arg: { tab: number, id: number })
+		updatePasswords(function(p)
+			for _, e in p.entries do
+				if e.id == arg.id then
+					e.last_used = os.time()
+				end
+			end
+		end)
+	end
+	mock.save_login_answer = function(choice: string)
+		local offer = H.save_login:peek()
+		H.save_login:set(nil)
+		if not offer then
+			return
+		end
+		if choice == "save" and not offer.update then
+			nextLogin += 1
+			updatePasswords(function(p)
+				table.insert(p.entries, { id = nextLogin, origin = offer.origin, username = offer.username, note = "", created = os.time(), updated = os.time(), last_used = 0 })
+			end)
+			notify("Saved the login for " .. string.gsub(offer.origin, "^%a+://", ""))
+		elseif choice == "save" then
+			notify("Updated the password for " .. string.gsub(offer.origin, "^%a+://", ""))
+		elseif choice == "never" then
+			updatePasswords(function(p)
+				table.insert(p.never, offer.origin)
+			end)
+		end
+	end
+	mock.passwords_refresh = function() end
+	local revealed = 0
+	mock.password_reveal = function(id: number)
+		revealed += 1
+		local mine = revealed
+		H.password_revealed:set({ id = id, secret = "correct-horse-battery-staple" })
+		ui.after(30000, function()
+			if revealed == mine then
+				H.password_revealed:set(nil)
+			end
+		end)
+	end
+	mock.password_hide = function()
+		revealed += 1
+		H.password_revealed:set(nil)
+	end
+	mock.password_save = function(arg: { id: number?, origin: string, username: string, password: string?, note: string? })
+		updatePasswords(function(p)
+			if arg.id then
+				for _, e in p.entries do
+					if e.id == arg.id then
+						e.origin, e.username, e.note, e.updated = arg.origin, arg.username, arg.note or "", os.time()
+					end
+				end
+			else
+				nextLogin += 1
+				table.insert(p.entries, { id = nextLogin, origin = arg.origin, username = arg.username, note = arg.note or "", created = os.time(), updated = os.time(), last_used = 0 })
+			end
+		end)
+	end
+	mock.password_delete = function(id: number)
+		updatePasswords(function(p)
+			for i, e in p.entries do
+				if e.id == id then
+					table.remove(p.entries, i)
+					return
+				end
+			end
+		end)
+	end
+	mock.passwords_import_csv = function()
+		notify("Imported 41 new and 3 updated logins from the file")
+	end
+	mock.passwords_import_browser = function(arg: { from: string })
+		notify("Imported 128 new and 0 updated logins from " .. arg.from)
+	end
+	mock.passwords_export = function()
+		notify("Exported " .. #H.passwords:peek().entries .. " logins. The file is not encrypted: delete it when done.")
+	end
+	mock.set_autofill_touch_id = function(on: boolean)
+		updatePasswords(function(p)
+			p.touch_id = on
+		end)
+	end
+	mock.password_never_remove = function(origin: string)
+		updatePasswords(function(p)
+			local i = table.find(p.never, origin)
+			if i then
+				table.remove(p.never, i)
+			end
+		end)
+	end
+	-- Gallery: "autofill" (the active page has a login form and two saved logins), "savelogin" (a login was just
+	-- sent there).
+	local browserBefore = mock.browser
+	function mock.browser(name: string)
+		browserBefore(name)
+		H.autofill:set({})
+		H.save_login:set(nil)
+		local active = nil
+		for _, t in H.tabs:peek() do
+			if t.active then
+				active = t
+			end
+		end
+		if not active then
+			return
+		end
+		local origin = string.match(active.url, "^(%a+://[^/?#]+)") or active.url
+		if name == "autofill" then
+			H.autofill:set({ { tab = active.id, origin = origin, logins = {
+				{ id = 1, username = "maya.kite@gmail.com" },
+				{ id = 7, username = "maya@kite.dev" },
+			} } })
+		elseif name == "savelogin" then
+			H.save_login:set({ tab = active.id, origin = origin, username = "maya.kite@gmail.com", update = false })
+		end
+	end
 	return mock
 end

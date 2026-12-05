@@ -21,6 +21,7 @@ pub fn install(host: &ScriptHost) {
     crate::dialogs::publish();
     crate::zoom::publish();
     crate::private::install();
+    crate::vault::install(host);
     actions(host);
 }
 
@@ -79,6 +80,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
     crate::selection::page_loaded(tab);
     crate::activity::page_loaded(tab);
     let url = CefString::from(&frame.url()).to_string();
+    crate::vault::page_loaded(tab, &url);
     let mut js = String::new();
     if let Some(css) = crate::adblock::cosmetic_css(&url) {
         js.push_str(&crate::boosts::style_js("kite-adblock", &css));

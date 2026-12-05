@@ -4,7 +4,16 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+ws = ["dep:tungstenite"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+base64 = "0.22"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+
+[[test]]
+name = "chrome"
+required-features = ["ws"]

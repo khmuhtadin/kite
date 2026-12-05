@@ -115,6 +115,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
         projects::migrate(&conn)?;
+        bookmarks::migrate(&conn)?;
         conn.execute_batch(vault::SCHEMA)?;
         Ok(Store { conn })
     }

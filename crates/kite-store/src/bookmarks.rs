@@ -5,6 +5,16 @@ use serde_json::Value;
 
 use crate::{now, Store};
 
+/// Bookmarks keep a `position` within their folder (the sidebar's order); added to an older kite.db at open.
+pub(crate) fn migrate(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('bookmarks')")?;
+    let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    if !columns.iter().any(|c| c == "position") {
+        conn.execute_batch("ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bookmark {
     pub id: i64,
@@ -14,11 +24,47 @@ pub struct Bookmark {
 }
 
 impl Store {
-    /// Add a bookmark. Adding the same url to the same folder again does nothing.
+    /// Add a bookmark at the end of its folder. Adding the same url to the same folder again does nothing.
     pub fn add_bookmark(&self, url: &str, title: &str, folder: &str) -> anyhow::Result<()> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position)
+             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3))",
             params![url, title, folder, now()],
+        )?;
+        Ok(())
+    }
+
+    /// The ids of the bookmarks of `url` (any folder).
+    pub fn bookmarks_of(&self, url: &str) -> anyhow::Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1")?;
+        let rows = stmt.query_map(params![url], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Put a bookmark in `folder` at `index` (0-based; past the end: last). The same url already in that folder
+    /// is replaced by it.
+    pub fn move_bookmark(&mut self, id: i64, folder: &str, index: usize) -> anyhow::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE OR REPLACE bookmarks SET folder = ?1 WHERE id = ?2", params![folder, id])?;
+        let mut ids: Vec<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM bookmarks WHERE folder = ?1 AND id != ?2 ORDER BY position, id")?;
+            let rows = stmt.query_map(params![folder, id], |r| r.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        ids.insert(index.min(ids.len()), id);
+        for (position, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE bookmarks SET position = ?1 WHERE id = ?2", params![position as i64, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Rename a folder, and the folders inside it ("A" to "B" makes "A/C" "B/C").
+    pub fn rename_bookmark_folder(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        self.conn.execute(
+            "UPDATE OR REPLACE bookmarks SET folder = ?2 || substr(folder, length(?1) + 1)
+             WHERE folder = ?1 OR substr(folder, 1, length(?1) + 1) = ?1 || '/'",
+            params![from, to],
         )?;
         Ok(())
     }
@@ -34,7 +80,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT id, url, title, folder FROM bookmarks
              WHERE ?1 IS NULL OR folder = ?1
-             ORDER BY folder, id",
+             ORDER BY folder, position, id",
         )?;
         let rows = stmt.query_map(params![folder], |r| {
             Ok(Bookmark {
@@ -76,7 +122,8 @@ impl Store {
         let tx = self.conn.transaction()?;
         for (url, title, folder) in &found {
             tx.execute(
-                "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3))",
                 params![url, title, folder, now()],
             )?;
         }

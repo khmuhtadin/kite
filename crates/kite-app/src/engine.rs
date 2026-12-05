@@ -12,7 +12,8 @@ OptimizationTargetPrediction,OptimizationHints,OnDeviceModelPerformanceParams,Tr
 MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,\
 CertificateTransparencyComponentUpdater,SafeBrowsingDownloadProtection,PrivacySandboxSettings4,\
 SpareRendererForSitePerProcess,BackForwardCache,\
-AperitifHelpers";
+AperitifHelpers,\
+DisableLoadExtensionCommandLineSwitch";
 
 /// Switches for the browser process (inherited by the helpers where relevant).
 const SWITCHES: &[(&str, Option<&str>)] = &[
@@ -59,6 +60,10 @@ wrap_app! {
                     None => command_line.append_switch(Some(&name)),
                 }
             }
+            // Chrome extensions (extensions.rs): unpacked folders, into the default profile.
+            if let Some(dirs) = crate::extensions::load_switch() {
+                command_line.append_switch_with_value(Some(&CefString::from("load-extension")), Some(&CefString::from(dirs.as_str())));
+            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -74,6 +79,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             start_standing_timer();
             crate::tabs::context_ready();
+            crate::sidebar::cef_ready();
         }
 
         // Called from any thread: hop to the main queue.

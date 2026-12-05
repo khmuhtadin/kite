@@ -784,4 +784,59 @@ export type Loadout = {
 for _, name in { "set_chat_model", "set_effort", "set_chat_full_access", "save_loadouts" } do
 	table.insert(M.actions, name)
 end
+
+
+-- ── Sidebar: width, badges, bookmarks, space profiles, extensions, page tools (fx/sidebar) ─────────────────────
+-- `kite.sidebar_width`: number, the sidebar's width in points (200..480, default 264), kept across launches.
+-- `kite.tabs[]` also has `badge: string?`: the unread count a page puts in its title ("(12) Inbox" → "12"; over
+--   99 → "99+").
+-- `kite.bookmarks`: { Bookmark } by folder, then position. Folder "Bookmarks Bar" (or "") is the top level;
+--   "Bookmarks Bar/Dev" shows as "Dev". `icon`: "host:bfav_<host>", the site's favicon once Kite has it.
+export type Bookmark = { id: number, url: string, title: string, folder: string, icon: string? }
+-- `kite.space_profiles`: { [string]: string } space id (as text) → the profile new tabs of that space open in
+--   (`new_tab`); a space not listed opens them in "default".
+-- `kite.extensions`: { Extension } unpacked Chrome extensions (enabled ones load at launch, into "default").
+--   popup / options: chrome-extension:// URLs. icon: "host:ext_<id>".
+export type Extension = {
+	id: string,
+	name: string,
+	version: string,
+	icon: string?,
+	popup: string?,
+	options: string?,
+	enabled: boolean,
+}
+-- `kite.site_info`: SiteInfo? the active tab's, as of the last `site_info`.
+export type SiteInfo = {
+	tab: number,
+	url: string,
+	host: string,
+	security: string, -- "secure" (https) | "insecure" (http) | "local" (files, extensions, Kite's pages)
+	permissions: { { kind: string, label: string, value: string } }, -- kind camera | microphone | location |
+	-- notifications; value "allow" | "block" | "ask"
+	devtools: boolean, -- DevTools are open for the tab
+}
+-- Actions:
+--   set_sidebar_width       arg: number? (nil: the default)
+--   toggle_bookmark         no arg: bookmark the active page (top level), or remove its bookmarks
+--   add_bookmark            arg: { url: string, title: string?, folder: string? }
+--   remove_bookmark         arg: number (id)
+--   move_bookmark           arg: { id: number, folder: string, index: number? } (0-based; nil: last)
+--   rename_bookmark_folder  arg: { from: string, to: string } (the folder's last part; its subfolders follow)
+--   set_space_profile       arg: string (profile id) for the current space's new tabs
+--   site_info               no arg (publishes `kite.site_info`)
+--   reset_site_permission   arg: { kind: string } back to "ask"
+--   open_devtools, share_page (macOS share menu), screenshot_page (PNG in ~/Downloads), reader_mode (toggles)
+--   extension_open          arg: string (id) its popup in a peek, else its options page in a tab
+--   extension_toggle, extension_remove   arg: string (id); apply at the next launch
+--   extensions_import       arg: { from: string } a `kite.browsers` Chromium id (chrome, arc, aside, ask, …)
+--   extensions_reveal       no arg: the extensions folder in Finder
+-- Commands: bookmark_page (⌘D)
+for _, name in { "set_sidebar_width", "toggle_bookmark", "add_bookmark", "remove_bookmark", "move_bookmark",
+	"rename_bookmark_folder", "set_space_profile", "site_info", "reset_site_permission", "open_devtools", "share_page",
+	"screenshot_page", "reader_mode", "extension_open", "extension_toggle", "extension_remove", "extensions_import",
+	"extensions_reveal" } do
+	table.insert(M.actions, name)
+end
+table.insert(M.commands, "bookmark_page")
 return M

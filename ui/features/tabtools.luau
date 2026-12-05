@@ -3,7 +3,7 @@
 -- contract (contract.luau, "feat/tabs").
 --   Tabtools.commands()        ⌃Tab, ⌃⇧Tab, ⌃1–9, Tidy Tabs, Pin Tab, Split View (menu bar + shortcuts)
 --   Tabtools.header()          the space's name over its tabs, with Tidy and the space's ⋯ menu
---   Tabtools.spaceBar(extra)   the switcher at the sidebar's foot: a mark per space (⌃1–9), +, the archive, `extra`
+--   Tabtools.spaceBar(extra, lead)  the sidebar's foot: `lead`, a mark per space (⌃1–9), +, the archive, `extra`
 --   Tabtools.rows / pinned     the sidebar's rows below the pinned grid, and the grid's tabs (tracked)
 --   Tabtools.folderRow(id)     a folder or tab group header, folding its rows
 --   Tabtools.tabMenu(id)       a tab row's context menu (pin, split, Move to…)
@@ -502,8 +502,9 @@ local function archive(): any
 	}
 end
 
--- The sidebar's foot: a mark per space (⌃1–9), a new space, the archive and `extra` (the downloads button).
-function Tabtools.spaceBar(extra: any?): any
+-- The sidebar's foot: `lead` (the profile switcher), a mark per space (⌃1–9), a new space, the archive and `extra`
+-- (search and downloads).
+function Tabtools.spaceBar(extra: any?, lead: any?): any
 	return ui.row {
 		h = 40,
 		mx = 10,
@@ -513,6 +514,7 @@ function Tabtools.spaceBar(extra: any?): any
 		on_navigate = function(e: any)
 			H.act("space_step", if e.direction == "forward" then 1 else -1)
 		end,
+		lead,
 		ui.row {
 			gap = 2,
 			shrink = 1,
@@ -1004,26 +1006,31 @@ function Tabtools.favicon(id: number, size: number): any
 		end, w = size, h = size, rounded = 3 }
 	end, function()
 		local t = H.tab(id)
-		local name = if t then string.gsub(host(t.url), "^[%w-]+%.(%w+%.%w+)$", "%1") else ""
-		if name == "" or not string.match(name, "^%w") then
-			return ui.div { color = C.text_muted, Icons.icon("globe", size - 1) }
-		end
-		local hue = 0
-		for i = 1, #name do
-			hue = (hue * 31 + string.byte(name, i)) % 360
-		end
-		return ui.div {
-			w = size,
-			h = size,
-			shrink = 0,
-			rounded = math.floor(size / 4),
-			items = "center",
-			justify = "center",
-			bg = T.oklch(if T.dark then 0.42 else 0.86, 0.07, hue),
-			color = T.oklch(if T.dark then 0.92 else 0.32, 0.05, hue),
-			ui.text { string.upper(string.sub(name, 1, 1)), text_size = math.floor(size * 0.62), weight = 700 },
-		}
+		return Tabtools.monogram(if t then t.url else "", size)
 	end)
+end
+
+-- A site's monogram: the first letter of its name on a colour of its own (a globe for no site).
+function Tabtools.monogram(url: string, size: number): any
+	local name = string.gsub(host(url), "^[%w-]+%.(%w+%.%w+)$", "%1")
+	if name == "" or not string.match(name, "^%w") then
+		return ui.div { color = C.text_muted, Icons.icon("globe", size - 1) }
+	end
+	local hue = 0
+	for i = 1, #name do
+		hue = (hue * 31 + string.byte(name, i)) % 360
+	end
+	return ui.div {
+		w = size,
+		h = size,
+		shrink = 0,
+		rounded = math.floor(size / 4),
+		items = "center",
+		justify = "center",
+		bg = T.oklch(if T.dark then 0.42 else 0.86, 0.07, hue),
+		color = T.oklch(if T.dark then 0.92 else 0.32, 0.05, hue),
+		ui.text { string.upper(string.sub(name, 1, 1)), text_size = math.floor(size * 0.62), weight = 700 },
+	}
 end
 
 -- The ⌃Tab switcher: recent tabs as cards (Rust hides the pages while it is up); releasing ⌃ picks.

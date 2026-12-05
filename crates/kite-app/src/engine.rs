@@ -5,11 +5,14 @@ use cef::*;
 use std::{cell::Cell, ffi::c_void};
 
 /// Chromium features Kite never uses. Each one costs memory, CPU or network.
+/// AperitifHelpers would launch children as `Kite Helper (Aperitif …)`;
+/// Kite bundles the classic helpers CEF documents ((GPU), (Renderer), …).
 const DISABLED_FEATURES: &str = "OptimizationGuideModelDownloading,OptimizationHintsFetching,\
 OptimizationTargetPrediction,OptimizationHints,OnDeviceModelPerformanceParams,Translate,\
 MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,\
 CertificateTransparencyComponentUpdater,SafeBrowsingDownloadProtection,PrivacySandboxSettings4,\
-SpareRendererForSitePerProcess,BackForwardCache";
+SpareRendererForSitePerProcess,BackForwardCache,\
+AperitifHelpers";
 
 /// Switches for the browser process (inherited by the helpers where relevant).
 const SWITCHES: &[(&str, Option<&str>)] = &[
@@ -26,9 +29,6 @@ const SWITCHES: &[(&str, Option<&str>)] = &[
     ("metrics-recording-only", None),
     ("process-per-site", None),
     ("renderer-process-limit", Some("6")),
-    // Ad-hoc signed builds change identity on every build; the real keychain
-    // would prompt each time. Revisit when the app is properly signed.
-    ("use-mock-keychain", None),
     ("disable-features", Some(DISABLED_FEATURES)),
 ];
 
@@ -72,6 +72,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            start_standing_timer();
             crate::tabs::context_ready();
         }
 
@@ -85,8 +86,8 @@ wrap_browser_process_handler! {
 // The pump, after cefclient's MainMessageLoopExternalPump: work runs on the
 // main queue and never re-entrantly (a nested run loop inside CEF would call
 // us again: that call is repeated once the outer one returns). Delayed work
-// waits at most 33 ms. Unlike cefclient there is no standing 30 Hz timer, so
-// an idle browser costs no CPU.
+// waits at most 33 ms. As in cefclient, a standing 30 Hz timer also does the
+// work, in case a schedule request is lost (pages stalled without it).
 const MAX_DELAY_MS: i64 = 1000 / 30;
 
 #[repr(C)]
@@ -106,6 +107,41 @@ thread_local! {
     /// The timer that counts; older ones fire and do nothing (no cancel in libdispatch).
     static TIMER: Cell<usize> = const { Cell::new(0) };
     static TIMER_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Set before CEF shuts down: the standing timer stops.
+    static STOPPED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn start_standing_timer() {
+    extern "C" fn tick(_: *mut c_void) {
+        if STOPPED.get() {
+            return;
+        }
+        do_work();
+        unsafe {
+            let when = dispatch_time(0, MAX_DELAY_MS * 1_000_000);
+            dispatch_after_f(when, &raw const _dispatch_main_q, std::ptr::null_mut(), tick);
+        }
+    }
+    tick(std::ptr::null_mut());
+}
+
+/// Before `shutdown()`: no more pump work from timers.
+pub fn stop_pump() {
+    STOPPED.set(true);
+}
+
+/// Run `f` on the main thread after `delay` (libdispatch: fires with the
+/// display asleep too, unlike zgx timers).
+pub fn run_after(delay: std::time::Duration, f: impl FnOnce() + 'static) {
+    extern "C" fn call(context: *mut c_void) {
+        let f = unsafe { Box::from_raw(context as *mut Box<dyn FnOnce()>) };
+        f();
+    }
+    let f: Box<Box<dyn FnOnce()>> = Box::new(Box::new(f));
+    unsafe {
+        let when = dispatch_time(0, delay.as_nanos() as i64);
+        dispatch_after_f(when, &raw const _dispatch_main_q, Box::into_raw(f) as *mut c_void, call);
+    }
 }
 
 /// From any thread: hand the request to the main thread.
@@ -114,6 +150,9 @@ pub fn schedule_pump(delay_ms: i64) {
 }
 
 extern "C" fn scheduled(context: *mut c_void) {
+    if STOPPED.get() {
+        return;
+    }
     on_schedule(context as isize as i64);
 }
 
@@ -134,7 +173,7 @@ fn on_schedule(delay_ms: i64) {
 }
 
 extern "C" fn fired(context: *mut c_void) {
-    if context as usize == TIMER.get() {
+    if context as usize == TIMER.get() && !STOPPED.get() {
         TIMER_PENDING.set(false);
         do_work();
     }

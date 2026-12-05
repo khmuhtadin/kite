@@ -15,3 +15,6 @@ anyhow = "1"
 [profile.dev]
 incremental = false
 debug = "line-tables-only"
+
+[profile.release]
+strip = true

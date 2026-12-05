@@ -1,9 +1,16 @@
 #!/bin/bash
-# Build Kite.app: the main executable, the CEF framework, the four Chromium
-# helper apps and the Luau UI, ad-hoc signed.
+# Build Kite.app (the main executable, the CEF framework, the four Chromium
+# helper apps and the Luau UI), sign it inside out, and pack Kite-<version>.dmg.
 #
 #   scripts/bundle-macos.sh            # release build into $TARGET/Kite.app
 #   PROFILE=debug scripts/bundle-macos.sh
+#   DMG=0 scripts/bundle-macos.sh      # skip the disk image (run-dev does)
+#   SIGN_ID="Apple Development: …" scripts/bundle-macos.sh
+#
+# SIGN_ID defaults to ad-hoc ("-"). An ad-hoc signature changes with every
+# build, so macOS asks once per build whether Kite may read its "Kite Safe
+# Storage" keychain item (the cookie encryption key); click Always Allow.
+# With a real identity it asks at most once.
 #
 # Needs the CEF distribution at $CEF_PATH (scripts/fetch-cef.sh).
 set -euo pipefail
@@ -13,9 +20,12 @@ TARGET="${TARGET:-$HOME/Projects/kite-target}"
 CEF_PATH="${CEF_PATH:-$TARGET/cef}"
 PROFILE="${PROFILE:-release}"
 APP="${KITE_APP:-$TARGET/Kite.app}"
+SIGN_ID="${SIGN_ID:--}"
+DMG="${DMG:-1}"
 ID="dev.kite.browser"
-VERSION="0.1.0"
+VERSION="$(sed -nE 's/^version = "(.*)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 FRAMEWORK="Chromium Embedded Framework.framework"
+ENT="$ROOT/scripts/entitlements"
 
 [ -d "$CEF_PATH/$FRAMEWORK" ] || { echo "no CEF at $CEF_PATH (run scripts/fetch-cef.sh)"; exit 1; }
 
@@ -45,41 +55,69 @@ plist() { # path executable identifier is-helper
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
-  $( [ "$4" = 1 ] && echo '<key>LSUIElement</key><string>1</string>' )
+  $( [ "$4" = 1 ] && echo '<key>LSUIElement</key><true/>' )
   $( [ "$4" = 0 ] && echo '<key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
-  <key>NSMicrophoneUsageDescription</key><string>A website wants to use the microphone.</string>' )
+  <key>NSMicrophoneUsageDescription</key><string>A website wants to use the microphone.</string>
+  <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>' )
 </dict>
 </plist>
 EOF
 }
 
+# Copies land on a new file: overwriting a signed binary in place leaves the
+# kernel holding the old signature (launch then fails validation, -67030).
+put() { rm -f "$2"; cp "$1" "$2"; }
+
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
 # Main executable.
-cp "$BIN/kite" "$APP/Contents/MacOS/Kite"
+put "$BIN/kite" "$APP/Contents/MacOS/Kite"
 plist "$APP/Contents/Info.plist" Kite "$ID" 0
 
-# CEF framework (rsync: only what changed after the first copy).
-rsync -a --delete "$CEF_PATH/$FRAMEWORK/" "$APP/Contents/Frameworks/$FRAMEWORK/"
+# CEF framework, without what Kite never loads: locales other than English
+# and Indonesian, and SwiftShader (software WebGL when there is no GPU; every
+# Mac Kite runs on has Metal).
+rsync -a --delete --delete-excluded \
+  --include 'en.lproj' --include 'en_[FMN]*.lproj' --include 'id.lproj' --include 'id_*.lproj' --exclude '*.lproj' \
+  --exclude 'libvk_swiftshader.dylib' --exclude 'vk_swiftshader_icd.json' --exclude 'libvulkan.dylib' \
+  "$CEF_PATH/$FRAMEWORK/" "$APP/Contents/Frameworks/$FRAMEWORK/"
 
-# Helpers: one binary, one app per process kind.
-for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
+# Helpers: one binary, one app per process kind. Chromium picks the app by
+# name ("<helper> (Renderer)" …); each gets its own entitlements below.
+for kind in "" " (GPU)" " (Renderer)" " (Alerts)"; do
   name="Kite Helper$kind"
   suffix="$(echo "$kind" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')"
   helper="$APP/Contents/Frameworks/$name.app"
   mkdir -p "$helper/Contents/MacOS"
-  cp "$BIN/kite-helper" "$helper/Contents/MacOS/$name"
+  put "$BIN/kite-helper" "$helper/Contents/MacOS/$name"
   plist "$helper/Contents/Info.plist" "$name" "$ID.helper${suffix:+.$suffix}" 1
 done
 
 # Luau UI.
 rsync -a --delete --exclude '.DS_Store' "$ROOT/ui/" "$APP/Contents/Resources/ui/"
 
-# Ad-hoc signature, inside out.
-codesign --force --sign - "$APP/Contents/Frameworks/$FRAMEWORK" 2>/dev/null
-for helper in "$APP/Contents/Frameworks/"*Helper*.app; do
-  codesign --force --sign - "$helper" 2>/dev/null
+# Sign inside out (never --deep): the framework's libraries, the framework,
+# each helper with its entitlements, then the app. With a real identity the
+# executables get the hardened runtime (an ad-hoc one cannot have it: library
+# validation would refuse the ad-hoc framework).
+sign() { codesign --force --sign "$SIGN_ID" --timestamp=none "$@" 2>&1 | { grep -v 'replacing existing signature' || true; }; }
+RUNTIME=""
+[ "$SIGN_ID" = - ] || RUNTIME="--options runtime"
+for lib in "$APP/Contents/Frameworks/$FRAMEWORK/Libraries/"*.dylib; do
+  sign "$lib"
 done
-codesign --force --sign - "$APP" 2>/dev/null
+sign "$APP/Contents/Frameworks/$FRAMEWORK"
+for kind in "" " (GPU)" " (Renderer)" " (Alerts)"; do
+  suffix="$(echo "$kind" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')"
+  sign $RUNTIME --entitlements "$ENT/helper${suffix:+-$suffix}.plist" "$APP/Contents/Frameworks/Kite Helper$kind.app"
+done
+sign $RUNTIME --entitlements "$ENT/app.plist" "$APP"
+codesign --verify --deep --strict "$APP"
 
+if [ "$DMG" = 1 ]; then
+  dmg="$(dirname "$APP")/Kite-$VERSION.dmg"
+  rm -f "$dmg"
+  hdiutil create -quiet -volname "Kite $VERSION" -srcfolder "$APP" -fs APFS -format ULFO -ov "$dmg"
+  echo "$dmg"
+fi
 echo "$APP"

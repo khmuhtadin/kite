@@ -89,7 +89,7 @@ return function(H: any): { [string]: any }
 	H.browsers:set({
 		{ id = "chrome", name = "Chrome", cookies = true }, { id = "arc", name = "Arc", cookies = true },
 		{ id = "aside", name = "Aside", cookies = true }, { id = "safari", name = "Safari", cookies = false },
-		{ id = "firefox", name = "Firefox", cookies = false },
+		{ id = "brave", name = "Brave", cookies = true }, { id = "firefox", name = "Firefox", cookies = false },
 	})
 
 	local REPORT = table.concat({
@@ -184,6 +184,19 @@ return function(H: any): { [string]: any }
 		click = { id = "a-click", category = "send", headline = "Send", rememberable = false, target = "Post reply",
 			rows = { { label = "URL", value = "https://x.com/home" }, { label = "Element", value = "Post reply" },
 				{ label = "Text", value = "Congrats on the launch!", key = "text" } } },
+		click_preview = { id = "a-clickp", category = "send", headline = "Click “Post reply” on x.com", rememberable = false,
+			preview = "host:preview_a-clickp", target = "button “Post reply”",
+			rows = { { label = "Site", value = "x.com/home" }, { label = "Text", value = "Congrats on the launch! The dither looks great.", key = "text" } } },
+		read_outside = { id = "a-ro", category = "read_outside", headline = "Read a file outside the project", rememberable = true,
+			rows = { { label = "File", value = "~/Documents/contracts/lease-2026.pdf" } } },
+		write_config = { id = "a-wc", category = "write_config", headline = "Change your shell settings", rememberable = false,
+			rows = { { label = "File", value = "~/.zshrc" }, { label = "Add", value = "alias k=\"kite\"", key = "content" } } },
+		script = { id = "a-script", category = "script", headline = "Run JavaScript on mail.google.com", rememberable = true,
+			rows = { { label = "Site", value = "mail.google.com" }, { label = "Script", value = "document.querySelectorAll('tr.zA').length", key = "script" } } },
+		request = { id = "a-req", category = "request", headline = "Call an API", rememberable = true,
+			rows = { { label = "Request", value = "POST https://api.linear.app/graphql" }, { label = "Tool", value = "linear · create_issue" } } },
+		kite_settings = { id = "a-ks", category = "kite_settings", headline = "Add a provider to Kite", rememberable = false,
+			rows = { { label = "Provider", value = "OpenRouter" }, { label = "Model", value = "anthropic/claude-sonnet-4.5", key = "model" } } },
 		browse = { id = "a-browse", category = "browse", headline = "Open a page in a new tab", rememberable = true,
 			rows = { { label = "URL", value = "https://www.lufthansa.com/de/en/flight-search" } } },
 	}
@@ -455,7 +468,7 @@ return function(H: any): { [string]: any }
 
 	-- ── Safety, Bin, appearance, dictation ──────────────────────────────────────────────────────────────────────
 	local CHECKS = { "read_outside", "write_in_project", "write_outside", "write_config", "shell", "shell_destructive",
-		"send", "pay", "signin", "browse", "script" }
+		"send", "pay", "signin", "browse", "script", "request", "kite_settings" }
 	local checks = {}
 	for _, c in CHECKS do
 		table.insert(checks, {
@@ -1221,6 +1234,86 @@ return function(H: any): { [string]: any }
 				chat.project = arg.project
 			end
 		end)
+	end
+
+	-- ── Outside agents, more scenarios (agent panel redesign) ───────────────────────────────────────────────────
+	H.external:set({ ["claude-code"] = false, codex = false })
+	mock.connect_external = function(arg: { agent: string })
+		H.external:update(function(e)
+			e[arg.agent] = true
+		end)
+		notices += 1
+		H.notice:set({ id = notices, text = "Kite is set up in " .. arg.agent .. ". Restart it to pick it up.", kind = "success" })
+	end
+	mock.disconnect_external = function(arg: { agent: string })
+		H.external:update(function(e)
+			e[arg.agent] = false
+		end)
+	end
+
+	local RICH = {
+		{ kind = "comparison", data = { title = "Noise-cancelling headphones", columns = { "Sony WH-1000XM5", "Bose QC45" },
+			rows = { { label = "Price", values = { "$279", "$199" } }, { label = "Battery", values = { "30 h", "24 h" } },
+				{ label = "Weight", values = { "250 g", "238 g" } }, { label = "Multipoint", values = { "Yes", "Yes" } } } } },
+		{ kind = "products", data = { items = {
+			{ title = "Sony WH-1000XM5", url = "https://www.amazon.com/dp/B09XS7JWHH", price = "$279", rating = "4.6", note = "Best noise cancelling" },
+			{ title = "Bose QuietComfort 45", url = "https://www.amazon.com/dp/B098FKXT8L", price = "$199", rating = "4.5", note = "Lightest" },
+		} } },
+		{ kind = "sources", data = { items = {
+			{ title = "The best noise-cancelling headphones", url = "https://www.rtings.com/headphones/reviews/best/noise-cancelling", snippet = "Sony leads on isolation; Bose on comfort." },
+			{ title = "Sony WH-1000XM5 review", url = "https://www.theverge.com/sony-wh-1000xm5-review" },
+		} } },
+		{ kind = "checklist", data = { title = "Before you buy", items = {
+			{ text = "Compare prices on 3 sites", done = true }, { text = "Check return window", done = true }, { text = "Look for a coupon" } } } },
+		{ kind = "table", data = { columns = { "Store", "Price", "Ships" },
+			rows = { { "Amazon", "$279", "Tomorrow" }, { "Best Buy", "$299", "Pickup today" }, { "B&H", "$278", "3 days" } } } },
+		{ kind = "automation", data = { id = 3, name = "Price drop alert", prompt = "Check the XM5 price daily and tell me if it drops under $250.", schedule = "daily 09:00" } },
+	}
+
+	local baseScenario = mock.scenario
+	mock.scenario = function(name: string)
+		H.page_summary:set(nil)
+		H.dictation:set({ state = "idle", text = "", final = false, error = nil })
+		if name == "subagents" then
+			mock.open_chat(6)
+			edit(function(chat)
+				chat.status = "working"
+				table.insert(chat.messages, { id = 4, role = "tool", tool = "spawn", text = "2 subagents: hotels, trains", detail = "subagent 10: Find hotels in Alfama under €150\nsubagent 11: Check train options Porto → Lisbon" })
+			end)
+			H.panel:set(true)
+			return
+		elseif name == "project" then
+			baseScenario("conversation")
+			return
+		elseif name == "newproject" then
+			baseScenario("conversation")
+			return
+		elseif name == "rich" then
+			baseScenario("rich")
+			edit(function(chat)
+				chat.messages[7].blocks = RICH
+			end)
+			return
+		elseif name == "takeover" then
+			baseScenario("taken_over")
+			return
+		elseif name == "summary" then
+			baseScenario("empty")
+			H.page_summary:set({ tab = 103, url = "https://news.ycombinator.com/", title = "Hacker News", status = "done",
+				text = "- A news aggregator for tech and startups\n- Top story: **Rust 1.92** ships async closures\n- 3 Show HN posts on local-first apps" })
+			return
+		elseif name == "working" then
+			baseScenario("streaming")
+			edit(function(chat)
+				table.insert(chat.messages, { id = 6, role = "user", text = "Also add the hiring numbers", steer = true })
+			end)
+			return
+		elseif name == "dictation" then
+			baseScenario("empty")
+			H.dictation:set({ state = "listening", text = "Find me a window seat on the Friday", final = false, error = nil })
+			return
+		end
+		baseScenario(name)
 	end
 	return mock
 end

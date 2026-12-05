@@ -8,6 +8,9 @@ local Orb = require("../../kit/orb")
 local Sh = require("../../kit/shaders")
 local H = require("../../host")
 local Names = require("./names")
+local Blocks = require("./blocks")
+local Page = require("./pagecard")
+local External = require("./external")
 local contract = require("../../host/contract")
 type Message = contract.Message
 
@@ -17,7 +20,7 @@ local Messages = {}
 local TOOL_ICONS: { [string]: string } = {
 	read = "file", read_file = "file", write = "pencil", write_file = "pencil", edit = "pencil", edit_file = "pencil",
 	multiedit = "pencil", bash = "terminal", shell = "terminal", grep = "search", glob = "search", list = "folder",
-	ls = "folder", websearch = "search", webfetch = "globe",
+	ls = "folder", websearch = "search", webfetch = "globe", spawn = "branch", task = "branch", agent = "branch",
 }
 local function toolIcon(name: string?): string
 	return TOOL_ICONS[string.lower(name or "")] or "globe"
@@ -42,13 +45,27 @@ local function caret(): any
 end
 
 local function userRow(id: number): any
-	return ui.row {
-		justify = "end",
+	local m = H.message(id)
+	local steer = m ~= nil and m.steer == true
+	return ui.column {
+		items = "end",
 		pl = 40,
+		gap = 4,
+		-- Sent while the agent worked: it steered the running turn.
+		if steer
+			then ui.row {
+				gap = 5,
+				items = "center",
+				pr = 4,
+				color = C.accent_text,
+				Icons.icon("steer", 12),
+				ui.text { "steering", text_size = T.type.small.size, weight = 500 },
+			}
+			else nil,
 		ui.column {
-			bg = C.raised,
+			bg = if steer then C.accent_wash else C.raised,
 			border = 1,
-			border_color = C.line_subtle,
+			border_color = if steer then C.accent_line else C.line_subtle,
 			rounded = T.radius.lg,
 			px = 14,
 			py = 10,
@@ -56,8 +73,8 @@ local function userRow(id: number): any
 			selectable = true,
 			ui.text {
 				function()
-					local m = H.message(id)
-					return if m then m.text else ""
+					local msg = H.message(id)
+					return if msg then msg.text else ""
 				end,
 				wrap = true,
 				color = C.text,
@@ -67,25 +84,58 @@ local function userRow(id: number): any
 	}
 end
 
+-- A reply: markdown (a caret while streaming), or with math set once it finished, then any rich blocks.
 local function assistantRow(id: number): any
 	local streaming = ui.computed(function()
 		local m = H.message(id)
 		return m ~= nil and m.streaming == true
 	end)
+	local hasMath = ui.computed(function()
+		local m = H.message(id)
+		return m ~= nil and m.math ~= nil and #m.math > 0 and not m.streaming
+	end)
+	local hasText = ui.computed(function()
+		local m = H.message(id)
+		return m ~= nil and (m.text ~= "" or m.streaming == true)
+	end)
+	local blockCount = ui.computed(function()
+		local m = H.message(id)
+		return if m and m.blocks then #m.blocks else 0
+	end)
 	return ui.column {
-		gap = 4,
-		ui.markdown_view {
-			function()
-				local m = H.message(id)
-				return if m then m.text else ""
-			end,
-			gap = 12,
-			text_size = T.type.body.size,
-			line_height = 22,
-			color = C.text,
-			breaks = false,
-		},
-		ui.show(streaming, caret),
+		gap = 12,
+		ui.show(hasText, function()
+			return ui.show(hasMath, function()
+				local m = H.message(id) :: Message
+				return Blocks.text(m.text, m.math :: { any })
+			end, function()
+				return ui.column {
+					gap = 4,
+					ui.markdown_view {
+						function()
+							local m = H.message(id)
+							return if m then m.text else ""
+						end,
+						gap = 12,
+						text_size = T.type.body.size,
+						line_height = 22,
+						color = C.text,
+						breaks = false,
+					},
+					ui.show(streaming, caret),
+				}
+			end)
+		end),
+		ui.show(function()
+			return blockCount:get() > 0
+		end, function()
+			local m = H.message(id) :: Message
+			local list = {}
+			for _, b in m.blocks :: { any } do
+				table.insert(list, Blocks.block(b))
+			end
+			return ui.column { gap = 10, table.unpack(list) }
+		end),
 	}
 end
 
@@ -228,8 +278,6 @@ end
 -- Nothing said yet: Kite's mark in a dithered halo, the agent's name in the display face, what it can do, and a few
 -- starting points that send at once.
 local STARTERS = {
-	{ icon = "file", text = "Summarize the page I have open" },
-	{ icon = "search", text = "Compare prices for this across three sites" },
 	{ icon = "folder", text = "Tidy up the project folder and tell me what changed" },
 }
 
@@ -262,21 +310,24 @@ local function empty(): any
 	for _, s in STARTERS do
 		table.insert(starters, starter(s))
 	end
-	return ui.column {
+	return ui.scroll {
 		grow = 1,
+		min_h = 0,
+		ui.column {
+		min_h = "100%",
 		items = "center",
 		justify = "center",
-		gap = 22,
-		px = 28,
-		pb = 24,
+		gap = 18,
+		px = 24,
+		py = 16,
 		ui.div {
-			w = 120,
-			h = 120,
+			w = 104,
+			h = 104,
 			items = "center",
 			justify = "center",
 			relative = true,
-			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 120, h = 120, rounded = 60 }, Sh.recipe.halo, C.accent, 0.5)),
-			Orb { status = H.status, size = 52 },
+			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 104, h = 104, rounded = 52 }, Sh.recipe.halo, C.accent, 0.5)),
+			Orb { status = H.status, size = 46 },
 		},
 		ui.column {
 			items = "center",
@@ -303,7 +354,9 @@ local function empty(): any
 				max_w = 300,
 			},
 		},
-		ui.column { gap = 6, w_full = true, max_w = 340, table.unpack(starters) },
+		ui.column { gap = 6, w_full = true, max_w = 340, Page.starter(), table.unpack(starters) },
+		External.view(),
+		},
 	}
 end
 
@@ -340,6 +393,7 @@ function Messages.view(): any
 		return if chat then tostring(chat.id) else "none"
 	end, transcript, {
 		grow = 1,
+		min_h = 0,
 		mode = "wait",
 		enter = { opacity = { 0, 1 }, duration = M.base, ease = M.ease.out },
 		exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },

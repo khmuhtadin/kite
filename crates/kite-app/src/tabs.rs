@@ -24,7 +24,7 @@ pub type TabId = u64;
 pub const NEW_TAB_URL: &str = "https://www.google.com/";
 const SEARCH_URL: &str = "https://www.google.com/search?q=";
 /// The page background before content paints (matches tokens.luau `bg.page`).
-const PAGE_BACKGROUND: u32 = 0xFF_16_16_18;
+const PAGE_BACKGROUND: u32 = 0xFF_18_17_15;
 
 pub static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 /// Browsers created and not yet destroyed (quit waits for zero).
@@ -116,6 +116,16 @@ struct Tab {
     can_forward: bool,
 }
 
+impl Tab {
+    fn set_url(&mut self, url: String) {
+        // Another site: its icon comes with its own favicon event.
+        if host(&self.url) != host(&url) {
+            self.favicon = None;
+        }
+        self.url = url;
+    }
+}
+
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
@@ -141,7 +151,7 @@ impl Tabs {
                 }
             }
             Ev::Title(id, title) => self.update(id, |t| t.title = title),
-            Ev::Url(id, url) => self.update(id, |t| t.url = url),
+            Ev::Url(id, url) => self.update(id, |t| t.set_url(url)),
             Ev::FaviconUrl(id, url) => {
                 if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
                     let mut callback = FaviconDownload::new(id);
@@ -308,7 +318,7 @@ impl Tabs {
         };
         tab.browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
         let id = tab.id;
-        self.update(id, |t| t.url = url);
+        self.update(id, |t| t.set_url(url));
         self.focus_page();
     }
 
@@ -399,6 +409,12 @@ impl Tabs {
     pub fn active_id(&self) -> Option<TabId> {
         self.active
     }
+}
+
+/// The host of a URL ("" when it has none).
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
 /// What was typed: a URL as is, a host gets https, anything else a search.
@@ -618,4 +634,25 @@ wrap_download_image_callback! {
 pub fn context_ready() {
     CONTEXT_READY.store(true, Ordering::Release);
     send(Ev::Ready);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_becomes_a_url() {
+        assert_eq!(fix_url("https://a.b/c"), "https://a.b/c");
+        assert_eq!(fix_url("example.com"), "https://example.com");
+        assert_eq!(fix_url("localhost:3000"), "http://localhost:3000");
+        assert_eq!(fix_url("kite browser"), "https://www.google.com/search?q=kite+browser");
+        assert_eq!(fix_url("a&b"), "https://www.google.com/search?q=a%26b");
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(host("https://en.wikipedia.org/wiki/Kite"), "en.wikipedia.org");
+        assert_eq!(host("https://example.com?q=1"), "example.com");
+        assert_eq!(host("about:blank"), "");
+    }
 }

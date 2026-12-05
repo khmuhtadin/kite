@@ -11,7 +11,8 @@
 //!   js <code>             run JavaScript in the active page
 //!   views [path]          the window's view tree, frames and flags
 //!   quit                  quit as ⌘Q does
-//!   cmdkey <char>         ⌘<char> typed into the active page
+//!   cmdkey <char>         ⌘<char> sent into the active page (CEF SendKeyEvent)
+//!   pagekey <char>        ⌘<char> as typed with the page focused (an NSEvent)
 use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
@@ -82,6 +83,12 @@ fn run(host: &ScriptHost, line: &str) {
         "cmdkey" => {
             tabs::with(|t| t.send_cmd_key(arg.chars().next().unwrap_or('t')));
         }
+        // ⌘<char> typed with the page focused: a real NSEvent through
+        // NSApp's sendEvent:, as the keyboard would deliver it.
+        "pagekey" => {
+            tabs::with(|t| t.focus_page());
+            cmd_key(arg.chars().next().unwrap_or('t'));
+        }
         "js" => {
             tabs::with(|t| t.eval(arg));
         }
@@ -96,6 +103,42 @@ fn run(host: &ScriptHost, line: &str) {
             let _ = std::fs::write(if arg.is_empty() { "/tmp/kite-views.txt" } else { arg }, out);
         }
         _ => eprintln!("kite debug: unknown command {line:?}"),
+    }
+}
+
+fn cmd_key(key: char) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::{NSPoint, NSString};
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let app = objc2_app_kit::NSApp(mtm);
+    let Some(window) = app.keyWindow().or_else(|| app.windows().iter().find(|w| w.isVisible())) else { return };
+    // macOS virtual key codes for the keys Kite binds.
+    let code: u16 = match key {
+        't' => 17,
+        'w' => 13,
+        'l' => 37,
+        'r' => 15,
+        '[' => 33,
+        ']' => 30,
+        _ => 0,
+    };
+    let text = NSString::from_str(&key.to_string());
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            kind,
+            NSPoint::new(0., 0.),
+            NSEventModifierFlags::Command,
+            0.,
+            window.windowNumber(),
+            None,
+            &text,
+            &text,
+            false,
+            code,
+        );
+        if let Some(event) = event {
+            app.sendEvent(&event);
+        }
     }
 }
 

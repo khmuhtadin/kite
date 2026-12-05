@@ -8,6 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+pub mod agents;
 mod tools;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -59,7 +60,9 @@ const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot`
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
 `memory_search` holds what the user told Kite to remember (preferences, facts about them, their accounts and projects): \
-search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`.";
+search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
+For big tasks, run parts in parallel with `agents_start` / `agents_wait`; share findings with `board_post` / `board_read`; \
+`project_info` has the chat's project; `tabs_handoff` gives a tab you opened to the user.";
 
 pub struct Server {
     browser: Arc<dyn Browser>,

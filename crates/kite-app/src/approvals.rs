@@ -120,6 +120,7 @@ pub struct KiteApprover;
 impl kite_mcp::Approver for KiteApprover {
     fn approve(&self, chat: Option<&str>, mut a: Action) -> bool {
         let id = chat.and_then(|c| c.parse::<i64>().ok());
+        a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd));
         check(a)
     }

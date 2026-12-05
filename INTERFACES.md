@@ -38,6 +38,8 @@ Categories and defaults:
 - Rules with an empty subject are never made, and stored rules are ignored for actions that are not rememberable. ACP's `kind` in args is only honoured for agents named `acp:<name>`.
 - Paths: `~` expanded, relative to the project (or the command's `cwd`), symlinks resolved by canonicalizing the deepest existing ancestor; a `..` after it means outside.
 
+Agent tools (kite-mcp `agents.rs`): `agents_available`, `agents_wait`, `agents_list`, `agents_result`, `board_read`, `project_info` are `read`; `agents_start`, `agents_send`, `agents_cancel`, `board_post`, `tabs_handoff` are `browse` (allowed; kite-app limits subagents); `project_note_add` is `write_in_project`. None of them changes permissions: a subagent's own actions are classified on their own.
+
 Tool names it must classify: Claude Code (`Read`, `Write`, `Edit`, `MultiEdit`, `Bash`, `Glob`, `Grep`, `WebFetch`, `NotebookEdit`, `mcp__kite__*`), Codex (`commandExecution`, `fileChange`), ACP (`kind`: read/edit/delete/move/search/execute/think/fetch/other), Kite's own (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash`, browser tools from kite-mcp).
 
 ## kite-automation (browser automation over CDP, no CEF dependency)
@@ -64,6 +66,7 @@ pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: ..) 
 ```
 Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
+Agent tools (`agents.rs`; kite-app implements `pub trait Orchestra { fn call(&self, chat: i64, tool: &str, args: &Value) -> Result<String>; fn tab_opened(&self, chat: i64, tab: TabId); fn owns(&self, chat: i64, tab: TabId) -> bool; }`, set once with `kite_mcp::agents::set_orchestra`): `agents_available`, `agents_start {tasks:[{task, agent?, cwd?, model?}]}`, `agents_wait {ids?, timeout_s?}`, `agents_list`, `agents_result {id}`, `agents_send {id, message}`, `agents_cancel {id}`, `board_post {text, to?}`, `board_read {since?}`, `project_info`, `project_note_add {text}`, `tabs_handoff {tab}`. Each goes through the Approver first and needs `?chat=` (outside agents get an error). `open` tells the Orchestra the tab is the chat's; `tabs {mine: true}` lists only the chat's tabs.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 
 ## kite-agents
@@ -85,6 +88,14 @@ pub trait Session: Send {
   fn resume_id(&self) -> Option<String> { None }      // Claude session id, Codex thread id
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
+
+// orchestra.rs: subagents. Ids are chat ids (the app makes the chat). One worker thread per subagent owns its
+// session: task, then queued follow-ups; the last turn's text is the result. Idle `idle` → process ends; the next
+// follow-up resumes (`resume_id`). MAX_CHILDREN = 6 working per parent, MAX_DEPTH = 2.
+pub trait Hooks: Send + Sync { fn start(..) -> Result<Box<dyn Session>>; fn approve(&self, chat: i64, a: Action) -> bool; fn update(&self, chat: i64, u: Update); }
+pub enum Update<'a> { Prompt(&'a str), Event(&'a Event), Status(Status) }   // Status: Working | Done | Error | Cancelled
+pub struct Orchestra;  // new(hooks, idle); check(parent, n); start(Spec); send(caller, id, msg); cancel(id) (and its subtree);
+                       // cancel_children(parent); wait(caller, ids, timeout) -> Vec<Info>; list(parent); info(id)
 ```
 Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply. Trust assumption: the user's rc files are trusted not to add bypass flags (Kite cannot see the final command line); agent writes to rc files and agent config are `write_config`.
 Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). Native file/shell tools stay ON; every approval goes through `Event::Permission`.
@@ -94,7 +105,7 @@ Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`
 - OpenAi: minimal loop on `/v1/chat/completions` with streaming + tools (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` rooted at cwd, plus browser tools fetched from the MCP server via `tools/list` / `tools/call`), max 50 rounds; each tool call emits Event::Permission when kite-perm says Ask.
 
 ## kite-store (rusqlite, bundled)
-One file `kite.db`: tables `history(url,title,visited_at)`, `bookmarks`, `tabs/spaces session`, `chats(id, title, agent, cwd, created_at)`, `messages`, `memory` with FTS5 (`memory_search`, `memory_write`). Simple functions, no ORM.
+One file `kite.db`: tables `history(url,title,visited_at)`, `bookmarks`, `tabs/spaces session`, `chats(id, title, agent, cwd, created_at, project_id, parent_id)` (the two columns are added to an older kite.db at open), `messages`, `memory` with FTS5 (`memory_search`, `memory_write`), `projects(id, name, folder, instructions, created_at)`, `project_notes(id, project_id, chat_id, text, created_at)`, `board(id, scope, chat_id, to_chat, text, created_at)` (scope `project:<id>`, or `chat:<top chat id>` for chats in no project; a post with `to_chat` is read only by it and its author). Simple functions, no ORM.
 
 ## kite-app
-CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2). Implements `Browser` and `Approver`, owns the tab list, runs kite-mcp HTTP server on 127.0.0.1 random port (bound once) with random token, writes `mcp.json`. Provider API keys go to the Keychain through Security.framework (never argv).
+CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2). Implements `Browser`, `Approver` and the agent `Orchestra` (`orchestra.rs`: subagent chats linked by `parent_id`, approval cards name the subagent, agent tabs in `kite.tabs[].agent_chat` / `agent_done`, stopping a chat cancels its subagents; `projects.rs`: `kite.projects`, the open project's folder is new chats' default cwd, project instructions/notes/board go before each prompt), owns the tab list, runs kite-mcp HTTP server on 127.0.0.1 random port (bound once) with random token, writes `mcp.json`. Provider API keys go to the Keychain through Security.framework (never argv).

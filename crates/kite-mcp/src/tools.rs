@@ -22,9 +22,16 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
 }
 
 pub fn list() -> Value {
+    let mut all = browser_tools();
+    all.as_array_mut().unwrap().extend(crate::agents::list());
+    all
+}
+
+fn browser_tools() -> Value {
     let r = json!({"type": "string", "description": REF});
     json!([
-        tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.", json!({}), &[], true),
+        tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.",
+            json!({"mine": {"type": "boolean", "description": "Only the tabs you opened in this chat."}}), &[], true),
         tool("open", "Open a URL in a new tab and make it the current tab. Waits for load and returns the page snapshot, so no separate snapshot call is needed.",
             json!({"url": {"type": "string", "description": "Absolute URL, e.g. https://example.com"}}), &["url"], false),
         tool("navigate", "Load a URL in the current tab, wait for it to finish loading, and return the page snapshot.",
@@ -93,9 +100,16 @@ impl Server {
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");
         }
+        if let Some(out) = crate::agents::call(self, name, &args, chat) {
+            return out;
+        }
         if name == "tabs" {
-            self.check(name, args, chat)?;
-            return Ok(text(serde_json::to_string_pretty(&self.browser.tabs())?));
+            self.check(name, args.clone(), chat)?;
+            let mut tabs = self.browser.tabs();
+            if args["mine"].as_bool() == Some(true) {
+                tabs.retain(|t| crate::agents::mine(chat, t.id));
+            }
+            return Ok(text(serde_json::to_string_pretty(&tabs)?));
         }
         if name == "memory_search" {
             self.check(name, args.clone(), chat)?;
@@ -117,6 +131,7 @@ impl Server {
         if name == "open" {
             self.check(name, args.clone(), chat)?;
             let tab = self.browser.open("about:blank")?;
+            crate::agents::opened(chat, tab);
             self.set_current(tab);
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
@@ -171,7 +186,7 @@ impl Server {
     }
 
     /// Ask the Approver before a browser action.
-    fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
+    pub(crate) fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
         let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
         if !self.approver.approve(chat, action) {
             bail!("the user denied {tool}");

@@ -210,6 +210,12 @@ pub fn classify(a: &Action) -> Category {
         // Kite's memory (kite.db): reading it is a read; a note is a local write like one in the project.
         "memory_search" => Category::Read,
         "memory_write" => Category::WriteInProject,
+        // Agents working together (kite-mcp agents.rs). Nothing here changes permissions: a subagent's own
+        // actions are classified on their own. Starting, steering and stopping are allowed like browsing
+        // (kite-app limits how many run).
+        "agents_available" | "agents_wait" | "agents_list" | "agents_result" | "board_read" | "project_info" => Category::Read,
+        "agents_start" | "agents_send" | "agents_cancel" | "board_post" | "tabs_handoff" => Category::Browse,
+        "project_note_add" => Category::WriteInProject,
         "sign_in" | "signin" => Category::Signin,
         // Browser tools from kite-mcp
         "eval" => Category::Script,
@@ -699,6 +705,7 @@ pub fn describe(a: &Action) -> Card {
         Category::WriteConfig => "Change agent, git or shell settings".to_string(),
         Category::Script => "Run JavaScript in the page".to_string(),
         Category::WriteInProject if tool == "memory_write" => "Save to memory".to_string(),
+        Category::WriteInProject if tool == "project_note_add" => "Save a project note".to_string(),
         Category::WriteInProject => "Change files in the project".to_string(),
         Category::WriteOutside => "Change files outside the project".to_string(),
         Category::Shell if command(&a.args).is_none() => format!("Use tool {tool}"),

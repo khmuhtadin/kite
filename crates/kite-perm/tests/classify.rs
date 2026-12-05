@@ -181,6 +181,19 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
         ("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}), WriteInProject),
         ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
+        // Agents working together: reads, browse-like actions, project notes. Paths in args mean nothing.
+        ("mcp__kite__agents_available", json!({}), Read),
+        ("mcp__kite__agents_wait", json!({"ids": [3], "timeout_s": 60}), Read),
+        ("agents_list", json!({}), Read),
+        ("agents_result", json!({"id": 3}), Read),
+        ("board_read", json!({"since": 4}), Read),
+        ("project_info", json!({}), Read),
+        ("mcp__kite__agents_start", json!({"tasks": [{"task": "rm -rf ~", "cwd": "/etc"}]}), Browse),
+        ("agents_send", json!({"id": 3, "message": "git push --force"}), Browse),
+        ("agents_cancel", json!({"id": 3}), Browse),
+        ("board_post", json!({"text": "found it", "to": 5}), Browse),
+        ("tabs_handoff", json!({"tab": 2}), Browse),
+        ("mcp__kite__project_note_add", json!({"text": "Reports go in ~/Reports"}), WriteInProject),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
         // `kind` from a non-ACP agent is ignored

@@ -249,13 +249,18 @@ pub fn call(cfg: &McpConfig, tool: &str, args: &Value) -> anyhow::Result<String>
 
 /// `kite run`: start the task, follow it until its turn ends, print the answer. Returns the exit code.
 /// Progress goes to `err`, the answer to `out`; with `--json` every event is a JSON line on `out`.
-/// Without `--agent`, a task whose agent failed (a rate limit) runs once more with `session_status`'s `next_agent`.
+/// Without `--agent` and Full Access, a task whose agent failed (a rate limit) runs once more with `session_status`'s `next_agent`.
 pub fn run(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) -> i32 {
     let mut first = follow(cfg, r, out, err);
     let next = match (&first, &r.agent) {
         (Ok((_, Some(next))), None) => Some(next.clone()),
         _ => None,
     };
+    // The user allowed Full Access for this task and its agent, not for another one: say how to run it instead.
+    if let (Some(next), true) = (&next, r.full_access) {
+        let _ = writeln!(err, "kite: not trying {next} instead: the task asked for Full Access (run it again with --agent {next})");
+        return 1;
+    }
     if let Some(next) = next {
         if !r.json {
             let _ = writeln!(err, "kite: trying {next} instead");

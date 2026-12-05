@@ -53,11 +53,10 @@ local function pageTab(): any
 	return t
 end
 
--- The picker's rows (tracked): the last search's results, once they answer the text typed now.
+-- The picker's rows (tracked): the last search's results (kept while the next search runs, so rows don't flash).
 local mentionItems = ui.computed(function(): { any }
-	local q = mention:get()
 	local m = H.mentions:get()
-	if q == nil or m.q ~= q then
+	if mention:get() == nil then
 		return {}
 	end
 	return table.move(m.items, 1, math.min(#m.items, 10), 1, {})
@@ -448,7 +447,7 @@ local KIND_LABEL = { tab = "Tab", history = "History", memory = "Memory", file =
 local function mentionPicker(): any
 	local function row(item: any, i: number): any
 		local selected = ui.computed(function()
-			return mentionSel:get() == i
+			return math.min(mentionSel:get(), #mentionItems:get()) == i
 		end)
 		local tab = if item.kind == "tab" then tonumber(item.ref) else nil
 		return B.pressable {
@@ -623,7 +622,7 @@ local function composer(): any
 						mentionSel:set((mentionSel:peek() - 2) % n + 1)
 						return true
 					elseif (e.key == "Enter" or e.key == "Tab") and n > 0 then
-						pick(mentionItems:peek()[mentionSel:peek()])
+						pick(mentionItems:peek()[math.min(mentionSel:peek(), n)])
 						return true
 					end
 				end

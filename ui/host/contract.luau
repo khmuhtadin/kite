@@ -107,9 +107,17 @@ export type Suggestion = { title: string, url: string, kind: string } -- kind: "
 --   suggest          arg: string (the omnibox text) → `kite.suggestions`
 -- Commands: toggle_panel (⌘E), new_chat (⌘⇧E)
 
+-- ── Permission mode and layout (added before implementation) ─────────────────────────────────────────────────────
+-- `kite.permission_mode`: "guard" (default: kite-perm decides allow/ask/deny) | "full" (Full Access: every agent
+--   action runs with no approval card; meant for testing; the UI shows a persistent warning while it is on).
+-- `kite.sidebar`: boolean, whether the left tab sidebar is shown (persisted). Hidden = content takes the full width;
+--   hovering the left window edge peeks it in as an overlay.
+-- Actions: set_permission_mode arg: "guard" | "full";  toggle_sidebar no arg.
+-- Commands: toggle_sidebar (⌘S)
+
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
-	"save_provider", "remove_provider", "set_write_in_project", "set_model", "import_browser", "suggest" }
-M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat" }
+	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest" }
+M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
 return M

@@ -34,95 +34,162 @@ local ok = T.oklch
 local HUE = 50
 local KITE = 52 -- the accent's hue
 
-T.color = {
-	window = ok(0.165, 0.011, HUE), -- the window and sidebar
-	page = ok(0.195, 0.011, HUE), -- behind a page before it paints (tabs.rs PAGE_BACKGROUND)
-	raised = ok(0.235, 0.013, HUE), -- hover fills
-	selected = ok(0.275, 0.016, HUE), -- the active tab, a pressed control
-	field = ok(0.205, 0.012, HUE), -- the omnibox, inputs
-	line = ok(0.31, 0.014, HUE),
-	text = ok(0.955, 0.012, 75), -- warm paper
-	text_secondary = ok(0.80, 0.016, 70),
-	text_muted = ok(0.645, 0.018, 65),
-	inset = ok(0.135, 0.009, HUE), -- code, tool detail, wells
-	elevated = ok(0.215, 0.013, HUE), -- menus, popovers, dialogs, toasts
-	card = ok(0.195, 0.012, HUE), -- grouped rows inside a dialog
-	line_subtle = ok(0.255, 0.013, HUE),
-	line_strong = ok(0.40, 0.016, HUE),
-	text_faint = ok(0.49, 0.016, 60),
-	accent = ok(0.745, 0.165, KITE), -- kite orange: focus, progress, the primary button, the active tab
-	accent_hover = ok(0.80, 0.15, KITE),
-	accent_text = ok(0.80, 0.14, KITE + 6), -- orange text on the dark ground
-	accent_wash = ok(0.745, 0.165, KITE, 0.13),
-	accent_line = ok(0.745, 0.165, KITE, 0.42),
-	on_accent = ok(0.20, 0.04, KITE),
-	ink = ok(0.955, 0.012, 75), -- a light fill (the user's bubble edge, knobs)
-	on_ink = ok(0.165, 0.011, HUE),
-	scrim = ok(0.07, 0.008, HUE, 0.62),
-	selection = ok(0.745, 0.165, KITE, 0.30),
-	clear = "#00000000",
-	-- Approval tints: pay and destructive shell are red, send is gold; the rest stay neutral. Full Access is red.
-	danger = ok(0.68, 0.19, 24),
-	danger_text = ok(0.76, 0.14, 24),
-	danger_wash = ok(0.68, 0.19, 24, 0.12),
-	danger_line = ok(0.68, 0.19, 24, 0.42),
-	danger_surface = ok(0.225, 0.035, 24), -- a red-tinted elevated card
-	warning = ok(0.84, 0.14, 92),
-	warning_wash = ok(0.84, 0.14, 92, 0.10),
-	warning_line = ok(0.84, 0.14, 92, 0.36),
-	warning_surface = ok(0.23, 0.03, 92),
-	-- Agent status (the orb): working, waiting, question, done, error.
-	working = ok(0.80, 0.12, KITE),
-	waiting = ok(0.86, 0.14, 92),
-	question = ok(0.74, 0.12, 240),
-	done = ok(0.78, 0.15, 150),
-	error = ok(0.68, 0.19, 24),
-	orb_ground = ok(0.245, 0.016, HUE),
-	orb_working = ok(0.27, 0.06, KITE),
-	orb_waiting = ok(0.30, 0.06, 92),
-	orb_question = ok(0.28, 0.05, 240),
-	orb_done = ok(0.28, 0.05, 150),
-	orb_error = ok(0.28, 0.07, 24),
+-- The dark palette (the default) and the light one: warm paper with the same ember ink and kite orange. `T.apply`
+-- copies one into `T.color` in place, so `local C = T.color` stays valid; the shell rebuilds its tree after.
+T.palettes = {
+	dark = {
+		window = ok(0.165, 0.011, HUE), -- the window and sidebar
+		page = ok(0.195, 0.011, HUE), -- behind a page before it paints (tabs.rs PAGE_BACKGROUND)
+		raised = ok(0.235, 0.013, HUE), -- hover fills
+		selected = ok(0.275, 0.016, HUE), -- the active tab, a pressed control
+		field = ok(0.205, 0.012, HUE), -- the omnibox, inputs
+		line = ok(0.31, 0.014, HUE),
+		text = ok(0.955, 0.012, 75), -- warm paper
+		text_secondary = ok(0.80, 0.016, 70),
+		text_muted = ok(0.645, 0.018, 65),
+		inset = ok(0.135, 0.009, HUE), -- code, tool detail, wells
+		elevated = ok(0.215, 0.013, HUE), -- menus, popovers, dialogs, toasts
+		card = ok(0.195, 0.012, HUE), -- grouped rows inside a dialog
+		line_subtle = ok(0.255, 0.013, HUE),
+		line_strong = ok(0.40, 0.016, HUE),
+		text_faint = ok(0.49, 0.016, 60),
+		accent = ok(0.745, 0.165, KITE), -- kite orange: focus, progress, the primary button, the active tab
+		accent_hover = ok(0.80, 0.15, KITE),
+		accent_text = ok(0.80, 0.14, KITE + 6), -- orange text on the dark ground
+		accent_wash = ok(0.745, 0.165, KITE, 0.13),
+		accent_line = ok(0.745, 0.165, KITE, 0.42),
+		on_accent = ok(0.20, 0.04, KITE),
+		ink = ok(0.955, 0.012, 75), -- a light fill (the user's bubble edge, knobs)
+		on_ink = ok(0.165, 0.011, HUE),
+		scrim = ok(0.07, 0.008, HUE, 0.62),
+		selection = ok(0.745, 0.165, KITE, 0.30),
+		clear = "#00000000",
+		-- Approval tints: pay and destructive shell are red, send is gold; the rest stay neutral. Full Access is red.
+		danger = ok(0.68, 0.19, 24),
+		danger_text = ok(0.76, 0.14, 24),
+		danger_wash = ok(0.68, 0.19, 24, 0.12),
+		danger_line = ok(0.68, 0.19, 24, 0.42),
+		danger_surface = ok(0.225, 0.035, 24), -- a red-tinted elevated card
+		warning = ok(0.84, 0.14, 92),
+		warning_wash = ok(0.84, 0.14, 92, 0.10),
+		warning_line = ok(0.84, 0.14, 92, 0.36),
+		warning_surface = ok(0.23, 0.03, 92),
+		-- Agent status (the orb): working, waiting, question, done, error.
+		working = ok(0.80, 0.12, KITE),
+		waiting = ok(0.86, 0.14, 92),
+		question = ok(0.74, 0.12, 240),
+		done = ok(0.78, 0.15, 150),
+		error = ok(0.68, 0.19, 24),
+		orb_ground = ok(0.245, 0.016, HUE),
+		orb_working = ok(0.27, 0.06, KITE),
+		orb_waiting = ok(0.30, 0.06, 92),
+		orb_question = ok(0.28, 0.05, 240),
+		orb_done = ok(0.28, 0.05, 150),
+		orb_error = ok(0.28, 0.07, 24),
+		-- Private tabs: a cool slate ink against the warm ground (no purple), and its deep well.
+		private = ok(0.80, 0.045, 230),
+		private_wash = ok(0.80, 0.045, 230, 0.12),
+		private_line = ok(0.80, 0.045, 230, 0.38),
+		private_surface = ok(0.14, 0.012, 230),
+		shadow = "#0A0502",
+	},
+	light = {
+		window = ok(0.945, 0.010, 75),
+		page = ok(0.985, 0.005, 75),
+		raised = ok(0.905, 0.012, 70),
+		selected = ok(0.88, 0.016, 65),
+		field = ok(0.975, 0.006, 75),
+		line = ok(0.84, 0.014, 65),
+		text = ok(0.22, 0.014, HUE),
+		text_secondary = ok(0.38, 0.016, HUE),
+		text_muted = ok(0.50, 0.018, 55),
+		inset = ok(0.925, 0.010, 72),
+		elevated = ok(0.99, 0.004, 75),
+		card = ok(0.965, 0.008, 75),
+		line_subtle = ok(0.89, 0.012, 70),
+		line_strong = ok(0.74, 0.016, 60),
+		text_faint = ok(0.62, 0.016, 60),
+		accent = ok(0.70, 0.17, KITE),
+		accent_hover = ok(0.66, 0.17, KITE),
+		accent_text = ok(0.56, 0.15, KITE),
+		accent_wash = ok(0.70, 0.17, KITE, 0.12),
+		accent_line = ok(0.70, 0.17, KITE, 0.45),
+		on_accent = ok(0.20, 0.04, KITE),
+		ink = ok(0.22, 0.014, HUE),
+		on_ink = ok(0.975, 0.006, 75),
+		scrim = ok(0.25, 0.012, HUE, 0.30),
+		selection = ok(0.70, 0.17, KITE, 0.25),
+		clear = "#00000000",
+		danger = ok(0.58, 0.20, 24),
+		danger_text = ok(0.50, 0.17, 24),
+		danger_wash = ok(0.58, 0.20, 24, 0.10),
+		danger_line = ok(0.58, 0.20, 24, 0.40),
+		danger_surface = ok(0.965, 0.02, 24),
+		warning = ok(0.70, 0.14, 80),
+		warning_wash = ok(0.75, 0.14, 85, 0.14),
+		warning_line = ok(0.70, 0.14, 80, 0.40),
+		warning_surface = ok(0.965, 0.03, 92),
+		working = ok(0.66, 0.15, KITE),
+		waiting = ok(0.72, 0.14, 80),
+		question = ok(0.58, 0.13, 240),
+		done = ok(0.60, 0.15, 150),
+		error = ok(0.58, 0.20, 24),
+		orb_ground = ok(0.86, 0.014, 65),
+		orb_working = ok(0.88, 0.06, KITE),
+		orb_waiting = ok(0.90, 0.06, 92),
+		orb_question = ok(0.88, 0.04, 240),
+		orb_done = ok(0.88, 0.05, 150),
+		orb_error = ok(0.88, 0.06, 24),
+		private = ok(0.45, 0.05, 235),
+		private_wash = ok(0.45, 0.05, 235, 0.10),
+		private_line = ok(0.45, 0.05, 235, 0.35),
+		private_surface = ok(0.24, 0.02, 235),
+		shadow = "#3A2A1C",
+	},
 }
+T.color = table.clone(T.palettes.dark)
+T.dark = true
 
 -- zgx's own widgets (markdown, toasts, menus, scrollbars, selection) style themselves from these, set on the root.
 local C = T.color
-T.theme = {
-	background = C.window,
-	["surface.sunken"] = C.inset,
-	["surface.base"] = C.page,
-	["surface.raised"] = C.raised,
-	["surface.overlay"] = C.elevated,
-	["text.primary"] = C.text,
-	["text.secondary"] = C.text_secondary,
-	["text.tertiary"] = C.text_muted,
-	["text.disabled"] = C.text_faint,
-	border = C.line,
-	["border.subtle"] = C.line_subtle,
-	["border.strong"] = C.line_strong,
-	accent = C.accent,
-	["accent.text"] = C.on_accent,
-	danger = C.danger,
-	warning = C.warning,
-	success = C.done,
-	selection = C.selection,
-	["selection.inactive"] = C.selection,
-	["selection.radius"] = 3,
-	["focus.ring"] = C.accent,
-	hover = C.raised,
-	pressed = C.selected,
-	["scrollbar.thumb"] = C.line_strong,
-	["scrollbar.thumb.active"] = C.text_faint,
-	["menu.bg"] = C.elevated,
-	["menu.hover"] = C.selected,
-	["popover.bg"] = C.elevated,
-	["input.bg"] = C.field,
-	["font.sans"] = "Geist",
-}
+T.theme = {}
+local function theme()
+	T.theme.background = C.window
+	T.theme["surface.sunken"] = C.inset
+	T.theme["surface.base"] = C.page
+	T.theme["surface.raised"] = C.raised
+	T.theme["surface.overlay"] = C.elevated
+	T.theme["text.primary"] = C.text
+	T.theme["text.secondary"] = C.text_secondary
+	T.theme["text.tertiary"] = C.text_muted
+	T.theme["text.disabled"] = C.text_faint
+	T.theme.border = C.line
+	T.theme["border.subtle"] = C.line_subtle
+	T.theme["border.strong"] = C.line_strong
+	T.theme.accent = C.accent
+	T.theme["accent.text"] = C.on_accent
+	T.theme.danger = C.danger
+	T.theme.warning = C.warning
+	T.theme.success = C.done
+	T.theme.selection = C.selection
+	T.theme["selection.inactive"] = C.selection
+	T.theme["selection.radius"] = 3
+	T.theme["focus.ring"] = C.accent
+	T.theme.hover = C.raised
+	T.theme.pressed = C.selected
+	T.theme["scrollbar.thumb"] = C.line_strong
+	T.theme["scrollbar.thumb.active"] = C.text_faint
+	T.theme["menu.bg"] = C.elevated
+	T.theme["menu.hover"] = C.selected
+	T.theme["popover.bg"] = C.elevated
+	T.theme["input.bg"] = C.field
+	T.theme["font.sans"] = "Geist"
+end
+theme()
 
 -- Geist for the interface, Iowan Old Style (a macOS system serif) for display: titles of dialogs and empty states.
 T.font = { sans = "Geist", display = "Iowan Old Style", mono = "Menlo" }
-T.type = {
+local TYPE = {
 	display = { size = 28, weight = 500 }, -- empty states (the display face)
 	heading = { size = 21, weight = 500 }, -- a settings page, a dialog (the display face)
 	title = { size = 16, weight = 600 },
@@ -132,15 +199,26 @@ T.type = {
 	mono = { size = 12.5, weight = 400 },
 	caps = { size = 11, weight = 600 }, -- section labels, tracked
 }
+T.type = {}
+for k, v in TYPE do
+	T.type[k] = table.clone(v)
+end
 
 T.radius = { xs = 4, sm = 7, md = 10, lg = 12, card = 14, xl = 16, pill = 999 }
 
 -- Two elevations: raised (menus, popovers) and overlay (dialogs, toasts). Shadows are warm-black, not grey.
-T.shadow = {
-	raised = { { y = 14, blur = 32, color = "#0A050280" }, { y = 2, blur = 6, color = "#0A050259" } },
-	overlay = { { y = 24, blur = 64, color = "#0A050299" }, { y = 3, blur = 10, color = "#0A050266" } },
-	card = { { y = 1, blur = 2, color = "#0A050266" }, { y = 8, blur = 24, color = "#0A050240" } },
-}
+T.shadow = {}
+local function shadows()
+	local k = C.shadow
+	local light = not T.dark
+	local function c(alpha: number): string
+		return k .. string.format("%02X", math.floor((if light then alpha * 0.45 else alpha) * 255 + 0.5))
+	end
+	T.shadow.raised = { { y = 14, blur = 32, color = c(0.5) }, { y = 2, blur = 6, color = c(0.35) } }
+	T.shadow.overlay = { { y = 24, blur = 64, color = c(0.6) }, { y = 3, blur = 10, color = c(0.4) } }
+	T.shadow.card = { { y = 1, blur = 2, color = c(0.4) }, { y = 8, blur = 24, color = c(0.25) } }
+end
+shadows()
 T.size = {
 	sidebar = 264,
 	titlebar = 44, -- the strip the traffic lights sit in
@@ -190,6 +268,48 @@ if reduced then
 		(T.motion :: any)[k] = (T.motion :: any)[k] * 0.5
 	end
 	T.motion.press_scale = 1
+end
+
+-- Effects (`kite.appearance`): dither off swaps every dithered fill for nothing (kit/shaders), grain is the faint
+-- texture on the window's ground.
+T.fx = { dither = true, grain = true }
+
+local SIZE = table.clone(T.size)
+local MOTION = table.clone(T.motion)
+
+-- Applies `kite.appearance` (theme already resolved to "dark" or "light"), and reduce motion, to every token in
+-- place. The shell calls it and then rebuilds its tree, so every node reads the new values.
+function T.apply(a: { kind: string, density: string?, text_size: number?, dither: boolean?, grain: boolean?, reduced: boolean? })
+	T.dark = a.kind ~= "light"
+	for k, v in T.palettes[if T.dark then "dark" else "light"] do
+		C[k] = v
+	end
+	theme()
+	shadows()
+	local scale = (a.text_size or 13) / 13
+	for k, v in TYPE do
+		T.type[k].size = math.floor(v.size * scale * 2 + 0.5) / 2
+	end
+	local compact = a.density == "compact"
+	for k, v in SIZE do
+		(T.size :: any)[k] = v
+	end
+	if compact then
+		T.size.row, T.size.field, T.size.menu_row, T.size.gap, T.size.sidebar = 30, 34, 30, 7, 248
+	end
+	T.fx.dither = a.dither ~= false
+	T.fx.grain = a.grain ~= false
+	local r = a.reduced == true
+	for k, v in MOTION do
+		(T.motion :: any)[k] = v
+	end
+	T.motion.reduced = r
+	if r then
+		for _, k in { "fast", "base", "medium", "exit", "slide", "press", "overlay_enter", "overlay_exit", "sidebar" } do
+			(T.motion :: any)[k] = (MOTION :: any)[k] * 0.5
+		end
+		T.motion.press_scale = 1
+	end
 end
 
 -- The release spring (anime.js ease), made once.

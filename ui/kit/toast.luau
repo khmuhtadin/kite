@@ -43,7 +43,7 @@ function Toast.show(text: string, opts: { kind: string? }?)
 end
 
 local ICONS = { success = "check", error = "warning", info = "sparkle" }
-local TINTS = { success = C.done, error = C.danger, info = C.accent }
+
 
 local function card(t: Item): any
 	return ui.row {
@@ -68,7 +68,7 @@ local function card(t: Item): any
 			items = "center",
 			justify = "center",
 			bg = C.raised,
-			color = TINTS[t.kind] or C.accent,
+			color = ({ success = C.done, error = C.danger } :: any)[t.kind] or C.accent,
 			Icons.icon(ICONS[t.kind] or "sparkle", 16),
 		},
 		ui.text { t.text, grow = 1, max_w = 420, truncate = true },

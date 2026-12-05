@@ -8,17 +8,20 @@ local S = require("./shaders")
 
 local C, M = T.color, T.motion
 
-local LOOKS: { [string]: { ground: string, ink: string, recipe: S.Recipe } } = {
+local function looks(): { [string]: { ground: string, ink: string, recipe: S.Recipe } }
+	return {
 	idle = { ground = C.orb_ground, ink = C.text_secondary, recipe = S.recipe.orb },
 	working = { ground = C.orb_working, ink = C.accent_hover, recipe = S.recipe.working },
 	waiting = { ground = C.orb_waiting, ink = C.waiting, recipe = S.recipe.orb_live },
 	question = { ground = C.orb_question, ink = C.question, recipe = S.recipe.orb },
 	done = { ground = C.orb_done, ink = C.done, recipe = S.recipe.orb },
 	error = { ground = C.orb_error, ink = C.error, recipe = S.recipe.orb },
-}
+	}
+end
 
 local function sphere(status: string, size: number): any
-	local look = LOOKS[status] or LOOKS.idle
+	local all = looks()
+	local look = all[status] or all.idle
 	local recipe = table.clone(look.recipe)
 	recipe.cell = if size > 20 then 1.5 else 1
 	return ui.div(S.fill({

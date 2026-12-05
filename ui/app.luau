@@ -4,4 +4,6 @@
 local Shell = require("./shell")
 
 Shell.commands()
-return Shell.root { Shell.view() }
+return Shell.root(function()
+	return { Shell.view() }
+end)

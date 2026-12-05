@@ -242,8 +242,14 @@ fn unwrap_shell(s: &str) -> &str {
         return s;
     }
     let Some(quoted) = rest.strip_prefix("-lc ").or_else(|| rest.strip_prefix("-c ")) else { return s };
-    match quoted.strip_prefix('\'').and_then(|q| q.strip_suffix('\'')) {
-        Some(inner) if !inner.contains('\'') => inner,
+    if let Some(inner) = quoted.strip_prefix('\'').and_then(|q| q.strip_suffix('\'')) {
+        if !inner.contains('\'') {
+            return inner;
+        }
+    }
+    // Double quotes: classify the inner command (is_read_only already refuses $( and backticks).
+    match quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+        Some(inner) if !inner.contains('"') => inner,
         _ => s,
     }
 }
@@ -485,6 +491,8 @@ pub fn is_read_only(cmd: &str) -> bool {
             match w.first().map(String::as_str) {
                 Some("git") => w.get(1).is_some_and(|s| GIT_READ_ONLY.contains(&s.as_str())),
                 Some("find") => !w.iter().any(|x| x.starts_with("-exec") || x == "-delete" || x == "-ok" || x.starts_with("-fprint")),
+                // sed only reads with -n and no in-place edit.
+                Some("sed") => w.iter().any(|x| x == "-n") && !w.iter().any(|x| x.starts_with("-i") || x.starts_with("--in-place")),
                 Some(c) => READ_ONLY.contains(&c),
                 None => false,
             }

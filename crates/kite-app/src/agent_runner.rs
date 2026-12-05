@@ -51,6 +51,8 @@ struct Chat {
     stopper: Option<Box<dyn Fn() + Send>>,
     /// When the last turn ended while the agent process lives (idle agents are stopped, see `reap_idle`).
     idle: Option<Instant>,
+    /// The person pressed stop: what the killed agent still sends (text, its exit error) is dropped.
+    stopped: bool,
 }
 
 struct State {
@@ -281,6 +283,7 @@ impl Chat {
             session: None,
             stopper: None,
             idle: None,
+            stopped: false,
         }
     }
 
@@ -350,6 +353,7 @@ fn stop_agent() {
     approvals::deny_all();
     with(|st| {
         if let Some(c) = st.chat.as_mut() {
+            c.stopped = true;
             c.stop_session();
             c.end_stream();
             if c.status == "working" {
@@ -395,6 +399,7 @@ fn send_message(prompt: String) {
         };
         c.status = "working";
         c.idle = None;
+        c.stopped = false;
         let (mcp_url, mcp_token) = mcp_host::endpoint();
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
         let fresh = c.session.is_none();
@@ -496,6 +501,9 @@ fn deliver(chat: i64, event: Option<Event>) {
     main_thread::run(move || {
         with(|st| {
             let Some(c) = st.chat.as_mut().filter(|c| c.id == chat) else { return };
+            if c.stopped && event.is_some() {
+                return;
+            }
             let next = &mut st.next_msg;
             match event {
                 Some(Event::Text(t)) => match c.messages.last_mut() {

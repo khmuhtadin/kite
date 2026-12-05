@@ -4,7 +4,7 @@
 //! Ask shows one card in the open chat (`kite.chat.pending`) and blocks the
 //! calling (worker) thread until `answer` is called. Never call `check` on
 //! the main thread.
-use crate::{agent_runner, main_thread};
+use crate::{agent_runner, main_thread, store_glue};
 use kite_perm::{Action, Category, Decision, Policy, Scope};
 use serde_json::{json, Value};
 use std::{
@@ -18,8 +18,6 @@ use std::{
 static POLICY: LazyLock<Mutex<Policy>> = LazyLock::new(|| Mutex::new(Policy::load(&rules_path()).unwrap_or_default()));
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-/// The open chat's project folder, for actions that come without one (MCP).
-pub static PROJECT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 struct Waiting {
     id: String,
@@ -33,10 +31,7 @@ fn rules_path() -> PathBuf {
 }
 
 /// Blocks until the user answers when the policy says Ask.
-pub fn check(mut action: Action) -> bool {
-    if action.project_root.is_none() {
-        action.project_root = PROJECT.lock().unwrap().clone();
-    }
+pub fn check(action: Action) -> bool {
     let (category, decision) = POLICY.lock().unwrap().decide(&action);
     match decision {
         Decision::Allow => true,
@@ -53,7 +48,7 @@ fn ask(action: Action, category: Category) -> bool {
         "category": category,
         "headline": card.headline,
         "rows": card.rows.iter().map(|(label, value)| json!({"label": label, "value": value})).collect::<Vec<_>>(),
-        "rememberable": category != Category::Pay,
+        "rememberable": Policy::rememberable(&action),
     });
     eprintln!("kite: approval {id}: {}", card["headline"]);
     let (tx, rx) = mpsc::channel();
@@ -117,11 +112,15 @@ pub fn set_write_in_project(value: &str) {
     }
 }
 
-/// kite-mcp's approver: Claude's `approve` tool and every browser tool call.
+/// kite-mcp's approver: Claude's `approve` tool and every browser tool call. The project is the
+/// folder of the chat the agent was started for (`?chat=<id>` on its MCP url); an agent from outside
+/// Kite has none, so everything it does in files counts as outside.
 pub struct KiteApprover;
 
 impl kite_mcp::Approver for KiteApprover {
-    fn approve(&self, a: Action) -> bool {
+    fn approve(&self, chat: Option<&str>, mut a: Action) -> bool {
+        let id = chat.and_then(|c| c.parse::<i64>().ok());
+        a.project_root = id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd));
         check(a)
     }
 }

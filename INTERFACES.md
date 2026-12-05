@@ -13,7 +13,7 @@ kite-app ──> kite-agents ──> kite-perm
 
 ## kite-perm (pure, no I/O except rules file)
 ```rust
-pub enum Category { Read, WriteInProject, WriteOutside, Shell, ShellDestructive, Send, Pay, Signin, Browse }
+pub enum Category { Read, ReadOutside, WriteInProject, WriteOutside, WriteConfig, Shell, ShellDestructive, Send, Pay, Signin, Browse, Script }
 pub struct Action { pub agent: String, pub tool: String, pub args: serde_json::Value, pub project_root: Option<PathBuf> }
 pub enum Decision { Allow, Ask, Deny }
 pub enum Scope { Once, Session, Project }          // what "remember" means
@@ -22,11 +22,22 @@ impl Policy {
   pub fn load(path: &Path) -> anyhow::Result<Policy>;   // rules.json, missing file = defaults
   pub fn save(&self, path: &Path) -> anyhow::Result<()>;
   pub fn decide(&self, a: &Action) -> (Category, Decision);
-  pub fn remember(&mut self, a: &Action, allow: bool, scope: Scope); // Pay is never remembered
+  pub fn remember(&mut self, a: &Action, allow: bool, scope: Scope); // no-op unless rememberable
+  pub fn rememberable(a: &Action) -> bool;          // the approval card's `rememberable`
 }
 pub fn classify(a: &Action) -> Category;
 pub fn describe(a: &Action) -> Card;                // headline + rows for the approval UI
 ```
+Categories and defaults:
+- `read` (allow): files in the project or `~/Kite`, browser reads, read-only shell commands whose paths stay in the project. A command is never read-only with `\`, `$`, backticks, `<`, `>`, `<(`/`>(`, newlines, a leading `VAR=`, `cwd` outside the project, non-empty `env`, or run/write flags (git `-c`/`--output`/`--ext-diff`, rg `--pre`/`--pre-glob`, find `-fprint*`/`-fls`); `sed`, `tree`, `env`, `printenv`, `set` are not read-only.
+- `read_outside` (ask, remembered per folder): reads outside the project. Sensitive files ask every time and are never remembered: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `.netrc`, `Keychains`, `*.pem`, `*.key`, `.env*`, browser profiles (`Application Support/{Google,Arc,Aside,AskBrowser,Kite,BraveSoftware}`).
+- `write_in_project` (allow, or ask), `write_outside` (ask), `shell` (ask; rule = exact command, or the tool name for unknown tools).
+- `write_config` (always ask, never remembered): any path with a `.claude/`, `.git/`, `.codex/`, `.gemini/`, `.opencode/`, `.vscode/` or `LaunchAgents/` component, `.mcp.json`, shell rc files, sensitive files. A shell redirect into one is `shell_destructive`.
+- `shell_destructive`, `send`, `pay` (always ask, never remembered). The destructive check also runs on the command with all quotes and backslashes stripped and splits on subshells/substitutions.
+- `browse` (allow; WebFetch and ACP fetch too), `script` (`eval`, ask), `signin` (ask): rules match the site origin of the action's `url` (kite-mcp adds the tab's url), never the element label. Enter / submit in a message, comment, reply, post, tweet or chat field is `send`.
+- Rules with an empty subject are never made, and stored rules are ignored for actions that are not rememberable. ACP's `kind` in args is only honoured for agents named `acp:<name>`.
+- Paths: `~` expanded, relative to the project (or the command's `cwd`), symlinks resolved by canonicalizing the deepest existing ancestor; a `..` after it means outside.
+
 Tool names it must classify: Claude Code (`Read`, `Write`, `Edit`, `MultiEdit`, `Bash`, `Glob`, `Grep`, `WebFetch`, `NotebookEdit`, `mcp__kite__*`), Codex (`commandExecution`, `fileChange`), ACP (`kind`: read/edit/delete/move/search/execute/think/fetch/other), Kite's own (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash`, browser tools from kite-mcp).
 
 ## kite-automation (browser automation over CDP, no CEF dependency)
@@ -46,12 +57,13 @@ pub trait Browser: Send + Sync {            // implemented by kite-app on CEF ta
   fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
   fn close(&self, tab: TabId) -> anyhow::Result<()>;
 }
-pub trait Approver: Send + Sync { fn approve(&self, a: kite_perm::Action) -> bool; } // blocks until user answers
+pub trait Approver: Send + Sync { fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool; } // blocks until user answers; chat from `?chat=<id>`
 pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<(String, String)>>; fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>; }
 pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()>;
-pub fn serve_http(addr: SocketAddr, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token
+pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
 ```
 Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 
 ## kite-agents
@@ -60,7 +72,7 @@ pub enum AgentKind { ClaudeCode, Codex, Acp { name: String, command: Vec<String>
 pub struct Installed { pub kind: AgentKind, pub path: PathBuf, pub version: String, pub signed_in: Option<bool> }
 pub fn detect() -> Vec<Installed>;
 pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String>,
-                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf> }  // resume: claude --resume / codex thread/resume
+                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf }  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
 pub fn codex_models() -> anyhow::Result<Vec<String>>;   // codex app-server model/list, default first
 pub enum Event { Text(String), Thinking(String), ToolCall { id, name, input: Value }, ToolResult { id, output: String, is_error: bool },
                  Permission { id: String, action: kite_perm::Action }, Done { cost_usd: Option<f64> }, Error(String) }
@@ -74,15 +86,15 @@ pub trait Session: Send {
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 ```
-Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply.
+Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply. Trust assumption: the user's rc files are trusted not to add bypass flags (Kite cannot see the final command line); agent writes to rc files and agent config are `write_config`.
 Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). Native file/shell tools stay ON; every approval goes through `Event::Permission`.
-- Claude: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <json with kite http server> --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
+- Claude: `claude -p --permission-mode default --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <session_dir>/claude-mcp.json (0600, deleted on stop) --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
 - Codex: `codex app-server` JSON-RPC (initialize, thread/start with cwd + mcp server config, turn/start); approval requests → Event::Permission.
-- ACP: `session/new {cwd, mcpServers}`, `session/prompt`, `session/request_permission` → Event::Permission; implement client `fs/read_text_file`, `fs/write_text_file` (each through kite-perm) and `terminal/*`.
+- ACP (agent name `acp:<name>` in actions; terminal/create classified with its `cwd` and `env`): `session/new {cwd, mcpServers}`, `session/prompt`, `session/request_permission` → Event::Permission; implement client `fs/read_text_file`, `fs/write_text_file` (each through kite-perm) and `terminal/*`.
 - OpenAi: minimal loop on `/v1/chat/completions` with streaming + tools (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` rooted at cwd, plus browser tools fetched from the MCP server via `tools/list` / `tools/call`), max 50 rounds; each tool call emits Event::Permission when kite-perm says Ask.
 
 ## kite-store (rusqlite, bundled)
 One file `kite.db`: tables `history(url,title,visited_at)`, `bookmarks`, `tabs/spaces session`, `chats(id, title, agent, cwd, created_at)`, `messages`, `memory` with FTS5 (`memory_search`, `memory_write`). Simple functions, no ORM.
 
 ## kite-app
-CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2). Implements `Browser` and `Approver`, owns the tab list, runs kite-mcp HTTP server on 127.0.0.1 random port with random token, writes `mcp.json`.
+CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2). Implements `Browser` and `Approver`, owns the tab list, runs kite-mcp HTTP server on 127.0.0.1 random port (bound once) with random token, writes `mcp.json`. Provider API keys go to the Keychain through Security.framework (never argv).

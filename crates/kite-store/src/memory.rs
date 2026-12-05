@@ -237,7 +237,8 @@ impl Store {
 
     /// Full-text search over headings and text, best match first. The index is brought up to date first.
     pub fn memory_search(&self, dir: &Path, query: &str, limit: usize) -> anyhow::Result<Vec<MemoryHit>> {
-        let Some(q) = fts_query(query) else { return Ok(Vec::new()) };
+        // Any of the words (agents search with several, "seat preference flights"); the best matches rank first.
+        let Some(q) = fts_query(query).map(|q| q.replace("* \"", "* OR \"")) else { return Ok(Vec::new()) };
         self.memory_reindex(dir)?;
         let mut stmt = self.conn.prepare(
             "SELECT file, heading, snippet(memory_index, 2, '', '', '…', 40) FROM memory_index

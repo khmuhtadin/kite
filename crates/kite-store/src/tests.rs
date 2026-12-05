@@ -443,6 +443,8 @@ fn memory_index_follows_the_files() {
     assert!(hits[0].snippet.contains("Rust and Luau"));
     assert_eq!(s.memory_search(&dir, "stack", 10).unwrap()[0].heading, "Stack"); // headings are searched
     assert_eq!(s.memory_search(&dir, "window", 10).unwrap()[0].heading, "");
+    // Any of the words: an agent's "seat preference flights" finds "Prefers window seats".
+    assert_eq!(s.memory_search(&dir, "seat preference flights", 10).unwrap()[0].file, "preferences.md");
 
     // Edited outside Kite: the changed file is indexed again, the other is left alone.
     let rowid = |s: &Store| -> i64 { s.conn.query_row("SELECT rowid FROM memory_index WHERE file = 'preferences.md'", [], |r| r.get(0)).unwrap() };

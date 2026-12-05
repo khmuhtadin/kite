@@ -217,7 +217,8 @@ local function profileRow(p: Profile): any
 						then B.icon { icon = "trash", tooltip = "Delete profile", on_click = function()
 							confirming:set(true)
 						end }
-						else nil,
+						-- Keeps the buttons in line with the other rows'.
+						else ui.div { w = T.size.icon_button, shrink = 0 },
 				}
 			end),
 		},
@@ -227,7 +228,7 @@ local function profileRow(p: Profile): any
 				pb = 14,
 				gap = 12,
 				items = "end",
-				Field { label = "Name", value = draft, grow = 1 },
+				Field { label = "Name", value = draft, grow = 1, on_enter = rename },
 				ui.column {
 					gap = 7,
 					ui.text { "Colour", color = C.text_secondary, text_size = T.type.label.size, weight = T.type.label.weight },
@@ -265,7 +266,7 @@ local function newForm(): any
 			py = 14,
 			gap = 12,
 			items = "end",
-			Field { label = "Name", value = draft, placeholder = "Work, IG US…", grow = 1 },
+			Field { label = "Name", value = draft, placeholder = "Work, IG US…", grow = 1, on_enter = create },
 			ui.column {
 				gap = 7,
 				ui.text { "Colour", color = C.text_secondary, text_size = T.type.label.size, weight = T.type.label.weight },

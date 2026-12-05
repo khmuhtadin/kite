@@ -1,10 +1,10 @@
 --!strict
--- A labelled one-line field: { label, value = state, placeholder?, hint?, secure?, mono? }.
+-- A labelled one-line field: { label, value = state, placeholder?, hint?, secure?, mono?, on_enter? }.
 local T = require("./tokens")
 
 local C, S, M = T.color, T.size, T.motion
 
-return ui.component(function(props: { label: string, value: any, placeholder: string?, hint: string?, secure: boolean?, mono: boolean?, grow: number? }): any
+return ui.component(function(props: { label: string, value: any, placeholder: string?, hint: string?, secure: boolean?, mono: boolean?, grow: number?, on_enter: (() -> ())? }): any
 	local focused = ui.use_state(false)
 	return ui.column {
 		gap = 7,
@@ -35,6 +35,13 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 			end,
 			on_blur = function()
 				focused:set(false)
+			end,
+			on_key = function(e: any)
+				if props.on_enter and e.key == "Enter" then
+					props.on_enter()
+					return true
+				end
+				return false
 			end,
 		},
 		if props.hint then ui.text { props.hint, color = C.text_muted, text_size = T.type.small.size, wrap = true } else nil,

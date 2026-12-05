@@ -24,6 +24,7 @@ kite-agents = { path = "../kite-agents" }
 kite-store = { path = "../kite-store" }
 security-framework = "3"
 base64 = "0.22"
+sha2 = "0.10"
 block2 = "0.6.2"
 cef = { version = "=158.0.0", default-features = false }
 zgx = "0.2.0"
@@ -35,4 +36,4 @@ ureq = "3"
 adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSString", "NSURL"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSEvent", "NSGraphicsContext", "NSResponder", "NSSharingService", "NSView", "NSWindow"] }

@@ -383,6 +383,7 @@ impl Tabs {
                     "used": place.map(|p| p.used),
                     "preview": t.preview.as_ref().filter(|_| Some(t.id) != self.active),
                     "profile": crate::profiles::of_tab(t.id),
+                    "badge": crate::sidebar::badge(&t.title),
                 })
             })
             .collect();
@@ -1233,6 +1234,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
+        0x44 => Some("bookmark_page"),  // D
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0

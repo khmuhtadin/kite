@@ -2114,5 +2114,6 @@ return function(H: any): { [string]: any }
 		end
 	end
 	require("./mock_computer")(H, mock)
+	require("./mock_sidebar")(H, mock)
 	return mock
 end

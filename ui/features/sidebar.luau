@@ -4,7 +4,12 @@
 -- dithered orange glow; a loading one, the kite tail sweeping across it.
 --
 -- ⌘S hides it (`kite.sidebar`): the page takes the full width as the sidebar folds away, and resting the pointer on
--- the window's left edge peeks it back in, over the page.
+-- the window's left edge peeks it back in, over the page. Its right edge drags to resize it (`kite.sidebar_width`,
+-- 200–480 points, kept; a double click puts the default back), and the page follows.
+--
+-- Top to bottom: the strip (with the page popup), the omnibox (with the bookmark star), pinned tabs as a grid of
+-- favicons (with a page's unread count), Bookmarks, the space's tabs, the agent, and the foot (the space's
+-- profile, spaces, search, the archive, downloads).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
@@ -15,6 +20,11 @@ local Tabtools = require("./tabtools")
 local Pages = require("./pages")
 local Profiles = require("./profiles")
 local Activity = require("./activity")
+local Bookmarks = require("./bookmarks")
+local Extensions = require("./extensions")
+local Settings = require("./settings")
+local Resize = require("../kit/resize")
+local Tip = require("../kit/tooltip")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -25,9 +35,21 @@ local Sidebar = {}
 -- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
 Sidebar.peek = ui.state("sidebar_peek", false)
 
+-- The width: the drag's while one goes on, else `kite.sidebar_width` (tracked).
+local dragging = ui.state("sidebar_dragging", false)
+local dragWidth = ui.state("sidebar_drag_width", 264)
+function Sidebar.width(): number
+	return if dragging:get() then dragWidth:get() else H.sidebar_width:get()
+end
+
 function Sidebar.toggle()
 	Sidebar.peek:set(false)
 	H.act("toggle_sidebar")
+end
+
+-- ⌘D: bookmark the page.
+function Sidebar.commands()
+	Bookmarks.commands()
 end
 
 -- The omnibox field, so ⌘L and ⌘T can focus it.
@@ -111,6 +133,7 @@ local function toolbar()
 		pl = Sidebar.lightsInset,
 		Sidebar.toggleButton(),
 		Activity.button(),
+		Extensions.button(),
 		ui.div { grow = 1 },
 		Sidebar.navButtons(),
 	}
@@ -300,6 +323,36 @@ local function omnibox()
 			end,
 		},
 		Pages.chips(),
+		-- The star: bookmark the page (⌘D), or remove its bookmark.
+		ui.show(function()
+			local t = H.active()
+			return t ~= nil and string.match(t.url, "^https?://") ~= nil
+		end, function()
+			return B.pressable(Tip.add({
+				w = 26,
+				h = 26,
+				shrink = 0,
+				justify = "center",
+				rounded = T.radius.sm,
+				color = function()
+					return if Bookmarks.marked() then C.accent_text else C.text_muted
+				end,
+				hover = { bg = C.raised },
+				on_click = function()
+					H.act("toggle_bookmark")
+				end,
+				ui.switch(function()
+					return if Bookmarks.marked() then "on" else "off"
+				end, {
+					on = function()
+						return Icons.icon("star_fill", 14)
+					end,
+					off = function()
+						return Icons.icon("star", 14)
+					end,
+				}),
+			}, "Bookmark this page", "⌘D"))
+		end),
 	}, suggestions(shown, sel, go)
 end
 
@@ -468,7 +521,7 @@ local function tabRow(id: number)
 		h = S.row,
 		-- A set width: the hover card on the wrapper keeps its children from stretching.
 		w = function()
-			return S.sidebar - 20 - Tabtools.depth(folder()) * 14
+			return Sidebar.width() - 20 - Tabtools.depth(folder()) * 14
 		end,
 		pl = 11,
 		pr = 4,
@@ -674,8 +727,10 @@ local function pinnedTile(id: number): any
 	local dropping = ui.use_state(false)
 	return B.pressable(hoverCard(id, dragProps(id, {
 		press_scale = 1,
-		h = 40,
-		w = (S.sidebar - 20 - 18) / 4,
+		h = 44,
+		w = function()
+			return (Sidebar.width() - 20 - 12) / 3
+		end,
 		justify = "center",
 		relative = true,
 		overflow = "hidden",
@@ -725,7 +780,45 @@ local function pinnedTile(id: number): any
 			return ui.div(Sh.fill({ absolute = true, left = 0, top = 0, right = 0, bottom = 0, pointer_events = false },
 				Sh.recipe.loading, C.accent, 0.25))
 		end),
-		ui.div { w = 20, h = 20, items = "center", justify = "center", favicon(tab, id) },
+		ui.div {
+			relative = true,
+			w = 20,
+			h = 20,
+			items = "center",
+			justify = "center",
+			favicon(tab, id),
+			-- The page's unread count ("(12) Inbox"), on the icon's corner.
+			ui.show(function()
+				local t = tab() :: any
+				return t ~= nil and t.badge ~= nil
+			end, function()
+				return ui.div {
+					absolute = true,
+					left = 10,
+					top = -7,
+					h = 15,
+					min_w = 15,
+					px = 4,
+					rounded = T.radius.pill,
+					items = "center",
+					justify = "center",
+					bg = C.danger,
+					border = 1.5,
+					border_color = C.card,
+					pointer_events = false,
+					ui.text {
+						function()
+							local t = tab() :: any
+							return if t then t.badge or "" else ""
+						end,
+						color = "#FFFFFF",
+						text_size = 9.5,
+						weight = 700,
+						tabular = true,
+					},
+				}
+			end),
+		},
 	})))
 end
 
@@ -785,9 +878,9 @@ local function newTabRow()
 		rounded = T.radius.md,
 		color = C.text_muted,
 		hover = { bg = C.raised, color = C.text },
+		-- A real new tab: it shows Kite's new tab page (Search | Agent).
 		on_click = function()
 			H.act("new_tab")
-			Sidebar.focusOmnibox()
 		end,
 		context_menu = function()
 			local items = {
@@ -801,7 +894,6 @@ local function newTabRow()
 					open = ui.state("new_tab_profiles", false),
 					table.unpack(Profiles.menuItems(function(id: string)
 						H.act("new_tab_in_profile", id)
-						Sidebar.focusOmnibox()
 					end)),
 				})
 			end
@@ -847,10 +939,80 @@ local function agentRow()
 	end)
 end
 
+-- The profile new tabs of the current space open in (tracked).
+local function spaceProfile(): string
+	local p = H.space_profiles:get()[tostring(H.space:get())]
+	return if p and H.profile(p) then p else "default"
+end
+
+-- The foot's profile switcher: the space's profile (its mark and name); its menu picks the profile new tabs of this
+-- space open in.
+local profileOpen = ui.state("sidebar_profile_open", false)
+Sidebar.profileOpen = profileOpen
+local function profileSwitcher(): any
+	local function name(): string
+		local p = H.profile(spaceProfile())
+		return if p then p.name else "Default"
+	end
+	return Menu.menu {
+		open = profileOpen,
+		label = "Profile for new tabs",
+		w = 240,
+		placement = { side = "top", align = "start", offset = 6 },
+		anchor = B.pressable(Tip.add({
+			h = 30,
+			pl = 4,
+			pr = 6,
+			gap = 6,
+			shrink = 0,
+			rounded = T.radius.pill,
+			color = C.text_secondary,
+			hover = { bg = C.raised, color = C.text },
+			role = "button",
+			label = function()
+				return "Profile: " .. name()
+			end,
+			on_click = function()
+				profileOpen:set(not profileOpen:peek())
+			end,
+			Profiles.mark(spaceProfile, 22),
+			ui.show(function()
+				return Sidebar.width() >= 300
+			end, function()
+				return ui.text { name, max_w = 72, truncate = true, text_size = T.type.label.size, weight = 500 }
+			end),
+			Icons.icon("chevron_down", 11),
+		}, "Profile for new tabs")),
+		build = function()
+			local items = { Menu.header("NEW TABS OPEN IN") }
+			for _, item in Profiles.menuItems(function(id: string)
+				H.act("set_space_profile", id)
+			end, spaceProfile()) do
+				table.insert(items, item)
+			end
+			table.insert(items, Menu.separator())
+			table.insert(items, Menu.item { label = "New profile…", icon = "plus", on_click = function()
+				Settings.show("profiles")
+			end })
+			table.insert(items, Menu.item { label = "Manage profiles…", icon = "gear", on_click = function()
+				Settings.show("profiles")
+			end })
+			return ui.column(items)
+		end,
+	}
+end
+
+-- Search: the command palette (new tab and search, `open_palette`).
+local function searchButton(): any
+	return B.icon { icon = "search", tooltip = "Search tabs, bookmarks and history", keys = "⌘K", size = 15, on_click = function()
+		H.act("open_palette")
+	end }
+end
+
 -- The sidebar's content, as tall as its column.
 function Sidebar.view(): any
 	return ui.column {
-		w = S.sidebar,
+		w = Sidebar.width,
 		shrink = 0,
 		h_full = true,
 		gap = 6,
@@ -858,6 +1020,7 @@ function Sidebar.view(): any
 		ui.column { gap = 4, omnibox() },
 		ui.div { h = 4 },
 		pinnedGrid(),
+		Bookmarks.section(),
 		Tabtools.header(),
 		newTabRow(),
 		ui.scroll {
@@ -882,7 +1045,7 @@ function Sidebar.view(): any
 			}),
 		},
 		agentRow(),
-		Tabtools.spaceBar(Pages.downloads()),
+		Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher()),
 	}
 end
 
@@ -911,11 +1074,21 @@ function Sidebar.dock(): (any, any, any)
 	local shown = ui.computed(function()
 		return H.sidebar:get() or Sidebar.peek:get()
 	end)
-	local spacer = ui.div {
-		w = ui.tween(H.sidebar, { from = 0, to = S.sidebar, duration = M.sidebar, ease = M.ease.move }),
-		shrink = 0,
-		h_full = true,
-	}
+	-- While a drag resizes it the spacer follows at once; otherwise width changes (folding) ease.
+	local spacer = ui.show(dragging, function()
+		return ui.div { w = Sidebar.width, shrink = 0, h_full = true }
+	end, function()
+		return ui.div {
+			w = function()
+				return if H.sidebar:get() then Sidebar.width() else 0
+			end,
+			layout = "width",
+			layout_duration = M.sidebar,
+			layout_ease = M.ease.move,
+			shrink = 0,
+			h_full = true,
+		}
+	end)
 	local edge = ui.show(hidden, function()
 		return ui.div {
 			absolute = true,
@@ -935,10 +1108,10 @@ function Sidebar.dock(): (any, any, any)
 		left = 0,
 		top = 0,
 		bottom = 0,
-		w = S.sidebar,
+		w = Sidebar.width,
 		z = 5,
 		hit = "target",
-		x = ui.tween(shown, { from = -S.sidebar - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
+		x = ui.tween(shown, { from = -S.sidebar_max - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
 		bg = C.window,
 		border_sides = { 0, 1, 0, 0 },
 		border_color = ui.tween(hidden, { from = C.clear, to = C.line, duration = M.base }),
@@ -950,6 +1123,25 @@ function Sidebar.dock(): (any, any, any)
 			hoverChanged()
 		end,
 		Sidebar.view(),
+		ui.show(H.sidebar, function()
+			return Resize {
+				value = dragWidth,
+				min = S.sidebar_min,
+				max = S.sidebar_max,
+				default = S.sidebar,
+				side = "right",
+				label = "Sidebar width",
+				on_start = function()
+					dragWidth:set(H.sidebar_width:peek())
+					dragging:set(true)
+				end,
+				on_end = function(w: number)
+					H.sidebar_width:set(w)
+					H.act("set_sidebar_width", w)
+					dragging:set(false)
+				end,
+			}
+		end),
 	}
 	return spacer, edge, sidebar
 end

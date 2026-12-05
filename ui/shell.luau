@@ -39,6 +39,7 @@ function Shell.commands()
 	ui.command { id = "toggle_sidebar", title = "Toggle Sidebar", menu = "View", key = "cmd+s", reserved = true, run = Sidebar.toggle }
 	Panel.commands()
 	Pages.commands()
+	Sidebar.commands()
 	Tabtools.commands()
 	Activity.commands()
 end

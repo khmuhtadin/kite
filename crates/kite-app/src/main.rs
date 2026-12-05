@@ -27,6 +27,7 @@ mod dictation;
 mod downloads;
 mod engine;
 mod errors;
+mod extensions;
 mod external;
 mod import_more;
 mod library;
@@ -48,6 +49,7 @@ mod providers;
 mod rich;
 mod safety;
 mod selection;
+mod sidebar;
 mod single;
 mod skills;
 mod steer;
@@ -174,6 +176,8 @@ fn main() {
             pages::install(&host);
             tab_actions::install(&host);
             profiles::install(&host);
+            sidebar::install(&host);
+            extensions::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);
@@ -241,7 +245,8 @@ fn actions(host: &ScriptHost) {
     }
     host.action("new_tab", |arg| {
         let url = text(&arg).map(|t| tabs::fix_url(&t)).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
-        tabs::with(|t| t.open(tabs::next_id(), &url));
+        // In the current space's profile (`set_space_profile`).
+        profiles::open(&profiles::for_new_tab(), &url);
     });
     host.action("close_tab", |arg| {
         tabs::with(|t| {

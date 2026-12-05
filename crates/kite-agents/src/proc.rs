@@ -39,6 +39,7 @@ pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Resu
     for (k, v) in env {
         c.env(k, v);
     }
+    only_std_fds(&mut c);
     let mut child = c.spawn().map_err(|e| anyhow::anyhow!("spawn {}: {e}", cmd[0]))?;
     let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
     let stdout = BufReader::new(child.stdout.take().unwrap());
@@ -61,6 +62,25 @@ pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Resu
         }
     });
     Ok(Proc { child, stdin, stdout, stderr })
+}
+
+/// The child gets stdin/out/err only. The host app (Chromium) holds many descriptors without
+/// close-on-exec; an agent that inherits them keeps the host's IPC channels open after their
+/// other end is gone, and the browser hangs waiting for them to close.
+pub fn only_std_fds(c: &mut Command) -> &mut Command {
+    unsafe extern "C" {
+        fn close(fd: i32) -> i32;
+        fn getdtablesize() -> i32;
+    }
+    // Runs in the child between fork and exec: close() only (async-signal-safe).
+    unsafe {
+        c.pre_exec(|| {
+            for fd in 3..getdtablesize() {
+                close(fd);
+            }
+            Ok(())
+        })
+    }
 }
 
 /// SIGTERM the process group led by `pid` (see `spawn`).

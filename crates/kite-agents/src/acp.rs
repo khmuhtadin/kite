@@ -255,6 +255,7 @@ fn create_terminal(terms: &Terminals, p: &Value, cfg: &SessionConfig) -> Result<
     for e in p["env"].as_array().into_iter().flatten() {
         c.env(str_of(&e["name"]), str_of(&e["value"]));
     }
+    proc::only_std_fds(&mut c);
     let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let output = Arc::new(Mutex::new(String::new()));
     let limit = p["outputByteLimit"].as_u64().unwrap_or(1 << 20) as usize;

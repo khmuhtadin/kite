@@ -14,6 +14,7 @@ local AI = require("./settings_ai")
 local Tools = require("./settings_tools")
 local Memory = require("./settings_memory")
 local Profiles = require("./profiles")
+local ComputerPage = require("./settings_computer")
 
 local C, M = T.color, T.motion
 local Settings = {}
@@ -29,6 +30,7 @@ local GROUPS = {
 	{ label = "Kite", pages = {
 		{ id = "general", label = "General", icon = "gear", build = General.page },
 		{ id = "permissions", label = "Permissions", icon = "shield", build = Safety.permissions },
+		{ id = "computer", label = "Computer Use", icon = "monitor", build = ComputerPage.page },
 		{ id = "profiles", label = "Profiles", icon = "layers", build = Profiles.page },
 	} },
 	{ label = "Agents", pages = {

@@ -69,6 +69,7 @@ H.activity = ui.shared("kite.activity", {} :: { contract.ActivityTab })
 H.activity_open = ui.shared("kite.activity_open", false)
 H.timeline = ui.shared("kite.timeline", {} :: { contract.TimelineStep })
 H.mentions = ui.shared("kite.mentions", { q = "", items = {} } :: { q: string, items: { contract.Attachment } })
+H.computer = ui.shared("kite.computer", { enabled = false, accessibility = false, screen_recording = false, deny = {}, active = {} } :: contract.Computer)
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

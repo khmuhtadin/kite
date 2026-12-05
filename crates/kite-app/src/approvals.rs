@@ -347,3 +347,17 @@ pub fn set_check(category: &str, check: &str) {
         eprintln!("kite: rules.json: {e:#}");
     }
 }
+
+// --- Computer use's denylist (the user's additions; kite-perm has the built-in one) ---
+
+pub fn computer_deny() -> Vec<String> {
+    POLICY.lock().unwrap().computer_deny.clone()
+}
+
+pub fn set_computer_deny(list: Vec<String>) {
+    let mut policy = POLICY.lock().unwrap();
+    policy.computer_deny = list;
+    if let Err(e) = policy.save(&rules_path()) {
+        eprintln!("kite: rules.json: {e:#}");
+    }
+}

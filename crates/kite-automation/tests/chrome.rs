@@ -1,7 +1,7 @@
 //! Integration tests against chrome-headless-shell and local HTML fixtures.
 //! Skipped (with a message) when the binary is missing; see `Chrome::binary`.
 use kite_automation::ws::{Chrome, WsCdp};
-use kite_automation::{Page, Wait};
+use kite_automation::{Cdp, Page, Wait};
 
 fn fixture(name: &str) -> String {
     format!("file://{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -139,4 +139,50 @@ fn highlight_and_capture_target() {
     assert_eq!(page.eval("!!document.getElementById('__kite_target')").unwrap(), serde_json::json!(false));
     // The outline never takes the click.
     assert!(page.click(&button).unwrap().contains("Submitted"));
+}
+
+#[test]
+fn readable_text_and_selection() {
+    let Some((_chrome, cdp)) = setup("article.html") else { return };
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Kites over Lisbon".into()), ..Default::default() }).unwrap();
+    let r = page.readable().unwrap();
+    assert_eq!(r.title, "Kites over Lisbon");
+    assert!(r.url.ends_with("article.html"), "{}", r.url);
+    assert!(r.text.starts_with("Kites over Lisbon\nEvery spring"), "{}", r.text);
+    assert!(!r.text.contains("Archive") && !r.text.contains("Buy now") && !r.text.contains("Privacy"), "{}", r.text);
+    assert_eq!(r.selection, "");
+    page.eval("getSelection().selectAllChildren(document.getElementById('tip'))").unwrap();
+    assert_eq!(page.readable().unwrap().selection, "A good kite needs a light frame — bamboo works best.");
+}
+
+#[test]
+fn selection_popup_calls_its_binding() {
+    let Some((_chrome, cdp)) = setup("article.html") else { return };
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Kites over Lisbon".into()), ..Default::default() }).unwrap();
+    page.install_selection_popup().unwrap();
+    // Page scripts don't see the binding.
+    assert_eq!(page.eval("typeof kiteSelection").unwrap(), "undefined");
+    page.eval("getSelection().selectAllChildren(document.getElementById('tip')); document.dispatchEvent(new MouseEvent('mouseup'))").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let rect = page
+        .eval("(() => { const r = document.documentElement.lastElementChild.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()")
+        .unwrap();
+    let (x, y, w) = (rect[0].as_f64().unwrap(), rect[1].as_f64().unwrap(), rect[2].as_f64().unwrap());
+    assert!(w > 50.0, "no popup: {rect}");
+    // A real click on its first button, Summarize.
+    for kind in ["mousePressed", "mouseReleased"] {
+        cdp.send(
+            "Input.dispatchMouseEvent",
+            serde_json::json!({"type": kind, "x": x + 20.0, "y": y + 12.0, "button": "left", "clickCount": 1}),
+        )
+        .unwrap();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    page.eval("1").unwrap();
+    let called: Vec<_> = cdp.take_events().into_iter().filter(|e| e["method"] == "Runtime.bindingCalled").collect();
+    assert_eq!(called.len(), 1, "{called:?}");
+    let payload: serde_json::Value = serde_json::from_str(called[0]["params"]["payload"].as_str().unwrap()).unwrap();
+    assert_eq!(payload, serde_json::json!({"kind": "summarize", "text": "A good kite needs a light frame — bamboo works best."}));
 }

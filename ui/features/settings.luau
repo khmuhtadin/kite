@@ -22,7 +22,7 @@ local function section(title: string, note: string?, ...: any): any
 		ui.column {
 			gap = 3,
 			ui.text { title, weight = 600, text_size = T.type.label.size },
-			if note then ui.text { note, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 1.45 } else nil,
+			if note then ui.text { note, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 17 } else nil,
 		},
 		...,
 	}
@@ -248,7 +248,7 @@ local function permissions(): any
 					color = C.text_muted,
 					text_size = T.type.small.size,
 					wrap = true,
-					line_height = 1.45,
+					line_height = 17,
 				},
 			},
 			Toggle {
@@ -264,18 +264,69 @@ local function permissions(): any
 	)
 end
 
--- The settings content alone (the gallery shows it outside the dialog too).
+-- The settings content alone (the gallery shows it outside the dialog too): sections in a list at the left, the
+-- chosen one at the right.
+Settings.page = ui.state("settings_page", "providers")
+local PAGES = {
+	{ id = "providers", label = "Providers", icon = "plug", build = providers },
+	{ id = "agents", label = "Agents", icon = "sparkle", build = agents },
+	{ id = "mcp", label = "MCP", icon = "terminal", build = mcp },
+	{ id = "permissions", label = "Permissions", icon = "shield", build = permissions },
+}
+
 function Settings.content(): any
-	return ui.scroll {
+	local nav = {}
+	local builders: { [string]: () -> any } = {}
+	for _, p in PAGES do
+		builders[p.id] = p.build
+		table.insert(nav, B.pressable {
+			press_scale = 1,
+			h = 30,
+			px = 10,
+			gap = 9,
+			rounded = T.radius.md,
+			focusable = true,
+			role = "tab",
+			label = p.label,
+			color = function()
+				return if Settings.page:get() == p.id then C.text else C.text_secondary
+			end,
+			bg = function()
+				return if Settings.page:get() == p.id then C.selected else C.clear
+			end,
+			hover = { bg = C.raised },
+			on_click = function()
+				Settings.page:set(p.id)
+			end,
+			Icons.icon(p.icon, 15),
+			ui.text { p.label },
+		})
+	end
+	return ui.row {
 		grow = 1,
+		w_full = true,
+		min_h = 0,
 		ui.column {
-			p = 20,
-			gap = 26,
-			providers(),
-			agents(),
-			mcp(),
-			permissions(),
+			w = 168,
+			shrink = 0,
+			p = 10,
+			gap = 2,
+			border_sides = { 0, 1, 0, 0 },
+			border_color = C.line_subtle,
+			role = "tablist",
+			table.unpack(nav),
 		},
+		ui.presence(Settings.page, function(id: string)
+			return ui.scroll {
+				grow = 1,
+				ui.column { p = 20, builders[id]() },
+			}
+		end, {
+			grow = 1,
+			mode = "wait",
+			enter = { opacity = { 0, 1 }, y = { 4, 0 }, duration = T.motion.base, ease = T.motion.ease.out },
+			exit = { opacity = { 1, 0 }, duration = T.motion.exit, ease = T.motion.ease.exit },
+		}),
 	}
 end
 
@@ -283,8 +334,8 @@ function Settings.dialog(): any
 	return Dialog {
 		open = Settings.open,
 		title = "Settings",
-		w = 580,
-		h = 680,
+		w = 720,
+		h = 600,
 		Settings.content(),
 	}
 end

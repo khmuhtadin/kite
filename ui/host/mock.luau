@@ -142,7 +142,12 @@ return function(H: any): { [string]: any }
 	H.panel:set(true)
 	if #H.tabs:peek() == 0 then
 		openTab("https://kite.dev/", "Kite — a light AI browser")
+		openTab("https://github.com/anthropics/claude-code", "anthropics/claude-code: Claude Code")
 		openTab("https://news.ycombinator.com/", "Hacker News")
+		-- One tab still loading, so its row's wash shows.
+		H.tabs:update(function(tabs)
+			tabs[2].loading, tabs[2].progress = true, 0.45
+		end)
 	end
 
 	-- One sample approval per kite-perm category.

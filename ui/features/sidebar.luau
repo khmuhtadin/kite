@@ -4,6 +4,8 @@
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
+local Orb = require("../kit/orb")
+local Sh = require("../kit/shaders")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -39,7 +41,8 @@ local function toolbar()
 		ui.div { grow = 1 },
 		B.icon {
 			icon = "back",
-			tooltip = "Back  ⌘[",
+			tooltip = "Back",
+			keys = "⌘[",
 			disabled = function()
 				local t = active()
 				return not (t and t.can_back)
@@ -50,7 +53,8 @@ local function toolbar()
 		},
 		B.icon {
 			icon = "forward",
-			tooltip = "Forward  ⌘]",
+			tooltip = "Forward",
+			keys = "⌘]",
 			disabled = function()
 				local t = active()
 				return not (t and t.can_forward)
@@ -66,7 +70,7 @@ local function toolbar()
 			stop = B.icon { icon = "stop", tooltip = "Stop", on_click = function()
 				H.act("stop")
 			end },
-			reload = B.icon { icon = "reload", tooltip = "Reload  ⌘R", on_click = function()
+			reload = B.icon { icon = "reload", tooltip = "Reload", keys = "⌘R", on_click = function()
 				H.act("reload")
 			end },
 		}),
@@ -190,6 +194,10 @@ local function tabRow(id: number)
 	local closeShown = ui.computed(function()
 		return hovered:get() or active:get()
 	end)
+	local loading = ui.computed(function()
+		local t = tab()
+		return t ~= nil and t.loading
+	end)
 	return B.pressable {
 		press_scale = 1, -- rows select on press, they don't squish
 		h = S.row,
@@ -197,9 +205,34 @@ local function tabRow(id: number)
 		pl = 10,
 		pr = 4,
 		gap = 9,
+		relative = true,
 		rounded = T.radius.md,
-		bg = ui.tween(active, { from = C.clear, to = C.selected, duration = M.slide, ease = M.ease.out }),
 		hover = { bg = C.raised },
+		-- The selection slides to the row that takes it (layout_id hands its box over).
+		ui.show(active, function()
+			return ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				right = 0,
+				bottom = 0,
+				rounded = T.radius.md,
+				bg = C.selected,
+				layout_id = "tab_selection",
+			}
+		end),
+		-- A dithered wash sweeps the row while its page loads.
+		ui.show(loading, function()
+			return ui.div(Sh.fill({
+				absolute = true,
+				left = 0,
+				top = 0,
+				right = 0,
+				bottom = 0,
+				rounded = T.radius.md,
+				pointer_events = false,
+			}, Sh.recipe.loading, C.text, 0.14))
+		end),
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
 		end,
@@ -221,7 +254,8 @@ local function tabRow(id: number)
 			opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
 			B.icon {
 				icon = "close",
-				tooltip = "Close Tab  ⌘W",
+				tooltip = "Close Tab",
+				keys = "⌘W",
 				on_click = function()
 					H.act("close_tab", id)
 				end,
@@ -248,6 +282,35 @@ local function newTabRow()
 	}
 end
 
+-- The agent button at the sidebar's foot: the status orb, and the panel's shortcut.
+local function agentRow()
+	return B.pressable {
+		h = 34,
+		mx = 8,
+		mb = 8,
+		pl = 9,
+		pr = 10,
+		gap = 9,
+		rounded = T.radius.md,
+		color = C.text_secondary,
+		hover = { bg = C.raised, color = C.text },
+		bg = ui.tween(H.panel, { from = C.clear, to = C.raised, duration = M.base, ease = M.ease.out }),
+		on_click = function()
+			H.act("toggle_panel")
+		end,
+		Orb { status = H.status, size = 16 },
+		ui.text {
+			function()
+				local chat = H.chat:get()
+				return if chat and chat.title ~= "New chat" then chat.title else "Agent"
+			end,
+			grow = 1,
+			truncate = true,
+		},
+		ui.text { "⌘E", color = C.text_muted, text_size = T.type.small.size },
+	}
+end
+
 function Sidebar.view(): any
 	return ui.column {
 		w = S.sidebar,
@@ -271,6 +334,7 @@ function Sidebar.view(): any
 				exit = { opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = M.exit, ease = M.ease.exit },
 			}),
 		},
+		agentRow(),
 	}
 end
 

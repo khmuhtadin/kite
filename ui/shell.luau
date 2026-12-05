@@ -7,6 +7,7 @@ local Sidebar = require("./features/sidebar")
 local Panel = require("./features/agent")
 local Settings = require("./features/settings")
 local Toast = require("./kit/toast")
+local Sh = require("./kit/shaders")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -58,6 +59,50 @@ local function progressBar()
 	}
 end
 
+-- Without Rust there is no page: a stand-in with the tab's title over skeleton lines (dithered), so the gallery and
+-- snapshots show the card as it sits in the window.
+local function standIn(): any
+	local function line(w: string): any
+		return ui.div(Sh.fill({ h = 12, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.35))
+	end
+	return ui.column {
+		absolute = true,
+		left = 0,
+		top = 0,
+		right = 0,
+		bottom = 0,
+		p = 48,
+		gap = 14,
+		ui.text {
+			function()
+				local t = H.active()
+				return if t then t.title else ""
+			end,
+			text_size = 26,
+			weight = 600,
+			truncate = true,
+		},
+		ui.text {
+			function()
+				local t = H.active()
+				return if t then t.url else ""
+			end,
+			color = C.text_muted,
+			font = T.font.mono,
+			text_size = T.type.mono.size,
+			mb = 18,
+		},
+		line("92%"),
+		line("84%"),
+		line("88%"),
+		line("60%"),
+		ui.div { h = 18 },
+		line("90%"),
+		line("78%"),
+		line("40%"),
+	}
+end
+
 -- The page card: the load bar along its top and the web view.
 function Shell.page(): any
 	return ui.column {
@@ -69,13 +114,16 @@ function Shell.page(): any
 		shadow = T.shadow.card,
 		progressBar(),
 		ui.host_view { name = "web", grow = 1 },
+		if H.live then nil else standIn(),
 	}
 end
 
--- What every window root carries: the theme for zgx's own widgets, the settings dialog and the toast stack.
+-- The window's root: the theme for zgx's own widgets, the type, the settings dialog and the toast stack.
 function Shell.root(props: { [any]: any }): any
+	props.w_full = true
+	props.h_full = true
 	props.theme = T.theme
-	props.bg = props.bg or C.window
+	props.bg = C.window
 	props.font = T.font.sans
 	props.color = C.text
 	props.text_size = T.type.body.size
@@ -85,7 +133,7 @@ function Shell.root(props: { [any]: any }): any
 end
 
 function Shell.view(): any
-	return Shell.root {
+	return ui.row {
 		w_full = true,
 		h_full = true,
 		Sidebar.view(),

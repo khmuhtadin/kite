@@ -295,6 +295,8 @@ pub fn classify(a: &Action) -> Category {
         // write like one in the project. The files themselves, through an agent's own file tools, follow the
         // normal path rules.
         "memory_search" => Category::Read,
+        // Context awareness: the user's history and what Kite captured of their screen (kite-mcp), read-only.
+        "history_search" | "history_read" => Category::Read,
         "memory_write" => Category::WriteInProject,
         // Agents working together (kite-mcp agents.rs). Nothing here changes permissions: a subagent's own
         // actions are classified on their own. Starting, steering and stopping are allowed like browsing

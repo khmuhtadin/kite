@@ -49,7 +49,7 @@ fn now() -> i64 {
 }
 
 /// "YYYY-MM-DD" in the Mac's time zone.
-fn local_date(t: i64) -> String {
+pub fn local_date(t: i64) -> String {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };
     format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
@@ -185,6 +185,14 @@ impl kite_mcp::Memory for KiteMemory {
         store_glue::with(|s| Ok(s.memory_apply(&dir(), &edit, chat))).ok_or_else(|| anyhow::anyhow!("memory write failed"))??;
         main_thread::run(publish);
         Ok(())
+    }
+
+    fn history_search(&self, query: &str, since: i64) -> anyhow::Result<Vec<Json>> {
+        crate::awareness::history_search(query, since)
+    }
+
+    fn history_read(&self, id: i64) -> anyhow::Result<Json> {
+        crate::awareness::history_read(id)
     }
 }
 

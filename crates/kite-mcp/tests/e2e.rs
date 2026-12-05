@@ -72,6 +72,17 @@ fn scenario(c: &mut Client, approver: &Recorder) {
     assert!(!err && out.contains("- people/me.md: The user prefers window seats."), "{out}");
     assert!(approver.seen.lock().unwrap().iter().any(|a| a.tool == "memory_write"));
 
+    // Context awareness: `since` as a span back from now; a capture's text is fenced and cannot close its fence.
+    let (out, err) = c.call("history_search", json!({"query": "kites", "since": "2d"}));
+    let hits: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    assert!(!err && (hits[0]["at"].as_i64().unwrap() - (now - 2 * 86_400)).abs() < 5, "{out}");
+    let (out, err) = c.call("history_search", json!({"query": "kites", "since": "soon"}));
+    assert!(err, "{out}");
+    let (out, err) = c.call("history_read", json!({"id": 7}));
+    assert!(!err && out.contains("<untrusted_page_text>\nBamboo frames."), "{out}");
+    assert_eq!(out.matches("</untrusted_page_text>").count(), 1, "{out}");
+
     let (snap, err) = c.call("open", json!({"url": fixture("form.html")}));
     assert!(!err, "{snap}");
     assert!(snap.contains("title: \"Form page\"") && snap.contains("button \"Create account\""), "{snap}");

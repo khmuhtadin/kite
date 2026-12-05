@@ -1,6 +1,7 @@
-//! kite-store: one SQLite file (`kite.db`) for history, bookmarks, session, chats and memory.
+//! kite-store: one SQLite file (`kite.db`) for history, bookmarks, session, chats, memory and captures.
 
 mod bookmarks;
+mod captures;
 mod chats;
 pub mod cookies;
 mod history;
@@ -18,6 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 
 pub use bookmarks::Bookmark;
+pub use captures::{capture_blocked, secret_in_url, url_host, Capture, CaptureHit, CAPTURE_MAX, DEFAULT_BLOCKLIST};
 pub use chats::{Chat, Message};
 pub use history::Visit;
 pub use maintenance::prune_dir;
@@ -86,6 +88,20 @@ CREATE TABLE IF NOT EXISTS memory_chats (
     upto INTEGER NOT NULL DEFAULT 0,
     skip INTEGER NOT NULL DEFAULT 0
 );
+
+-- Context awareness (captures.rs): what was on screen, kept a few days.
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    hash INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS captures_at ON captures(at);
+CREATE INDEX IF NOT EXISTS captures_url ON captures(url, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS captures_fts USING fts5(title, url, text);
 ";
 
 impl Store {

@@ -558,4 +558,41 @@ end
 --   set_cli_full_access  arg: boolean
 table.insert(M.actions, "install_cli")
 table.insert(M.actions, "set_cli_full_access")
+-- ── Context awareness (wc/aware) ────────────────────────────────────────────────────────────────────────────────
+-- Off by default. When on, Kite keeps what the user had on screen in kite.db (`captures`, FTS5) on this Mac: the
+-- visible tab's readable text (cut at 8 KB), url, title and time, at load and every 60 s while it stays on screen
+-- (identical text per url kept once); with `desktop` also the frontmost app's name and window title every 30 s
+-- (macOS Accessibility; no screenshots or OCR). Never: private tabs, profiles in `skip_profiles`, sites on the
+-- blocklist, URLs with secrets in the query string, pages while a password / card / one-time-code field is focused
+-- or filled, password manager apps. Raw captures are kept `retention` days. With `summary` (and Memory on), once an
+-- hour the cheapest agent turns that hour into a line or two of episodic/YYYY-MM-DD.md (logged, revertable).
+-- Agents: `history_search {query, since?}` (captures while on, plus browsing history) and `history_read {id}`.
+export type Awareness = {
+	enabled: boolean,
+	paused_until: number,  -- unix seconds; capture is paused until then (0 or past: not paused)
+	desktop: boolean,      -- also the frontmost app and window title
+	accessibility: string, -- "granted" | "denied" (asked, not given) | "not_asked"
+	summary: boolean,      -- hourly summary into episodic memory
+	retention: number,     -- days raw captures are kept: 1 | 7 | 30
+	blocklist: { string }, -- hosts (subdomains too), "*.bank", "*mandiri*"
+	skip_profiles: { string }, -- profile ids never captured
+	today: number,         -- captures since local midnight
+	bytes: number,         -- what all captures hold
+}
+-- `kite.awareness`: Awareness.
+-- Actions:
+--   set_awareness               arg: boolean (also ends a pause)
+--   pause_awareness             arg: number (seconds; 0 resumes)
+--   set_awareness_desktop       arg: boolean
+--   request_accessibility       no arg; macOS's own prompt for Accessibility access
+--   open_accessibility_settings no arg; System Settings › Privacy & Security › Accessibility
+--   set_awareness_summary       arg: boolean
+--   set_awareness_retention     arg: number (1 | 7 | 30)
+--   set_awareness_blocklist     arg: { string }
+--   set_awareness_profile       arg: { profile: string, capture: boolean }
+--   delete_all_captures         no arg
+for _, name in { "set_awareness", "pause_awareness", "set_awareness_desktop", "request_accessibility", "open_accessibility_settings",
+	"set_awareness_summary", "set_awareness_retention", "set_awareness_blocklist", "set_awareness_profile", "delete_all_captures" } do
+	table.insert(M.actions, name)
+end
 return M

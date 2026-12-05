@@ -194,6 +194,8 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         // Kite's memory
         ("memory_search", json!({"query": "favorite airline"}), Read),
         ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
+        ("history_search", json!({"query": "berlin flights", "since": "2d"}), Read),
+        ("mcp__kite__history_read", json!({"id": 4}), Read),
         ("memory_write", json!({"text": "The user prefers window seats.", "file": "people/me.md"}), WriteInProject),
         ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
         // The memory files themselves, with an agent's own file tools: the normal rules (a read of ~/Kite,

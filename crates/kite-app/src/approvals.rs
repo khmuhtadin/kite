@@ -72,10 +72,13 @@ pub fn check(chat: Option<i64>, action: Action) -> bool {
 /// A `preview` arg (kite-mcp's JPEG of the target) is taken out and shown on the card.
 pub fn check_edit(chat: Option<i64>, mut action: Action, editable: bool) -> Option<Value> {
     let preview = action.args.as_object_mut().and_then(|o| o.remove("preview")).and_then(|v| v.as_str().map(String::from));
+    let (category, decision) = POLICY.lock().unwrap().decide(&action);
+    if crate::assistant::refuses(category) {
+        return None;
+    }
     if chat.is_some_and(|c| FULL_CHATS.lock().unwrap().contains(&c)) {
         return Some(action.args);
     }
-    let (category, decision) = POLICY.lock().unwrap().decide(&action);
     match decision {
         Decision::Allow => Some(action.args),
         Decision::Deny => None,

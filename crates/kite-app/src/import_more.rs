@@ -42,30 +42,40 @@ pub fn handles(id: &str) -> bool {
 /// Import on a worker thread; a notice tells the counts (or how to give Kite Full Disk Access).
 pub fn import(from: String) {
     std::thread::spawn(move || {
-        let notice = match from.as_str() {
-            "safari" => import_safari(),
-            _ => import_gecko(&from),
+        let name = name(&from);
+        let notice = match import_now(&from) {
+            Ok((marks, visits)) => {
+                json!({"text": format!("Imported {marks} bookmarks and {visits} history entries from {name}"), "kind": "success"})
+            }
+            Err(e) => json!({"text": format!("{e:#}"), "kind": "error"}),
         };
         main_thread::run(move || agent_runner::notice(notice));
     });
 }
 
-fn import_gecko(id: &str) -> Json {
-    let name = GECKO.iter().find(|b| b.0 == id).map(|b| b.1).unwrap_or("?");
-    let (mut marks, mut visits) = (0, 0);
-    for dir in gecko_profiles(id) {
-        match store_glue::with_mut(|s| s.import_firefox(&dir.join("places.sqlite"))) {
-            Some((b, v)) => {
-                marks += b;
-                visits += v;
-            }
-            None => return json!({"text": format!("Could not import {}", dir.display()), "kind": "error"}),
-        }
+pub fn name(id: &str) -> &'static str {
+    if id == "safari" {
+        return "Safari";
     }
-    json!({"text": format!("Imported {marks} bookmarks and {visits} history entries from {name}"), "kind": "success"})
+    GECKO.iter().find(|b| b.0 == id).map(|b| b.1).unwrap_or("?")
 }
 
-fn import_safari() -> Json {
+/// Bookmarks and history now (a worker thread): (new bookmarks, new visits).
+pub fn import_now(id: &str) -> anyhow::Result<(usize, usize)> {
+    if id == "safari" {
+        return import_safari();
+    }
+    let (mut marks, mut visits) = (0, 0);
+    for dir in gecko_profiles(id) {
+        let (b, v) = store_glue::with_mut(|s| s.import_firefox(&dir.join("places.sqlite")))
+            .ok_or_else(|| anyhow::anyhow!("Could not import {}", dir.display()))?;
+        marks += b;
+        visits += v;
+    }
+    Ok((marks, visits))
+}
+
+fn import_safari() -> anyhow::Result<(usize, usize)> {
     let history = safari_dir().join("History.db");
     // Without Full Disk Access, macOS refuses even opening the file (EPERM).
     if let Err(e) = std::fs::File::open(&history) {
@@ -73,16 +83,11 @@ fn import_safari() -> Json {
             let _ = std::process::Command::new("open")
                 .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
                 .spawn();
-            return json!({
-                "text": "Safari's history is protected by macOS. Turn on Kite in System Settings > Privacy & Security > Full Disk Access, then import again.",
-                "kind": "error",
-            });
+            anyhow::bail!("Safari's history is protected by macOS. Turn on Kite in System Settings > Privacy & Security > Full Disk Access, then import again.");
         }
-        return json!({"text": format!("Could not read Safari history: {e}"), "kind": "error"});
+        anyhow::bail!("Could not read Safari history: {e}");
     }
-    let Some(visits) = store_glue::with_mut(|s| s.import_safari_history(&history)) else {
-        return json!({"text": "Could not import Safari history", "kind": "error"});
-    };
+    let visits = store_glue::with_mut(|s| s.import_safari_history(&history)).ok_or_else(|| anyhow::anyhow!("Could not import Safari history"))?;
     let out = std::process::Command::new("plutil")
         .args(["-convert", "xml1", "-o", "-"])
         .arg(safari_dir().join("Bookmarks.plist"))
@@ -93,5 +98,5 @@ fn import_safari() -> Json {
     };
     let list = safari_bookmarks(&xml);
     let marks = store_glue::with_mut(|s| s.import_bookmark_list(&list)).unwrap_or(0);
-    json!({"text": format!("Imported {marks} bookmarks and {visits} history entries from Safari"), "kind": "success"})
+    Ok((marks, visits))
 }

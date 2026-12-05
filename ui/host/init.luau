@@ -88,6 +88,14 @@ H.palette = ui.shared("kite.palette", { q = "", tabs = {}, closed = {}, chats = 
 H.open_palette = ui.shared("kite.open_palette", 0)
 H.fullscreen = ui.shared("kite.fullscreen", {} :: { number })
 H.loadouts = ui.shared("kite.loadouts", {} :: { contract.Loadout })
+H.permission_prompt = ui.shared("kite.permission_prompt", {} :: { contract.PermissionPrompt })
+H.site_permissions = ui.shared("kite.site_permissions", {} :: { contract.SitePermission })
+H.import = ui.shared("kite.import", nil :: contract.ImportProgress?)
+H.assistant = ui.shared("kite.assistant", {
+	name = "Kite", language = "system", system_language = "English", tone = "balanced", instructions = "",
+	default_agent = "", default_folder = "", languages = {},
+} :: contract.Assistant)
+H.capabilities = ui.shared("kite.capabilities", { browser = true, web = true, subagents = true, outside_files = true } :: contract.Capabilities)
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

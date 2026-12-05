@@ -13,6 +13,7 @@ pub const ACTIONS: &[&str] = &[
     "bin_restore",
     "bin_empty",
     "import_cookies",
+    "import_all",
     "dictation_start",
     "dictation_stop",
     "set_notifications",
@@ -27,6 +28,7 @@ pub fn install(host: &ScriptHost) {
     appearance::publish();
     dictation::publish_idle();
     crate::notify::publish();
+    agent_runner::set_shared("kite.import", Json::Null);
     bin_ui::start();
 }
 
@@ -56,6 +58,11 @@ pub fn invoke(name: &str, arg: &Value) {
         "import_cookies" => {
             if let Some(from) = arg["from"].as_str() {
                 cookies_import::import(from.to_string(), arg["profile"].as_str().unwrap_or(crate::profiles::DEFAULT).to_string());
+            }
+        }
+        "import_all" => {
+            if let Some(from) = arg["from"].as_str() {
+                crate::importer::start(from.to_string(), arg["profile"].as_str().unwrap_or(crate::profiles::DEFAULT).to_string());
             }
         }
         "dictation_start" => dictation::start(arg["target"].as_str().unwrap_or("composer")),

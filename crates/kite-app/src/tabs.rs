@@ -1083,6 +1083,9 @@ wrap_client! {
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(crate::pages::context_menu_handler(self.tab))
         }
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(crate::permissions::KitePermissions::new(self.tab))
+        }
     }
 }
 
@@ -1222,6 +1225,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             LIVE_BROWSERS.fetch_sub(1, Ordering::AcqRel);
+            crate::permissions::forget_tab(self.tab);
             send(Ev::Closed);
         }
     }

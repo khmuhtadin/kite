@@ -1,5 +1,5 @@
 --!strict
--- Settings › Agents & providers: the agents found on this Mac and whether they're signed in, then OpenAI-compatible
+-- Settings › Providers: the agents found on this Mac and whether they're signed in, then OpenAI-compatible
 -- providers (name, base URL, model, API key to the Keychain).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -137,8 +137,8 @@ end
 
 function P.page(): any
 	return K.page(
-		"Agents & providers",
-		"Installed agents Kite found on this Mac, and any OpenAI-compatible endpoint. They work with their own tools; Kite is the one place they ask you.",
+		"Providers",
+		"The agents Kite found on this Mac, and any OpenAI-compatible endpoint you add. They work with their own tools; Kite is the one place they ask you.",
 		K.label("On this Mac"),
 		ui.show(function()
 			return #H.agents:get() > 0

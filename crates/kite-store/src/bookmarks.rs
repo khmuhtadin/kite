@@ -109,7 +109,7 @@ impl Store {
     }
 
     /// Import a Chromium-format "Bookmarks" JSON file (Chrome, Arc, Aside, Ask...).
-    /// Folders become "Root/Sub/Sub" strings. Returns how many bookmarks were read.
+    /// Folders become "Root/Sub/Sub" strings. Returns how many bookmarks were new.
     pub fn import_chrome_bookmarks(&mut self, path: &Path) -> anyhow::Result<usize> {
         let json: Value = serde_json::from_slice(&std::fs::read(path)?)?;
         let mut found = Vec::new();
@@ -118,17 +118,7 @@ impl Store {
                 collect(root, "", &mut found);
             }
         }
-
-        let tx = self.conn.transaction()?;
-        for (url, title, folder) in &found {
-            tx.execute(
-                "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position)
-                 VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3))",
-                params![url, title, folder, now()],
-            )?;
-        }
-        tx.commit()?;
-        Ok(found.len())
+        self.import_bookmark_list(&found)
     }
 }
 

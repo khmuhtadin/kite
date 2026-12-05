@@ -208,6 +208,8 @@ local SECURITY = {
 	["local"] = { "file", "Local page", "A page on this Mac or in an extension." },
 }
 local PERMISSION_ICONS = { camera = "video", microphone = "mic", location = "location", notifications = "bell" }
+-- The site's rows: every kind, its saved answer (`kite.site_permissions`) or "ask".
+local KINDS = { { "camera", "Camera" }, { "microphone", "Microphone" }, { "location", "Location" }, { "notifications", "Notifications" } }
 local VALUES = { allow = "Allowed", block = "Blocked", ask = "Ask" }
 
 local function permissions(): any
@@ -227,7 +229,18 @@ local function permissions(): any
 			},
 			ui.each(ui.computed(function()
 				local i = H.site_info:get()
-				return if i then i.permissions else {}
+				local saved = H.site_permissions:get()
+				local rows = {}
+				for _, k in KINDS do
+					local value = "ask"
+					for _, sp in saved do
+						if i and sp.site == i.host and sp.kind == k[1] then
+							value = if sp.allow then "allow" else "block"
+						end
+					end
+					table.insert(rows, { kind = k[1], label = k[2], value = value, site = if i then i.host else "" })
+				end
+				return rows
 			end), function(p: any): any
 				return ui.row {
 					h = 32,
@@ -242,7 +255,7 @@ local function permissions(): any
 					},
 					if p.value ~= "ask"
 						then B.button { "Reset", tone = "ghost", size = "sm", h = 24, on_click = function()
-							H.act("reset_site_permission", { kind = p.kind })
+							H.act("reset_site_permission", { site = p.site, kind = p.kind })
 						end }
 						else nil,
 				}

@@ -43,12 +43,6 @@ return function(H: any, mock: { [string]: any })
 			url = url,
 			host = site(url),
 			security = if string.match(url, "^https://") then "secure" elseif string.match(url, "^http://") then "insecure" else "local",
-			permissions = {
-				{ kind = "camera", label = "Camera", value = "allow" },
-				{ kind = "microphone", label = "Microphone", value = "ask" },
-				{ kind = "location", label = "Location", value = "block" },
-				{ kind = "notifications", label = "Notifications", value = "ask" },
-			},
 			devtools = false,
 		})
 	end
@@ -137,17 +131,6 @@ return function(H: any, mock: { [string]: any })
 		H.space_profiles:set_key(tostring(H.space:peek()), if id == "default" then nil else id)
 	end
 	mock.site_info = siteInfo
-	mock.reset_site_permission = function(a: any)
-		H.site_info:update(function(i)
-			if i then
-				for _, p in i.permissions do
-					if p.kind == a.kind then
-						p.value = "ask"
-					end
-				end
-			end
-		end)
-	end
 	for _, name in { "open_devtools", "share_page", "screenshot_page", "reader_mode", "extensions_reveal", "open_palette" } do
 		mock[name] = mock[name] or function() end
 	end

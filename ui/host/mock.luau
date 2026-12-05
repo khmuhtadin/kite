@@ -2198,5 +2198,6 @@ return function(H: any): { [string]: any }
 	require("./mock_fullagent")(H, mock)
 	require("./mock_panel")(H, mock)
 	require("./mock_sidebar")(H, mock)
+	require("./mock_platform")(H, mock)
 	return mock
 end

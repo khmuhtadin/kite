@@ -159,6 +159,8 @@ fn run(host: &ScriptHost, line: &str) {
                 crate::extensions::invoke(name, &value);
             } else if crate::computer::ACTIONS.contains(&name) {
                 crate::computer::invoke(name, &value);
+            } else if crate::assistant::ACTIONS.contains(&name) {
+                crate::assistant::invoke(name, &serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null));
             } else if name == "toggle_sidebar" {
                 host.run_command(name);
             } else {
@@ -166,7 +168,7 @@ fn run(host: &ScriptHost, line: &str) {
             }
         }
         "state" => {
-            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private", "kite.running", "kite.pending_count", "kite.board", "kite.projects", "kite.automations", "kite.memory", "kite.ai_enabled", "kite.spaces", "kite.space", "kite.folders", "kite.archive", "kite.split", "kite.peek", "kite.switcher", "kite.checks", "kite.bin", "kite.appearance", "kite.sidebar", "kite.profiles", "kite.mentions", "kite.notifications", "kite.activity", "kite.activity_open", "kite.timeline", "kite.cli_installed", "kite.cli_full_access", "kite.save_login", "kite.autofill", "kite.passwords", "kite.password_revealed", "kite.awareness", "kite.computer", "kite.open_settings", "kite.page_summary", "kite.sidebar_width", "kite.bookmarks", "kite.extensions", "kite.site_info", "kite.space_profiles", "kite.closed", "kite.palette"];
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private", "kite.running", "kite.pending_count", "kite.board", "kite.projects", "kite.automations", "kite.memory", "kite.ai_enabled", "kite.spaces", "kite.space", "kite.folders", "kite.archive", "kite.split", "kite.peek", "kite.switcher", "kite.checks", "kite.bin", "kite.appearance", "kite.sidebar", "kite.profiles", "kite.mentions", "kite.notifications", "kite.activity", "kite.activity_open", "kite.timeline", "kite.cli_installed", "kite.cli_full_access", "kite.save_login", "kite.autofill", "kite.passwords", "kite.password_revealed", "kite.awareness", "kite.computer", "kite.open_settings", "kite.page_summary", "kite.sidebar_width", "kite.bookmarks", "kite.extensions", "kite.site_info", "kite.space_profiles", "kite.closed", "kite.palette", "kite.import", "kite.assistant", "kite.capabilities", "kite.permission_prompt", "kite.site_permissions"];
             let parts: Vec<String> = keys
                 .iter()
                 .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))

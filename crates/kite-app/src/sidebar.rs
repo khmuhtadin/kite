@@ -25,7 +25,6 @@ pub const ACTIONS: &[&str] = &[
     "move_bookmark",
     "rename_bookmark_folder",
     "site_info",
-    "reset_site_permission",
     "open_devtools",
     "share_page",
     "screenshot_page",
@@ -169,14 +168,6 @@ fn active_page() -> Option<(TabId, String, String)> {
 
 // --- Site info ---
 
-/// (kind, label, CEF type) of the permissions the site info row shows.
-const PERMISSIONS: &[(&str, &str, ContentSettingTypes)] = &[
-    ("camera", "Camera", ContentSettingTypes::MEDIASTREAM_CAMERA),
-    ("microphone", "Microphone", ContentSettingTypes::MEDIASTREAM_MIC),
-    ("location", "Location", ContentSettingTypes::GEOLOCATION),
-    ("notifications", "Notifications", ContentSettingTypes::NOTIFICATIONS),
-];
-
 /// "secure" (https), "insecure" (http), or "local" (Kite's own pages, files, extensions).
 pub fn security(url: &str) -> &'static str {
     if url.starts_with("https://") {
@@ -185,16 +176,6 @@ pub fn security(url: &str) -> &'static str {
         "insecure"
     } else {
         "local"
-    }
-}
-
-fn setting_name(v: ContentSettingValues) -> &'static str {
-    if v == ContentSettingValues::ALLOW {
-        "allow"
-    } else if v == ContentSettingValues::BLOCK {
-        "block"
-    } else {
-        "ask"
     }
 }
 
@@ -207,15 +188,6 @@ fn publish_site_info() {
     };
     let host = browser.host().unwrap();
     let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
-    let context = host.request_context();
-    let cef_url = CefString::from(url.as_str());
-    let permissions: Vec<Json> = PERMISSIONS
-        .iter()
-        .map(|(kind, label, t)| {
-            let value = context.as_ref().map_or(ContentSettingValues::DEFAULT, |c| c.content_setting(Some(&cef_url), Some(&cef_url), *t));
-            json!({"kind": kind, "label": label, "value": setting_name(value)})
-        })
-        .collect();
     agent_runner::set_shared(
         "kite.site_info",
         json!({
@@ -223,21 +195,9 @@ fn publish_site_info() {
             "url": url,
             "host": crate::pages::site(&url),
             "security": security(&url),
-            "permissions": permissions,
             "devtools": host.has_dev_tools() == 1,
         }),
     );
-}
-
-fn reset_permission(kind: &str) {
-    let Some(browser) = crate::pages::active_browser() else { return };
-    let Some((_, _, t)) = PERMISSIONS.iter().find(|p| p.0 == kind) else { return };
-    let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
-    let url = CefString::from(url.as_str());
-    if let Some(context) = browser.host().unwrap().request_context() {
-        context.set_content_setting(Some(&url), Some(&url), *t, ContentSettingValues::DEFAULT);
-    }
-    publish_site_info();
 }
 
 // --- Page tools ---
@@ -399,7 +359,6 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "site_info" => publish_site_info(),
-        "reset_site_permission" => reset_permission(&s("kind")),
         "open_devtools" => open_devtools(),
         "share_page" => share_page(),
         "screenshot_page" => screenshot_page(),

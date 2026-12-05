@@ -1,6 +1,6 @@
 --!strict
 -- Settings › MCP servers (Kite's own server other agents can use, one-click setup for Claude Code and Codex, and the
--- user's own MCP servers over stdio or http) and Settings › Import (bookmarks, history and sign-ins from other browsers).
+-- user's own MCP servers over stdio or http) and Settings › Import (everything from another browser, with what came over).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
@@ -10,6 +10,8 @@ local H = require("../host")
 local Names = require("./agent/names")
 local K = require("./settings_kit")
 local Profiles = require("./profiles")
+local Icons = require("../kit/icons")
+local Orb = require("../kit/orb")
 
 local C, M = T.color, T.motion
 local P = {}
@@ -244,40 +246,143 @@ end
 -- The profile imported sign-ins go to.
 local importProfile = ui.state("import_profile", "default")
 
+local STEPS: { [string]: string } = {
+	bookmarks = "Bookmarks…",
+	history = "History…",
+	extensions = "Extensions…",
+	passwords = "Passwords · macOS asks for the Keychain…",
+	cookies = "Sign-ins…",
+}
+-- (kind, one, many, its name when it failed).
+local KINDS = {
+	{ "bookmarks", "new bookmark", "new bookmarks", "Bookmarks" },
+	{ "history", "new history entry", "new history entries", "History" },
+	{ "passwords", "new password", "new passwords", "Passwords" },
+	{ "cookies", "sign-in cookie", "sign-in cookies", "Sign-ins" },
+	{ "extensions", "extension found", "extensions found", "Extensions" },
+}
+
+-- 9250 → "9,250".
+local function thousands(n: number): string
+	local s = tostring(math.floor(n))
+	while true do
+		local found
+		s, found = string.gsub(s, "^(%d+)(%d%d%d)", "%1,%2")
+		if found == 0 then
+			return s
+		end
+	end
+end
+
+local function importing(id: string): boolean
+	local i = H.import:get()
+	return i ~= nil and i.running and i.from == id
+end
+
 local function browserRow(b: { id: string, name: string, cookies: boolean? }): any
 	return K.row {
 		lead = K.iconTile(if b.id == "safari" then "compass" else "globe"),
 		title = b.name,
-		note = if b.id == "safari" then "Bookmarks and history · needs Full Disk Access"
-			elseif b.cookies then "Bookmarks, history and sign-ins, every profile"
-			else "Bookmarks and history, every profile",
-		control = ui.row {
-			gap = 6,
-			items = "center",
-			if b.cookies
-				then B.button { "Import sign-ins", tone = "ghost", size = "sm", icon = "key", on_click = function()
-					H.act("import_cookies", { from = b.id, profile = importProfile:peek() })
-					Toast.show("macOS asks once for " .. b.name .. "'s Keychain password…")
-				end }
-				else nil,
-			B.button { "Import", size = "sm", icon = "download", on_click = function()
-				H.act("import_browser", { from = b.id })
-				Toast.show("Importing from " .. b.name .. "…")
-			end },
-		},
+		note = function()
+			if importing(b.id) then
+				return STEPS[(H.import:get() :: any).step] or "Importing…"
+			end
+			return if b.id == "safari" then "Bookmarks and history · needs Full Disk Access"
+				elseif b.cookies then "Bookmarks, history, passwords, sign-ins and extensions, every profile"
+				else "Bookmarks and history, every profile"
+		end,
+		control = ui.show(function()
+			return importing(b.id)
+		end, function()
+			return Orb { status = "working", size = 18 }
+		end, function()
+			return B.button {
+				"Import",
+				size = "sm",
+				icon = "download",
+				opacity = function()
+					local i = H.import:get()
+					return if i and i.running then 0.4 else 1
+				end,
+				on_click = function()
+					local i = H.import:peek()
+					if i and i.running then
+						return
+					end
+					H.act("import_all", { from = b.id, profile = importProfile:peek() })
+				end,
+			}
+		end),
 	}
+end
+
+-- What the last import brought over: a count per kind, why a kind was skipped, the extensions it found.
+local function summary(): any
+	return ui.show(function()
+		local i = H.import:get()
+		return i ~= nil and not i.running
+	end, function()
+		local i = H.import:peek() :: any
+		local rows = {}
+		for _, k in KINDS do
+			local n = i.counts[k[1]]
+			local err = i.errors[k[1]]
+			if n ~= nil or err ~= nil then
+				table.insert(rows, ui.row {
+					px = 16,
+					py = 10,
+					gap = 12,
+					items = "start",
+					ui.div {
+						mt = 2,
+						color = if err then C.warning else C.done,
+						Icons.icon(if err then "warning" else "check", 14),
+					},
+					ui.column {
+						grow = 1,
+						min_w = 0,
+						gap = 3,
+						ui.text {
+							if n ~= nil then thousands(n) .. " " .. (if n == 1 then k[2] else k[3]) else k[4] .. " not imported",
+							weight = 500,
+						},
+						if err then ui.text { err, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 18 } else nil,
+					},
+				})
+			end
+		end
+		if #i.extensions > 0 then
+			local names = {}
+			for _, e in i.extensions do
+				table.insert(names, e.name)
+			end
+			table.insert(rows, ui.column {
+				px = 16,
+				py = 12,
+				gap = 4,
+				ui.text { "Extensions in " .. i.name, color = C.text_muted, text_size = T.type.small.size },
+				ui.text { table.concat(names, " · "), wrap = true, line_height = 19 },
+				ui.text { "Kite can't run extensions yet; install these again when it can.", color = C.text_faint, text_size = T.type.small.size, wrap = true },
+			})
+		end
+		return ui.column {
+			gap = 22,
+			K.label("Last import · " .. i.name),
+			K.card(rows),
+		}
+	end)
 end
 
 function P.import(): any
 	return K.page(
 		"Import",
-		"Bring bookmarks and history over from another browser on this Mac; the omnibox suggests from them as you type. Sign-ins carry your cookies over, so sites stay signed in.",
+		"Bring another browser over from this Mac: bookmarks, history, saved passwords and sign-ins, from every profile. Your other browser is only read, never changed.",
 		ui.show(function()
 			return #H.profiles:get() > 1
 		end, function()
 			return K.card({ K.row {
 				title = "Sign-ins go to",
-				note = "The profile that gets the cookies of “Import sign-ins”",
+				note = "The Kite profile that gets the imported cookies",
 				control = Profiles.picker {
 					open = ui.state("import_profile_open", false),
 					current = function()
@@ -299,20 +404,8 @@ function P.import(): any
 		end, function()
 			return K.emptyNote("No other browser found", "Kite reads Chrome, Arc, Brave, Edge, Vivaldi, Opera, Dia, Comet, Helium, Zen, Firefox, Safari, Aside and Ask.")
 		end),
-		ui.show(function()
-			for _, b in H.browsers:get() do
-				if b.id == "safari" then
-					return true
-				end
-			end
-			return false
-		end, function()
-			return K.callout(
-				"Safari keeps its history behind Full Disk Access. Open System Settings › Privacy & Security › Full Disk Access, turn Kite on, then import again.",
-				"warning"
-			)
-		end),
-		K.callout("Sign-ins come from Chromium browsers only. macOS asks once for that browser's Keychain password; Kite never sees your passwords.")
+		summary(),
+		K.callout("Passwords and sign-ins come from Chromium browsers. macOS asks once for that browser's Keychain password; Kite shows counts, never the values.")
 	)
 end
 

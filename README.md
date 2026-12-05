@@ -10,7 +10,9 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - The sidebar's foot picks the profile new tabs of the current space open in.
 - The strip's sliders button: copy link, share, a screenshot of the page (to Downloads), reader mode, extensions, Developer tools, and the site's security and permissions (camera, microphone, location, notifications) with reset.
 - Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
-- Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
+- Imports from Chrome, Arc, Brave, Aside, Ask, Dia and other Chromium browsers (every profile: bookmarks, Arc's pinned tabs, history, saved passwords, sign-ins, the list of extensions), and bookmarks and history from Safari, Firefox and Zen (Settings › Import).
+- Sites ask before using the camera, microphone, screen, location, notifications or clipboard; the answer is kept per site.
+- Settings › Assistant (name, language, tone, instructions for every agent, default agent and folder) and Settings › Capabilities (browser use, web requests, subagents, files outside projects, ...: off hides their tools).
 - Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat. The title menu switches chats (thin history lines at the panel's edge preview them) and reopening a chat shows its whole conversation. The composer has a per-chat confirmation toggle (red: Full Access for this chat), dictation (click or hold the mic), and loadouts: named agent + model + reasoning effort presets (⌥1..⌥9, ⌥⇥ cycles; Settings › Models), with effort passed to Claude Code (`--effort`) and Codex (`model_reasoning_effort`).
 - Full-screen chat (⌘⇧F, Esc to leave): chats on the left, the conversation at a reading width, and on the right the page the agent uses with a tab per agent tab and a live Subagents list. Kept per chat.
 - Subagents: agents in Kite split parallel work with `agents_start` (Claude Code's own `Agent`/`Task` tool is off inside Kite); each subagent is a chat with its own tabs, listed live under its parent (status, current step, tabs), and its result lands in the parent chat as a block that opens.
@@ -178,6 +180,7 @@ Kite never starts an agent in a bypass mode (`bypassPermissions`, `--dangerously
 - `~/Library/Logs/Kite/`: `kite-<time>.log` and `cef.log`, pruned to 20 MB.
 - Keychain: provider API keys (service "Kite") and "Kite Safe Storage", the cookie encryption key.
 - `/tmp/kite.log`: output of `scripts/run-dev.sh`.
+- `KITE_DATA_DIR=<folder>` uses that folder instead of `~/Library/Application Support/Kite` (trials, such as an import, that must not touch your data).
 
 ## Architecture
 
@@ -206,5 +209,5 @@ kite-app ──> kite-agents ──> kite-perm
 - With ad-hoc signing (the default), macOS asks once per build whether Kite may read its "Kite Safe Storage" keychain item. Click Always Allow. With a real `SIGN_ID` it asks at most once.
 - Builds are not notarized and there is no auto-update.
 - Only one Kite can run at a time.
-- Cookies and passwords are not imported from other browsers, only bookmarks and history.
+- Extensions from other browsers are listed, not installed: Kite cannot run them yet.
 - macOS on Apple Silicon only.

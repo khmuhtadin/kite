@@ -108,6 +108,10 @@ local ModelsPage = require("./features/settings_models")
 for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions", "pop:profiles" } do
 	table.insert(ENTRIES, e)
 end
+-- Platform: Settings › Assistant and Capabilities, Import after a run, a site asking for the camera and microphone.
+for _, e in { "settings:assistant", "settings:capabilities", "settings:import-done", "page:permission" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
@@ -155,6 +159,11 @@ ui.effect(function()
 	if pageName and string.sub(pageName, 1, 6) == "memory" then
 		pageName = "memory"
 		MemoryPage.show(memoryTab)
+	end
+	H.import:set(nil)
+	if pageName == "import-done" then
+		pageName = "import"
+		H.mock.import_done()
 	end
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")

@@ -53,6 +53,10 @@ impl Browser for KiteBrowser {
     /// A browser step of a chat: the page as it is now goes to the step in the chat's timeline.
     fn acted(&self, chat: Option<&str>, tab: TabId, tool: &str) {
         let Some(chat) = chat.and_then(|c| c.parse().ok()) else { return };
+        // No picture of a page Kite filled a saved login into (like `screenshot_allowed`).
+        if crate::vault::filled_page(tab) {
+            return;
+        }
         let Ok(jpeg) = kite_automation::Page::new(&TabCdp { tab }).thumbnail(480.0) else { return };
         if crate::timeline::with(|t| t.add_shot(chat, tool, &jpeg)) {
             crate::activity::changed();

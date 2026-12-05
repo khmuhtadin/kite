@@ -182,7 +182,9 @@ fn on_frame(tab: TabId, params: &Json) {
     let delay = STATE.with(|s| s.borrow_mut().casting.get_mut(&tab).map(|t| t.delay(Instant::now())));
     // A frame of a screencast that was stopped meanwhile.
     let Some(delay) = delay else { return };
-    if let Some(image) = click_preview::decode(&jpeg) {
+    // A saved login was just filled in: the frame could show it (a "show password" page, a field's last letter).
+    let shown = !crate::vault::just_filled(tab);
+    if let Some(image) = click_preview::decode(&jpeg).filter(|_| shown) {
         // On the run loop: zgx may be borrowed under this callback.
         engine::run_after(Duration::ZERO, move || {
             if let Some(host) = crate::pages::host() {

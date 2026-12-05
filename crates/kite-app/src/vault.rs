@@ -44,6 +44,9 @@ static FORMS: LazyLock<Mutex<HashMap<TabId, bool>>> = LazyLock::new(Default::def
 static FILLED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 /// Tabs whose current page had a saved login filled in: no screenshots for agents until the next load.
 static FILLED_PAGE: LazyLock<Mutex<HashSet<TabId>>> = LazyLock::new(Default::default);
+/// When a saved login was last filled into each tab: Agent Activity shows no screencast frame of it for `HIDE_CAST`.
+static FILLED_AT: LazyLock<Mutex<HashMap<TabId, Instant>>> = LazyLock::new(Default::default);
+const HIDE_CAST: Duration = Duration::from_secs(5);
 /// When an agent last reached each tab (browser_api.rs).
 static AGENT_USED: LazyLock<Mutex<HashMap<TabId, Instant>>> = LazyLock::new(Default::default);
 static OFFER: Mutex<Option<Offer>> = Mutex::new(None);
@@ -146,6 +149,7 @@ pub fn page_loaded(tab: TabId, url: &str) {
 /// The tab's browser closed (cdp.rs `forget`).
 pub fn forget(tab: TabId) {
     FORMS.lock().unwrap().remove(&tab);
+    FILLED_AT.lock().unwrap().remove(&tab);
     crate::engine::run_after(Duration::ZERO, publish_autofill);
 }
 
@@ -219,6 +223,7 @@ fn filled(tab: TabId, id: i64) {
     }
     drop(all);
     FILLED_PAGE.lock().unwrap().insert(tab);
+    FILLED_AT.lock().unwrap().insert(tab, Instant::now());
     store_glue::with(|s| s.vault_used(id));
     publish_list();
 }
@@ -319,6 +324,11 @@ pub fn guarded(url: &str) -> bool {
     !store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().is_empty()
 }
 
+/// Whether a saved login was filled into the tab in the last 5 s (Agent Activity hides its frames meanwhile).
+pub fn just_filled(tab: TabId) -> bool {
+    FILLED_AT.lock().unwrap().get(&tab).is_some_and(|at| at.elapsed() < HIDE_CAST)
+}
+
 /// Whether the tab's current page had a saved login filled in.
 pub fn filled_page(tab: TabId) -> bool {
     FILLED_PAGE.lock().unwrap().contains(&tab)
@@ -328,8 +338,13 @@ pub fn filled_page(tab: TabId) -> bool {
 /// cannot be read, nothing of the page is returned.
 pub fn scrub(tab: TabId, text: String) -> String {
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
+    scrub_url(&url, text)
+}
+
+/// `scrub` for text from a page of `url` that is no tab now (awareness captures, `history_read`).
+pub fn scrub_url(url: &str, text: String) -> String {
     let mut ids: Vec<i64> = FILLED.lock().unwrap().clone();
-    if let Some(origin) = vault::origin_of(&url) {
+    if let Some(origin) = vault::origin_of(url) {
         ids.extend(store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().iter().map(|e| e.id));
     }
     if ids.is_empty() {

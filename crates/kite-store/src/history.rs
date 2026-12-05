@@ -67,6 +67,17 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Whether the user visited a page of `origin` (`https://a.com`) before `before` (unix seconds).
+    pub fn visited_origin_before(&self, origin: &str, before: i64) -> anyhow::Result<bool> {
+        let found: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM history WHERE visited_at < ?2
+               AND (url = ?1 OR substr(url, 1, length(?1) + 1) IN (?1 || '/', ?1 || '?', ?1 || '#')))",
+            params![origin, before],
+            |r| r.get(0),
+        )?;
+        Ok(found)
+    }
+
     /// Delete visits older than `days` days. Returns how many were deleted.
     pub fn delete_history_older_than(&self, days: u32) -> anyhow::Result<usize> {
         let cutoff = now() - days as i64 * 86_400;

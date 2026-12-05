@@ -27,6 +27,8 @@ pub trait Hooks: Send + Sync {
     }
     /// An event of the chat's agent (never `Permission`). None: the process ended. A turn ends at `Done` or None.
     fn event(&self, chat: i64, event: Option<Event>);
+    /// The turn ended and `prompt` was the next queued one ([`Sessions::queue`]): run it as a new turn.
+    fn run_queued(&self, _chat: i64, _prompt: String) {}
 }
 
 type SharedSender = Arc<Mutex<crate::Sender>>;
@@ -41,6 +43,8 @@ struct Entry {
     resume: Option<String>,
     /// Steers sent while the process was still starting.
     queued: Vec<String>,
+    /// Messages to run as their own turns after the running one, oldest first: (id, prompt).
+    later: Vec<(u64, String)>,
     /// Bumped by every new process and every stop: pumps of older ones are ignored.
     generation: u64,
 }
@@ -49,11 +53,12 @@ struct Entry {
 pub struct Sessions {
     hooks: Arc<dyn Hooks>,
     map: Arc<Mutex<HashMap<i64, Entry>>>,
+    next_queued: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Sessions {
     pub fn new(hooks: Arc<dyn Hooks>) -> Sessions {
-        Sessions { hooks, map: Arc::default() }
+        Sessions { hooks, map: Arc::default(), next_queued: Arc::default() }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<i64, Entry>> {
@@ -127,6 +132,27 @@ impl Sessions {
         true
     }
 
+    /// Queue `prompt` to run as its own turn after the running one ends. None: no turn runs (send it now).
+    pub fn queue(&self, chat: i64, prompt: String) -> Option<u64> {
+        let mut map = self.lock();
+        let e = map.get_mut(&chat).filter(|e| e.working)?;
+        let id = self.next_queued.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        e.later.push((id, prompt));
+        Some(id)
+    }
+
+    /// The chat's queued messages, oldest first.
+    pub fn queued(&self, chat: i64) -> Vec<(u64, String)> {
+        self.lock().get(&chat).map(|e| e.later.clone()).unwrap_or_default()
+    }
+
+    /// Take a queued message out.
+    pub fn unqueue(&self, chat: i64, id: u64) {
+        if let Some(e) = self.lock().get_mut(&chat) {
+            e.later.retain(|(i, _)| *i != id);
+        }
+    }
+
     /// A prompt into a live process, off the caller's thread (Codex may wait for its turn id).
     /// A new `turn` that could not be sent ends there.
     fn prompt(&self, chat: i64, generation: u64, sender: SharedSender, prompt: String, turn: bool) {
@@ -150,6 +176,7 @@ impl Sessions {
             e.working = false;
             e.sender = None;
             e.queued.clear();
+            e.later.clear();
             e.idle_since = None;
             e.stopper.take()
         };
@@ -190,7 +217,7 @@ impl Sessions {
     /// From the pump: an event, unless the process was stopped meanwhile. Activity after a Done
     /// (a steer started another turn) makes the chat work again; a Done makes it idle.
     fn emit(&self, chat: i64, generation: u64, event: Option<Event>) {
-        {
+        let next = {
             let mut map = self.lock();
             let Some(e) = map.get_mut(&chat).filter(|e| e.generation == generation) else { return };
             match &event {
@@ -210,8 +237,17 @@ impl Sessions {
                     e.queued.clear();
                 }
             }
-        }
+            // The turn ended: the next queued message runs.
+            if e.working || e.later.is_empty() || !matches!(event, Some(Event::Done { .. }) | None) {
+                None
+            } else {
+                Some(e.later.remove(0).1)
+            }
+        };
         self.hooks.event(chat, event);
+        if let Some(prompt) = next {
+            self.hooks.run_queued(chat, prompt);
+        }
     }
 
     fn set_resume(&self, chat: i64, generation: u64, resume: Option<String>) {
@@ -353,6 +389,9 @@ mod tests {
             };
             self.log.lock().unwrap().push((chat, line));
         }
+        fn run_queued(&self, chat: i64, prompt: String) {
+            self.log.lock().unwrap().push((chat, format!("run {prompt}")));
+        }
     }
 
     fn setup() -> (Sessions, Arc<TestHooks>) {
@@ -471,5 +510,36 @@ mod tests {
         p1.send(Some(Event::Done { cost_usd: None })).unwrap();
         until(|| !s.working(1));
         assert_eq!(h.procs.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn queued_messages_run_in_order_after_the_turn() {
+        let (s, h) = setup();
+        assert_eq!(s.queue(1, "too early".into()), None, "nothing runs: send it now");
+        send(&s, 1, "hold").unwrap();
+        let p1 = proc(&h, 1);
+        let a = s.queue(1, "a".into()).unwrap();
+        let b = s.queue(1, "b".into()).unwrap();
+        let c = s.queue(1, "c".into()).unwrap();
+        assert!(a < b && b < c);
+        s.unqueue(1, b);
+        assert_eq!(s.queued(1), [(a, "a".to_string()), (c, "c".to_string())]);
+        // The turn ends: only the oldest runs (the app sends it as a new turn).
+        p1.send(Some(Event::Text("working".into()))).unwrap();
+        p1.send(Some(Event::Done { cost_usd: None })).unwrap();
+        until(|| log(&h, 1).len() == 3);
+        assert_eq!(log(&h, 1), ["working", "done", "run a"]);
+        assert_eq!(s.queued(1), [(c, "c".to_string())]);
+        send(&s, 1, "a").unwrap();
+        until(|| log(&h, 1).len() == 6);
+        assert_eq!(log(&h, 1)[3..], ["echo: a", "done", "run c"]);
+        assert!(s.queued(1).is_empty());
+        // Stop drops what is queued.
+        send(&s, 1, "c").unwrap();
+        until(|| log(&h, 1).len() == 8);
+        send(&s, 1, "hold").unwrap();
+        s.queue(1, "never".into()).unwrap();
+        s.stop(1);
+        assert!(s.queued(1).is_empty());
     }
 }

@@ -42,6 +42,9 @@ impl kite_agents::sessions::Hooks for Hooks {
     fn event(&self, chat: i64, event: Option<Event>) {
         deliver(chat, event);
     }
+    fn run_queued(&self, chat: i64, prompt: String) {
+        main_thread::run(move || send_to(chat, prompt));
+    }
 }
 
 /// contract.luau `Message`.
@@ -144,6 +147,8 @@ pub const ACTIONS: &[&str] = &[
     "disconnect_external",
     "take_over",
     "hand_back",
+    "queue_message",
+    "unqueue_message",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -299,6 +304,17 @@ pub fn invoke(name: &str, arg: &Value) {
         "connect_external" | "disconnect_external" => {
             if let Some(agent) = s(&arg["agent"]) {
                 external::set(agent, name == "connect_external");
+            }
+        }
+        "queue_message" => {
+            if let Some(text) = s(&arg).filter(|t| !t.trim().is_empty()) {
+                queue_message(text);
+            }
+        }
+        "unqueue_message" => {
+            if let (Some(Some(chat)), Some(id)) = (with(|st| st.open), arg.as_u64()) {
+                SESSIONS.unqueue(chat, id);
+                publish();
             }
         }
         "take_over" => take_over(),
@@ -516,6 +532,23 @@ pub fn send_message(prompt: String) {
         new_chat("claude-code".into(), None);
     }
     let Some(Some(id)) = with(|st| st.open) else { return };
+    send_to(id, prompt);
+}
+
+/// `queue_message`: run after the open chat's current turn; with no turn running, send it now.
+fn queue_message(prompt: String) {
+    let open = with(|st| st.open).flatten();
+    match open.and_then(|id| SESSIONS.queue(id, prompt.clone())) {
+        Some(_) => publish(),
+        None => send_message(prompt),
+    }
+}
+
+/// A message to chat `id`, open or not (a queued message runs here when its turn comes).
+fn send_to(id: i64, prompt: String) {
+    if with(|st| st.chats.contains_key(&id)) == Some(false) {
+        load_chat(id);
+    }
     // A subagent's chat: the message steers it.
     if let Some(sent) = orchestra::steer(id, &prompt) {
         if let Err(e) = sent {
@@ -863,6 +896,7 @@ pub fn publish() {
                     "parent": row.as_ref().and_then(|r| r.parent_id),
                     "children": orchestra::children(c.id),
                     "taken_over": c.taken_over,
+                    "queue": SESSIONS.queued(c.id).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(),
                 })
             }
             None if pending.is_some() => json!({

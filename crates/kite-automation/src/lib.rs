@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 mod click_preview;
 mod keys;
 pub mod net;
+pub mod readable;
 pub mod snapshot;
 #[cfg(feature = "ws")]
 pub mod ws;

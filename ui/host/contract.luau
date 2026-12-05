@@ -73,6 +73,7 @@ export type Message = {
 	steer: boolean?,
 	blocks: { any }?,  -- { Block } (Agent UX below)
 	math: { any }?,    -- { MathSpan }
+	context: { any }?, -- { { kind, title } } what went with a user message (Composer context below)
 }
 export type Approval = {
 	id: string,
@@ -481,4 +482,27 @@ end
 for _, name in { "queue_message", "unqueue_message", "set_notifications" } do
 	table.insert(M.actions, name)
 end
+-- ── Composer context (wa/composer) ──────────────────────────────────────────────────────────────────────────────
+-- The active tab goes with the next message unless its chip is removed (for that message only; private tabs never).
+-- Typing `@` in the composer searches what else can go with it. Tabs and history pages are read when the message is
+-- sent (readable text, url, selection) and reach the agent fenced as untrusted page content.
+export type Attachment = {
+	kind: string,     -- "tab" | "history" | "memory" | "file"
+	ref: string,      -- tab: the tab id; history: the url; memory: the entry's text; file: its absolute path
+	title: string,
+	detail: string?,  -- host, tags, or the path in the chat's folder
+}
+-- `kite.mentions`: { q: string, items: { Attachment } } for the last `mention_search` (open tabs, history, memory,
+--   then files of the chat's folder by name; files only when q is not empty).
+-- Message gains `context: { { kind: string, title: string } }?` on user messages: what went with it (kind can
+--   also be "selection").
+-- Actions:
+--   send_message      arg may also be { text: string, context: { Attachment } }
+--   mention_search    arg: string (typed after `@`)
+--   selection_action  arg: { kind: "summarize" | "translate", text: string } a new chat with the selection, answered
+--                     by the cheapest agent; translate goes to the user's language (macOS preferred languages).
+--                     Pages offer the same on selected text: a small popup and the context menu.
+-- The composer keeps one draft per tab, in memory (UI only).
+table.insert(M.actions, "mention_search")
+table.insert(M.actions, "selection_action")
 return M

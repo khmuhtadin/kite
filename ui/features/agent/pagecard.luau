@@ -1,9 +1,9 @@
 --!strict
 -- The page you're on, in the panel: the summary card (`kite.page_summary`: working, done or failed) and "Ask about
--- this page" (the composer's next message goes with `ask_about_page`).
+-- this page" (the composer's page chip comes back, so the page goes with the next message).
 --   Page.summary()   the last summary, above the composer, until closed
 --   Page.starter()   the active tab with Summarize and Ask, for a new chat
---   Page.asking      state: the composer asks about the active tab
+--   Page.asking      set: the composer attaches the active tab again and takes the keyboard
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")

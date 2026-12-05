@@ -285,17 +285,26 @@ return function(H: any): { [string]: any }
 		return nil
 	end
 
-	mock.send_message = function(text: string)
+	mock.send_message = function(arg: any)
+		-- A string, or { text, context } with what went with it (contract: Composer context).
+		local text: string = if type(arg) == "table" then arg.text else arg
+		local context = nil
+		if type(arg) == "table" then
+			context = {}
+			for _, a in arg.context do
+				table.insert(context, { kind = a.kind, title = a.title })
+			end
+		end
 		if H.chat:peek() == nil then
 			mock.new_chat({ agent = "claude-code" })
 		end
 		-- While the agent works the message steers the run (contract: Message.steer).
 		if H.status() == "working" then
-			addMessage({ role = "user", text = text, steer = true })
+			addMessage({ role = "user", text = text, steer = true, context = context })
 			return
 		end
 		cancelAll()
-		addMessage({ role = "user", text = text })
+		addMessage({ role = "user", text = text, context = context })
 		setStatus("working")
 		edit(function(chat)
 			if chat.title == "New chat" then
@@ -1112,6 +1121,59 @@ return function(H: any): { [string]: any }
 		end
 		showMemory(H.memory:peek().query)
 	end
+	-- The `@` picker: open tabs, a few history pages, memory and project files matching the text.
+	local HISTORY = {
+		{ "Alfama walking tour · Lisbon Lux", "https://www.lisbonlux.com/lisbon/alfama-walking-tour.html" },
+		{ "Rust 1.92 release notes", "https://blog.rust-lang.org/2026/12/04/Rust-1.92.0.html" },
+		{ "Kite flying in strong wind — a guide", "https://kiteguide.example.com/strong-wind" },
+	}
+	local FILES = { "notes/q3-report.md", "notes/hiring.csv", "src/composer.rs", "README.md", "flights.csv" }
+	mock.mention_search = function(q: string)
+		local items = {}
+		local function hit(s: string): boolean
+			return string.find(string.lower(s), string.lower(q), 1, true) ~= nil
+		end
+		for _, t in H.tabs:peek() do
+			if #items < 5 and hit(t.title .. " " .. t.url) and not table.find(H.private:peek().tabs, t.id) then
+				table.insert(items, { kind = "tab", ref = tostring(t.id), title = t.title, detail = string.match(t.url, "^%a+://([^/?#]+)") })
+			end
+		end
+		for _, h in HISTORY do
+			if hit(h[1] .. " " .. h[2]) then
+				table.insert(items, { kind = "history", ref = h[2], title = h[1], detail = string.match(h[2], "^%a+://([^/?#]+)") })
+			end
+		end
+		for _, m in memories do
+			if #items < 9 and hit(m.text .. " " .. m.tags) then
+				table.insert(items, { kind = "memory", ref = m.text, title = m.text, detail = m.tags })
+			end
+		end
+		if q ~= "" then
+			for _, f in FILES do
+				if hit(f) then
+					table.insert(items, { kind = "file", ref = "~/Projects/notes/" .. f, title = string.match(f, "[^/]+$") :: string, detail = f })
+				end
+			end
+		end
+		H.mentions:set({ q = q, items = items })
+	end
+	-- Summarize / Translate on a page selection: a new chat answers it.
+	mock.selection_action = function(arg: { kind: string, text: string })
+		mock.new_chat({ agent = "claude-code" })
+		local ask = if arg.kind == "translate" then "Translate to Indonesian" else "Summarize"
+		edit(function(chat)
+			chat.title = ask .. ": " .. string.sub(arg.text, 1, 40)
+		end)
+		addMessage({ role = "user", text = ask .. ":\n\n“" .. arg.text .. "”", context = { { kind = "selection", title = "Selected text" } } })
+		setStatus("working")
+		after(700, function()
+			stream(if arg.kind == "translate"
+				then "Layang-layang yang baik membutuhkan rangka yang ringan — bambu adalah yang terbaik."
+				else "- A good kite needs a **light frame**\n- Bamboo works best", function()
+				setStatus("idle")
+			end)
+		end)
+	end
 	mock.set_ai_enabled = function(on: boolean)
 		H.ai_enabled:set(on)
 		if not on then
@@ -1387,6 +1449,16 @@ return function(H: any): { [string]: any }
 			edit(function(chat)
 				table.insert(chat.messages, { id = 6, role = "user", text = "Also add the hiring numbers", steer = true })
 			end)
+			return
+		elseif name == "context" then
+			baseScenario("conversation")
+			edit(function(chat)
+				chat.messages[1].context = { { kind = "tab", title = "Q3 report · Notion" }, { kind = "file", title = "hiring.csv" } }
+			end)
+			return
+		elseif name == "selection" then
+			baseScenario("empty")
+			mock.selection_action({ kind = "translate", text = "A good kite needs a light frame — bamboo works best." })
 			return
 		elseif name == "dictation" then
 			baseScenario("empty")

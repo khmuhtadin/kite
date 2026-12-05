@@ -44,6 +44,8 @@ local function caret(): any
 	}
 end
 
+local CONTEXT_ICON = { tab = "globe", history = "clock", memory = "brain", file = "file", selection = "pencil" }
+
 local function userRow(id: number): any
 	local m = H.message(id)
 	local steer = m ~= nil and m.steer == true
@@ -60,6 +62,34 @@ local function userRow(id: number): any
 				color = C.accent_text,
 				Icons.icon("steer", 12),
 				ui.text { "steering", text_size = T.type.small.size, weight = 500 },
+			}
+			else nil,
+		-- What went with it: the page, `@` attachments, a selection.
+		if m and m.context and #m.context > 0
+			then ui.row {
+				gap = 4,
+				flex_wrap = "wrap",
+				justify = "end",
+				(function(): ...any
+					local chips = {}
+					for _, c in (m.context :: { any }) do
+						table.insert(chips, ui.row {
+							h = 22,
+							px = 7,
+							gap = 5,
+							max_w = 220,
+							items = "center",
+							rounded = T.radius.pill,
+							bg = C.inset,
+							border = 1,
+							border_color = C.line_subtle,
+							color = C.text_muted,
+							Icons.icon(CONTEXT_ICON[c.kind] or "globe", 11),
+							ui.text { c.title, truncate = true, min_w = 0, text_size = 11.5, color = C.text_secondary },
+						})
+					end
+					return table.unpack(chips)
+				end)(),
 			}
 			else nil,
 		ui.column {

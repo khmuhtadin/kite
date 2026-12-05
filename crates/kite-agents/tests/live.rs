@@ -6,7 +6,7 @@ use kite_agents::{start, AgentKind, Event, SessionConfig};
 use std::sync::{Arc, Mutex};
 
 fn cfg(dir: &std::path::Path) -> SessionConfig {
-    SessionConfig { cwd: dir.to_path_buf(), ..Default::default() }
+    SessionConfig { cwd: dir.to_path_buf(), session_dir: dir.join(".kite-session"), ..Default::default() }
 }
 
 fn assert_ok(events: &[Event]) {

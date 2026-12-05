@@ -159,10 +159,11 @@ pub fn request_action(agent: &str, method: &str, p: &Value, cfg: &SessionConfig)
         "session/request_permission" => (p["toolCall"]["kind"].as_str().unwrap_or("other").to_string(), p["toolCall"].clone()),
         "fs/read_text_file" => ("read_file".into(), json!({"path": p["path"]})),
         "fs/write_text_file" => ("write_file".into(), json!({"path": p["path"], "content": p["content"]})),
-        "terminal/create" => ("bash".into(), json!({"command": command_line(p), "cwd": p["cwd"]})),
+        "terminal/create" => ("bash".into(), json!({"command": command_line(p), "cwd": p["cwd"], "env": p["env"]})),
         _ => return None,
     };
-    Some(action(agent, &tool, args, cfg))
+    // `acp:` tells kite-perm the args' `kind` comes from an ACP agent.
+    Some(action(&format!("acp:{agent}"), &tool, args, cfg))
 }
 
 /// allow -> an allow_once option, deny -> a reject_once option (the *_always kinds if that is all there is).
@@ -360,7 +361,7 @@ mod tests {
         let cfg = SessionConfig { cwd: "/p".into(), ..Default::default() };
         let p: Value = serde_json::from_str(r#"{"sessionId":"s","toolCall":{"toolCallId":"c1","title":"rm -rf x","kind":"execute","rawInput":{"command":"rm -rf x"}},"options":[{"optionId":"a1","name":"Allow","kind":"allow_once"},{"optionId":"a2","name":"Always","kind":"allow_always"},{"optionId":"r1","name":"Reject","kind":"reject_once"}]}"#).unwrap();
         let a = request_action("gemini", "session/request_permission", &p, &cfg).unwrap();
-        assert_eq!((a.agent.as_str(), a.tool.as_str()), ("gemini", "execute"));
+        assert_eq!((a.agent.as_str(), a.tool.as_str()), ("acp:gemini", "execute"));
         assert_eq!(pick_option(&p["options"], true), json!({"outcome": "selected", "optionId": "a1"}));
         assert_eq!(pick_option(&p["options"], false), json!({"outcome": "selected", "optionId": "r1"}));
         assert_eq!(pick_option(&json!([]), true), json!({"outcome": "cancelled"}));
@@ -369,6 +370,10 @@ mod tests {
         assert_eq!(a.tool, "write_file");
         let a = request_action("x", "terminal/create", &json!({"sessionId":"s","command":"ls","args":["-la"]}), &cfg).unwrap();
         assert_eq!(a.args["command"], "ls -la");
+        let p = json!({"sessionId":"s","command":"ls","cwd":"/","env":[{"name":"A","value":"1"}]});
+        let a = request_action("x", "terminal/create", &p, &cfg).unwrap();
+        assert_eq!((a.args["cwd"].as_str(), a.args["env"][0]["name"].as_str()), (Some("/"), Some("A")));
+        assert_eq!(kite_perm::classify(&a), kite_perm::Category::Shell, "cwd outside the project asks");
         assert!(request_action("x", "terminal/output", &json!({}), &cfg).is_none());
     }
 

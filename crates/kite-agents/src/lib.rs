@@ -45,6 +45,9 @@ pub struct SessionConfig {
     pub api_key: Option<String>,
     /// Continue this conversation (`Session::resume_id` of an earlier process).
     pub resume: Option<String>,
+    /// This chat's session folder (`sessions/<chat id>/`): Claude's MCP config file (0600) goes here,
+    /// so the token is not in argv. Removed when the session stops.
+    pub session_dir: PathBuf,
     /// A Claude Code plugin folder (Kite's `~/Kite` with `skills/<name>/SKILL.md`), passed as `--plugin-dir`.
     pub plugin_dir: Option<PathBuf>,
 }

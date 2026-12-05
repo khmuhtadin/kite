@@ -1,0 +1,93 @@
+//! CDP over CEF: DevTools messages go straight to a tab's browser host
+//! (`send_dev_tools_message`), replies come back through an observer. No
+//! remote debugging port. `send` blocks its (worker) thread; the CEF calls
+//! run on the main thread, which is CEF's UI thread.
+use crate::{main_thread, tabs, tabs::TabId};
+use cef::*;
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicI32, Ordering},
+        mpsc, LazyLock, Mutex,
+    },
+    time::Duration,
+};
+
+type Reply = Result<Value, String>;
+
+static NEXT_ID: AtomicI32 = AtomicI32::new(1);
+static PENDING: LazyLock<Mutex<HashMap<i32, mpsc::Sender<Reply>>>> = LazyLock::new(Default::default);
+
+thread_local! {
+    /// One observer per tab, added on first use (main thread).
+    static OBSERVERS: RefCell<HashMap<TabId, Registration>> = RefCell::new(HashMap::new());
+}
+
+pub struct TabCdp {
+    pub tab: TabId,
+}
+
+impl kite_automation::Cdp for TabCdp {
+    fn send(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        PENDING.lock().unwrap().insert(id, tx);
+        let message = json!({"id": id, "method": method, "params": params}).to_string();
+        let tab = self.tab;
+        main_thread::run(move || {
+            let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else {
+                reply(id, Err(format!("tab {tab} is closed")));
+                return;
+            };
+            let host = browser.host().unwrap();
+            OBSERVERS.with(|o| {
+                o.borrow_mut().entry(tab).or_insert_with(|| {
+                    host.add_dev_tools_message_observer(Some(&mut Observer::new())).expect("devtools observer")
+                });
+            });
+            if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                reply(id, Err("CEF refused the DevTools message".into()));
+            }
+        });
+        let result = rx.recv_timeout(Duration::from_secs(30));
+        PENDING.lock().unwrap().remove(&id);
+        match result {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => anyhow::bail!("{method}: {e}"),
+            Err(_) => anyhow::bail!("{method}: no reply in 30 s"),
+        }
+    }
+}
+
+fn reply(id: i32, r: Reply) {
+    if let Some(tx) = PENDING.lock().unwrap().remove(&id) {
+        let _ = tx.send(r);
+    }
+}
+
+/// A closed tab's observer goes with it (main thread).
+pub fn forget(tab: TabId) {
+    OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
+}
+
+wrap_dev_tools_message_observer! {
+    struct Observer;
+
+    impl DevToolsMessageObserver {
+        // Every message (replies and events). Replies carry our id; events
+        // are not used (kite-automation polls).
+        fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
+            let Some(msg) = message.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 0 };
+            if let Some(id) = msg["id"].as_i64() {
+                let r = match msg.get("error") {
+                    Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),
+                    None => Ok(msg["result"].clone()),
+                };
+                reply(id as i32, r);
+            }
+            1
+        }
+    }
+}

@@ -2,6 +2,7 @@
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -21,9 +22,15 @@ pub fn path_env(bin: &Path) -> String {
     dirs.iter().map(|d| d.to_string_lossy()).collect::<Vec<_>>().join(":")
 }
 
+/// Run `cmd` through the user's login shell (`$SHELL -lic '"$0" "$@"' cmd...`), so shell functions and
+/// the env set in rc files apply (e.g. a `claude` function exporting CLAUDE_CONFIG_DIR). `cmd[0]` may be a
+/// bare name. The child leads its own process group, so `kill_group` ends the agent and everything it started.
 pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Result<Proc> {
-    let mut c = Command::new(&cmd[0]);
-    c.args(&cmd[1..])
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut c = Command::new(&shell);
+    c.args(["-lic", "\"$0\" \"$@\""])
+        .args(cmd)
+        .process_group(0)
         .current_dir(cwd)
         .env("PATH", path_env(Path::new(&cmd[0])))
         .stdin(Stdio::piped())
@@ -54,6 +61,11 @@ pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Resu
         }
     });
     Ok(Proc { child, stdin, stdout, stderr })
+}
+
+/// SIGTERM the process group led by `pid` (see `spawn`).
+pub fn kill_group(pid: u32) {
+    let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).status();
 }
 
 pub fn write_json(stdin: &Mutex<ChildStdin>, v: &Value) -> anyhow::Result<()> {

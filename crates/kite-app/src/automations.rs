@@ -298,6 +298,12 @@ static LIST: Mutex<Option<Vec<Automation>>> = Mutex::new(None);
 /// Running automations' stoppers (AI off stops them).
 static RUNNING: Mutex<Vec<(u64, Box<dyn Fn() + Send>)>> = Mutex::new(Vec::new());
 
+/// The chats of the automations running now (`kite.running`).
+pub fn running_chats() -> Vec<i64> {
+    let ids: Vec<u64> = RUNNING.lock().unwrap().iter().map(|(id, _)| *id).collect();
+    all().into_iter().filter(|a| ids.contains(&a.id)).filter_map(|a| a.last_chat).collect()
+}
+
 fn path() -> std::path::PathBuf {
     crate::data_dir().join("automations.json")
 }

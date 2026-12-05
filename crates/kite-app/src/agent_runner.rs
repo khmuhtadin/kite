@@ -1137,6 +1137,7 @@ pub fn status_of(chat: i64) -> &'static str {
 fn running() -> Json {
     let mut ids = SESSIONS.running();
     ids.extend(orchestra::working());
+    ids.extend(crate::automations::running_chats());
     let list: Vec<Json> = ids
         .into_iter()
         .filter_map(|id| {

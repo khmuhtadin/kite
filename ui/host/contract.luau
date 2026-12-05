@@ -727,7 +727,8 @@ export type PaletteResults = {
 --   open_palette     no arg; opens the search palette (the sidebar's search button)
 --   reopen_closed    arg: number? (0-based index in `kite.closed`; nil = the newest) reopens it in its profile
 --   palette_search   arg: { q: string } → `kite.palette`
--- Commands: open_palette (⇧⌘A, ⌘K), reopen_closed (⇧⌘T); Rust runs them from a page's keys too.
+-- Commands: open_palette (⇧⌘A, unless the shortcut preset gives it to toggle_panel), quick_search (⌘K),
+--   reopen_closed (⇧⌘T). Only tabs the user closes (`close_tab`) are remembered, not agents' or deleted ones.
 for _, name in { "open_palette", "reopen_closed", "palette_search" } do
 	table.insert(M.actions, name)
 end

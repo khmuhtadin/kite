@@ -43,7 +43,10 @@ local COMMANDS = {
 }
 
 function Palette.commands()
-	ui.command { id = "open_palette", title = "Search…", menu = "File", key = "cmd+shift+a", reserved = true, run = Palette.show }
+	-- ⇧⌘A, unless the shortcut preset (Arc, Chrome, Safari) gives it to the agent panel.
+	ui.command { id = "open_palette", title = "Search…", menu = "File", reserved = true, run = Palette.show, key = function()
+		return if H.shortcuts:get().keys.toggle_panel == "cmd+shift+a" then nil else "cmd+shift+a"
+	end }
 	ui.command { id = "quick_search", title = "Quick Search", menu = "File", key = "cmd+k", reserved = true, run = Palette.show }
 	ui.command { id = "reopen_closed", title = "Reopen Closed Tab", menu = "File", key = "cmd+shift+t", reserved = true, run = function()
 		H.act("reopen_closed")
@@ -196,8 +199,8 @@ local function row(r: Row, i: number): any
 		return ui.text {
 			r.header,
 			px = 12,
+			h = 34,
 			pt = 10,
-			pb = 4,
 			color = C.text_faint,
 			text_size = T.type.small.size,
 			weight = 500,
@@ -218,7 +221,11 @@ local function row(r: Row, i: number): any
 		rounded = T.radius.md,
 		role = "option",
 		label = r.title,
-		bg = ui.tween(selected, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
+		checked = selected,
+		-- Instant, so the highlight keeps up with held arrow keys.
+		bg = function()
+			return if selected:get() then C.selected else C.clear
+		end,
 		on_hover = function(inside: boolean)
 			if inside then
 				sel:set(r.key)
@@ -234,7 +241,9 @@ local function row(r: Row, i: number): any
 			r.hint or "",
 			shrink = 0,
 			text_size = T.type.small.size,
-			color = ui.tween(selected, { from = C.text_faint, to = C.text_secondary, duration = M.fast }),
+			color = function()
+				return if selected:get() then C.text_secondary else C.text_faint
+			end,
 		},
 	}
 end
@@ -288,7 +297,7 @@ function Palette.view(): any
 				w_full = true,
 				on_mount = function()
 					if not M.reduced then
-						anime.animate(ref, { opacity = { 0, 1 }, scale = { 0.98, 1 }, y = { -6, 0 }, duration = M.medium, ease = M.ease.enter })
+						anime.animate(ref, { opacity = { 0, 1 }, duration = M.overlay_enter, ease = M.ease.out })
 					end
 				end,
 				ui.row {

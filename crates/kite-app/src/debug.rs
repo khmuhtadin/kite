@@ -7,6 +7,7 @@
 //!                         capture its own windows without permission)
 //!   run <command id>      a Luau command, as its menu item or shortcut would
 //!   new <url> | nav <text> | close | select <index> | back | forward | reload
+//!   sleep <index>         put that tab to sleep now (tab sleep, tabs.rs)
 //!   dump <path.json>      the tab model as published to Luau
 //!   js <code>             run JavaScript in the active page
 //!   views [path]          the window's view tree, frames and flags
@@ -19,20 +20,23 @@ use zgx_script::ScriptHost;
 
 const REQUEST: &str = "/tmp/kite-cmd";
 
-pub fn start(host: &ScriptHost, cx: &mut zgx_desktop::WindowContext) {
+pub fn start(host: &ScriptHost, _cx: &mut zgx_desktop::WindowContext) {
     if std::env::var_os("KITE_DEBUG").is_none() {
         return;
     }
-    let host = host.clone();
-    cx.tasks.spawn(async move {
-        loop {
-            zgx::timer::sleep(Duration::from_millis(300)).await;
-            let Ok(text) = std::fs::read_to_string(REQUEST) else { continue };
+    poll(host.clone());
+}
+
+// A main-queue timer: runs with the display asleep too (zgx timers don't).
+fn poll(host: ScriptHost) {
+    crate::engine::run_after(Duration::from_millis(300), move || {
+        if let Ok(text) = std::fs::read_to_string(REQUEST) {
             let _ = std::fs::remove_file(REQUEST);
             for line in text.lines() {
                 run(&host, line.trim());
             }
         }
+        poll(host);
     });
 }
 
@@ -68,6 +72,14 @@ fn run(host: &ScriptHost, line: &str) {
         }
         "forward" => {
             tabs::with(|t| t.forward());
+        }
+        // Put the tab at <index> to sleep now (as if idle for the timeout).
+        "sleep" => {
+            let index: usize = arg.parse().unwrap_or(0);
+            let id = tabs::SNAPSHOT.lock().unwrap().get(index).map(|t| t.id);
+            if let Some(id) = id {
+                tabs::with(|t| t.sleep(id));
+            }
         }
         "reload" => {
             tabs::with(|t| t.reload());

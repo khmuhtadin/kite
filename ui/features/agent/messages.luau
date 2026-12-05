@@ -284,7 +284,8 @@ local function empty(): any
 			ui.text {
 				function()
 					local chat = H.chat:get()
-					return "What should\n" .. Names.name(H.agent(if chat then chat.agent else nil)) .. " do?"
+					local a = H.agent(if chat then chat.agent else nil)
+					return if a then "What should\n" .. Names.name(a) .. " do?" else "Where should\nKite fly today?"
 				end,
 				font = T.font.display,
 				text_size = T.type.display.size,

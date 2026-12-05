@@ -20,6 +20,7 @@
 //! `<dir>` or `cancel` to `/tmp/kite-panel` to answer the folder dialog
 //! (pick_folder) as a person would.
 //!   state <path.json>     the agent/chat keys as published (kite.chat, kite.agents, ...)
+//!   settings <page>       Settings on that page (general, permissions, passwords, ...)
 use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
@@ -111,6 +112,7 @@ fn run(host: &ScriptHost, line: &str) {
             let _ = std::fs::write(arg, json);
         }
         "quit" => tabs::request_quit(),
+        "settings" => crate::control::open_settings(arg, None),
         // A ⌘-key sent into the active page, as if typed there: checks that
         // CEF hands Kite's shortcuts back (tabs.rs `shortcut`).
         "cmdkey" => {

@@ -19,7 +19,12 @@ pub const DENIED_BUNDLES: &[&str] = &[
     "org.tabby",
     "com.apple.ScriptEditor2",
     "com.apple.Automator",
+    "com.apple.AutomatorRunner",
+    "com.apple.automator.runner",
     "com.apple.shortcuts",
+    "com.apple.ScriptMenuApp",
+    "com.apple.FolderActionsSetup",
+    "com.apple.ScriptMonitor",
     // Apps with a terminal or a script runner inside
     "com.microsoft.VSCode",
     "com.todesktop.230313mzl4w4u92",
@@ -69,8 +74,11 @@ pub const DENIED_NAMES: &[&str] = &[
     "Hyper",
     "Tabby",
     "Script Editor",
+    "AppleScript Editor",
     "Automator",
+    "Automator Application Stub",
     "Shortcuts",
+    "Folder Actions Setup",
     "Visual Studio Code",
     "Code",
     "Cursor",
@@ -115,4 +123,62 @@ pub fn denied(bundle_id: &str, name: &str, extra: &[String]) -> bool {
     DENIED_BUNDLES.iter().any(|b| bundle_match(b))
         || DENIED_NAMES.iter().any(|n| name_match(n))
         || extra.iter().any(|e| bundle_match(e) || name_match(e))
+}
+
+/// Files that run code when opened: scripts, apps and installers, Automator and Shortcuts files, terminal settings.
+pub const RUNNABLE: &[&str] = &[
+    "command", "sh", "bash", "zsh", "csh", "ksh", "fish", "tool", "py", "pyc", "rb", "pl", "php", "js", "jar", "lua",
+    "app", "scpt", "scptd", "applescript", "workflow", "action", "shortcut", "terminal", "pkg", "mpkg", "dmg",
+    "prefpane", "osax", "kext", "plugin", "bundle", "service", "fileloc",
+];
+
+/// Whether `name` (a file name, or a path) runs code when opened: its extension is in [`RUNNABLE`], or it is an
+/// existing file someone may execute.
+pub fn runnable(name: &str) -> bool {
+    let name = name.trim().trim_end_matches('/');
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    if !ext.contains('/') && RUNNABLE.contains(&ext.as_str()) {
+        return true;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    name.starts_with('/') && std::fs::metadata(name).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Keys that open the selected item (Return, Enter, ⌘O, ⌘↓), as `computer_key` writes them.
+const OPEN_KEYS: &[&str] = &["return", "enter", "kp_enter", "cmd+o", "command+o", "cmd+down", "command+down", "cmd+arrowdown", "command+arrowdown"];
+
+/// Whether the computer action opens what it acts on: a double click, a press, an opening key (also a typed line
+/// break), or a menu item starting with "Open".
+pub fn opens(tool: &str, args: &serde_json::Value) -> bool {
+    match tool {
+        "computer_click" => args["double"].as_bool() == Some(true),
+        "computer_press" => true,
+        "computer_type" => args["text"].as_str().is_some_and(|t| t.contains(['\n', '\r'])),
+        "computer_key" => args["keys"].as_str().unwrap_or("").split_whitespace().any(|k| OPEN_KEYS.contains(&k.to_lowercase().as_str())),
+        "computer_menu" => args["path"].as_array().is_some_and(|p| p.iter().any(|i| i.as_str().is_some_and(|i| i.trim().to_lowercase().starts_with("open")))),
+        _ => false,
+    }
+}
+
+/// Apps whose opening gestures open files: there an action is refused when Kite cannot tell what it opens.
+pub const FILE_BROWSERS: &[&str] = &["com.apple.finder"];
+
+/// Why a computer action is refused because it would open or run a script or an executable; None: it would not.
+/// `names`: what it acts on (the clicked or pressed element and the app's selected items: their names, values or
+/// paths). `computer_open_app` takes an app's name or bundle id, never a path or a file.
+pub fn runs_file(tool: &str, bundle_id: &str, args: &serde_json::Value, names: &[String]) -> Option<String> {
+    if tool == "computer_open_app" {
+        let given = [args["name"].as_str().unwrap_or(""), args["bundle_id"].as_str().unwrap_or("")];
+        let file = given.iter().any(|g| g.contains(['/', '~']) || (runnable(g) && !g.to_lowercase().ends_with(".app")));
+        return file.then(|| "computer_open_app opens apps by name or bundle id, never a file or a path".to_string());
+    }
+    if !opens(tool, args) {
+        return None;
+    }
+    if let Some(n) = names.iter().find(|n| runnable(n)) {
+        return Some(format!("Kite never lets agents open or run {:?} (a script, an app or an installer). Ask the user to do this step.", n.trim()));
+    }
+    let browser = FILE_BROWSERS.iter().any(|b| b.eq_ignore_ascii_case(bundle_id.trim()));
+    (browser && names.iter().all(|n| n.trim().is_empty()))
+        .then(|| "Kite cannot tell what this would open in the Finder, so it does not. Select one item first, or ask the user.".to_string())
 }

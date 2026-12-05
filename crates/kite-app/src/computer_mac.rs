@@ -58,6 +58,7 @@ unsafe extern "C" {
     fn CFNumberGetTypeID() -> usize;
     fn CFBooleanGetTypeID() -> usize;
     fn CFArrayGetCount(a: CFTypeRef) -> isize;
+    fn CFArrayGetTypeID() -> usize;
     fn CFArrayGetValueAtIndex(a: CFTypeRef, i: isize) -> CFTypeRef;
     fn CFBooleanGetValue(b: CFTypeRef) -> u8;
     fn CFNumberGetValue(n: CFTypeRef, kind: isize, out: *mut c_void) -> u8;
@@ -67,6 +68,9 @@ unsafe extern "C" {
     fn CFDataCreateMutable(alloc: CFTypeRef, capacity: isize) -> CFTypeRef;
     fn CFDataGetLength(data: CFTypeRef) -> isize;
     fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLCreateWithString(alloc: CFTypeRef, s: CFTypeRef, base: CFTypeRef) -> CFTypeRef;
+    fn CFURLCopyFileSystemPath(url: CFTypeRef, style: isize) -> CFTypeRef;
 }
 
 #[link(name = "ImageIO", kind = "framework")]
@@ -277,9 +281,31 @@ impl El {
     }
 
     pub fn children(&self) -> Vec<El> {
-        let Some(list) = self.attr("AXChildren") else { return Vec::new() };
+        self.els("AXChildren")
+    }
+
+    /// An attribute that holds elements (AXChildren, AXSelectedChildren, AXSelectedRows).
+    pub fn els(&self, name: &str) -> Vec<El> {
+        let Some(list) = self.attr(name) else { return Vec::new() };
+        if unsafe { CFGetTypeID(list.0) } != unsafe { CFArrayGetTypeID() } {
+            return Vec::new();
+        }
         let n = unsafe { CFArrayGetCount(list.0) };
         (0..n).map(|i| El(Cf(unsafe { CFRetain(CFArrayGetValueAtIndex(list.0, i)) }))).collect()
+    }
+
+    /// A file URL attribute (AXURL, AXDocument; a URL or its text) as a path; "" when it is none.
+    pub fn path(&self, name: &str) -> String {
+        let Some(v) = self.attr(name) else { return String::new() };
+        let url = if unsafe { CFGetTypeID(v.0) } == unsafe { CFURLGetTypeID() } {
+            Some(v)
+        } else if text_of(v.0).starts_with("file://") {
+            Cf::owned(unsafe { CFURLCreateWithString(std::ptr::null(), v.0, std::ptr::null()) })
+        } else {
+            None
+        };
+        // kCFURLPOSIXPathStyle
+        url.and_then(|u| Cf::owned(unsafe { CFURLCopyFileSystemPath(u.0, 0) })).map(|p| text_of(p.0)).unwrap_or_default()
     }
 
     /// AXValue as text: a string, a number, or a checkbox's 0/1.

@@ -36,37 +36,41 @@ local function status(): any
 	return ui.show(function()
 		return a().enabled
 	end, function()
-		return ui.row {
-			px = 16,
-			py = 12,
-			gap = 12,
-			items = "center",
-			ui.show(paused, function()
-				return K.pill("Paused", C.warning, C.warning_wash)
-			end, function()
-				return K.pill("Capturing", C.done, C.orb_done)
-			end),
-			ui.text {
-				function()
-					local s = a()
-					local line = s.today .. (if s.today == 1 then " capture today · " else " captures today · ") .. size(s.bytes) .. " stored"
-					return if paused() then "Resumes " .. K.ago(s.paused_until) .. " · " .. line else line
-				end,
-				grow = 1,
-				truncate = true,
-				color = C.text_muted,
-				text_size = T.type.small.size,
+		return ui.column {
+			ui.div { h = 1, mx = 16, bg = C.line_subtle },
+			ui.row {
+				px = 16,
+				py = 12,
+				gap = 12,
+				items = "center",
+				ui.show(paused, function()
+					return K.pill("Paused", C.warning, C.warning_wash)
+				end, function()
+					return K.pill("Capturing", C.done, C.orb_done)
+				end),
+				ui.text {
+					function()
+						local s = a()
+						local line = s.today .. (if s.today == 1 then " capture today · " else " captures today · ") .. size(s.bytes) .. " stored"
+						return if paused() then "Resumes " .. K.ago(s.paused_until) .. " · " .. line else line
+					end,
+					grow = 1,
+					truncate = true,
+					tabular = true,
+					color = C.text_muted,
+					text_size = T.type.small.size,
+				},
+				ui.show(paused, function()
+					return B.button { "Resume", tone = "secondary", size = "sm", icon = "play", on_click = function()
+						H.act("pause_awareness", 0)
+					end }
+				end, function()
+					return B.button { "Pause for 1 hour", tone = "secondary", size = "sm", icon = "pause", on_click = function()
+						H.act("pause_awareness", 3600)
+						Toast.show("Paused for an hour")
+					end }
+				end),
 			},
-			ui.show(paused, function()
-				return B.button { "Resume", tone = "secondary", size = "sm", icon = "play", on_click = function()
-					H.act("pause_awareness", 0)
-				end }
-			end, function()
-				return B.button { "Pause for 1 hour", tone = "secondary", size = "sm", icon = "pause", on_click = function()
-					H.act("pause_awareness", 3600)
-					Toast.show("Paused for an hour")
-				end }
-			end),
 		}
 	end)
 end
@@ -86,48 +90,53 @@ local function explained(): any
 		px = 16,
 		py = 14,
 		gap = 10,
-		line("What", "The tab on screen: its address, title and readable text (up to 8 KB), when it loads and once a minute while it stays in front. The same text is kept once."),
+		line("What", "The tab on screen while Kite is in front: its address, title and readable text (up to 8 KB), when it loads and once a minute. The same text is kept once."),
 		line("Never", "Private tabs, profiles you turn off below, blocked sites, addresses carrying tokens or codes, and any page while a password, card or one-time-code field is focused or filled."),
-		line("Where", "kite.db on this Mac. Agents read it only through history_search and history_read."),
+		line("Where", "kite.db on this Mac. Agents read it through history_search and history_read. Only the hourly summary, if you turn it on, sends text to an agent's provider."),
 		line("How long", "Raw captures go after the days you pick below. Hourly summaries are memory notes, kept like the rest of your memory."),
 	}
 end
 
 local function accessibility(): any
-	return ui.show(function()
-		return a().desktop and a().accessibility ~= "granted"
-	end, function()
+	local function block(denied: boolean): any
 		return ui.column {
 			px = 16,
 			pb = 14,
 			gap = 10,
 			K.callout(
-				if a().accessibility == "denied"
+				if denied
 					then "Kite has no Accessibility access yet, so no app is recorded. Turn Kite on in System Settings › Privacy & Security › Accessibility."
 					else "macOS asks before Kite can read window titles. Kite uses the access only for the app name and window title, every 30 seconds.",
-				"warning"
+				if denied then "warning" else nil
 			),
 			ui.row {
-				gap = 8,
-				ui.show(function()
-					return a().accessibility == "denied"
-				end, function()
-					return B.button { "Open System Settings", tone = "secondary", size = "sm", icon = "external", on_click = function()
+				if denied
+					then B.button { "Open System Settings", tone = "secondary", size = "sm", icon = "external", on_click = function()
 						H.act("open_accessibility_settings")
 					end }
-				end, function()
-					return B.button { "Allow access…", tone = "primary", size = "sm", on_click = function()
+					else B.button { "Allow access…", tone = "primary", size = "sm", on_click = function()
 						H.act("request_accessibility")
-					end }
-				end),
+					end },
 			},
 		}
+	end
+	return ui.show(function()
+		return a().desktop and a().accessibility ~= "granted"
+	end, function()
+		return ui.show(function()
+			return a().accessibility == "denied"
+		end, function()
+			return block(true)
+		end, function()
+			return block(false)
+		end)
 	end)
 end
 
 local function profileRow(p: any): any
 	return K.row {
 		title = p.name,
+		note = "Tabs in this profile",
 		control = Toggle {
 			on = function()
 				return not table.find(a().skip_profiles, p.id)
@@ -177,7 +186,7 @@ function P.page(): any
 	end)
 	return ui.column {
 		gap = 22,
-		K.card({
+		K.card({ ui.column {
 			K.row {
 				title = "Context awareness",
 				note = "Kite keeps the text of pages you read for a few days, so agents can find what you were looking at. Off until you turn it on.",
@@ -189,7 +198,7 @@ function P.page(): any
 				end },
 			},
 			status(),
-		}),
+		} }),
 		K.label("What is kept"),
 		K.card({ explained() }),
 		K.label("Desktop apps"),
@@ -209,7 +218,7 @@ function P.page(): any
 		K.card({
 			K.row {
 				title = "Hourly summary",
-				note = "Once an hour your cheapest agent turns that hour into a line or two in today's episodic memory file. That hour's captures are sent to the agent's provider. Needs Memory on.",
+				note = "Off by default. Once an hour your cheapest agent turns that hour into a line or two in today's episodic memory file, so that hour's captures are sent to the agent's provider. Needs Memory on.",
 				control = Toggle { on = function()
 					return a().summary
 				end, label = "Hourly summary", on_change = function(v: boolean)

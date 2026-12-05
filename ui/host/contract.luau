@@ -562,7 +562,7 @@ table.insert(M.actions, "set_cli_full_access")
 -- Off by default. When on, Kite keeps what the user had on screen in kite.db (`captures`, FTS5) on this Mac: the
 -- visible tab's readable text (cut at 8 KB), url, title and time, at load and every 60 s while it stays on screen
 -- (identical text per url kept once); with `desktop` also the frontmost app's name and window title every 30 s
--- (macOS Accessibility; no screenshots or OCR). Never: private tabs, profiles in `skip_profiles`, sites on the
+-- (macOS Accessibility; no screenshots or OCR; other browsers: name only). Pages only while Kite is in front. Never: private tabs, profiles in `skip_profiles`, sites on the
 -- blocklist, URLs with secrets in the query string, pages while a password / card / one-time-code field is focused
 -- or filled, password manager apps. Raw captures are kept `retention` days. With `summary` (and Memory on), once an
 -- hour the cheapest agent turns that hour into a line or two of episodic/YYYY-MM-DD.md (logged, revertable).
@@ -572,7 +572,7 @@ export type Awareness = {
 	paused_until: number,  -- unix seconds; capture is paused until then (0 or past: not paused)
 	desktop: boolean,      -- also the frontmost app and window title
 	accessibility: string, -- "granted" | "denied" (asked, not given) | "not_asked"
-	summary: boolean,      -- hourly summary into episodic memory
+	summary: boolean,      -- hourly summary into episodic memory (default false: it sends captures to the agent's provider)
 	retention: number,     -- days raw captures are kept: 1 | 7 | 30
 	blocklist: { string }, -- hosts (subdomains too), "*.bank", "*mandiri*"
 	skip_profiles: { string }, -- profile ids never captured

@@ -1166,9 +1166,9 @@ return function(H: any): { [string]: any }
 	end
 	-- Context awareness: on in the gallery's "settings:awareness", off in "settings:awareness-off".
 	local awareness = {
-		enabled = false, paused_until = 0, desktop = false, accessibility = "not_asked", summary = true, retention = 7,
+		enabled = false, paused_until = 0, desktop = false, accessibility = "not_asked", summary = false, retention = 7,
 		blocklist = { "bca.co.id", "klikbca.com", "bni.co.id", "bri.co.id", "*mandiri*", "paypal.com", "dashboard.stripe.com",
-			"accounts.google.com", "*.bank", "localhost", "127.0.0.1" },
+			"accounts.google.com", "*.bank", "localhost", "127.0.0.1", "0.0.0.0", "[::1]", "*.local" },
 		skip_profiles = {}, today = 0, bytes = 0,
 	}
 	local capturesDeleted = false

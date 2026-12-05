@@ -16,6 +16,10 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 /// Apps whose window titles are never kept.
 const SKIP_APPS: &[&str] = &["1Password", "Bitwarden", "Keychain Access", "Passwords", "Dashlane", "KeePassXC", "LastPass"];
+/// Other browsers: only their name is kept. Their window titles are page titles, which may come from a private
+/// window or a blocked site.
+const BROWSERS: &[&str] =
+    &["Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Opera", "Zen", "Vivaldi", "Chromium", "Orion"];
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
@@ -40,7 +44,7 @@ fn desktop() -> bool {
 }
 
 fn summary() -> bool {
-    prefs::get("awareness_summary").as_bool().unwrap_or(true)
+    prefs::get("awareness_summary").as_bool().unwrap_or(false)
 }
 
 /// Days raw captures are kept: 1, 7 (default) or 30.
@@ -77,13 +81,11 @@ pub fn install() {
         std::thread::sleep(Duration::from_secs(30));
         capture_app();
     });
+    // Every 5 minutes (a long sleep would stop while the Mac sleeps): old captures go, and the hourly summary.
     std::thread::spawn(|| loop {
         cleanup();
-        std::thread::sleep(Duration::from_secs(DAY as u64));
-    });
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(300));
         main_thread::run(summarize);
+        std::thread::sleep(Duration::from_secs(300));
     });
     publish();
 }
@@ -95,10 +97,10 @@ pub fn page_loaded(tab: TabId) {
     }
 }
 
-/// Capture the page of `tab` when it is the one on screen and nothing rules it out (main thread).
+/// Capture the page of `tab` when it is the one on screen (Kite in front) and nothing rules it out (main thread).
 fn capture(tab: TabId) {
     let mtm = objc2::MainThreadMarker::new().unwrap();
-    if !capturing() || crate::private::is_private(tab) || objc2_app_kit::NSApp(mtm).isHidden() {
+    if !capturing() || crate::private::is_private(tab) || !objc2_app_kit::NSApp(mtm).isActive() {
         return;
     }
     if crate::tabs::with(|t| t.active_id()).flatten() != Some(tab) || skip_profiles().contains(&crate::profiles::of_tab(tab)) {
@@ -183,7 +185,7 @@ fn frontmost() -> Option<(String, String)> {
         if element.is_null() {
             return Some((name, String::new()));
         }
-        let title = copy_string(element, "AXFocusedWindow").map_or(String::new(), |window| {
+        let title = copy_attribute(element, "AXFocusedWindow").map_or(String::new(), |window| {
             let title = copy_title(window);
             CFRelease(window);
             title
@@ -194,7 +196,7 @@ fn frontmost() -> Option<(String, String)> {
 }
 
 /// `element`'s attribute value (retained; the caller releases it).
-unsafe fn copy_string(element: *const c_void, attribute: &str) -> Option<*const c_void> {
+unsafe fn copy_attribute(element: *const c_void, attribute: &str) -> Option<*const c_void> {
     let attribute = NSString::from_str(attribute);
     let mut value: *const c_void = std::ptr::null();
     let error = unsafe { AXUIElementCopyAttributeValue(element, Retained::as_ptr(&attribute) as *const c_void, &mut value) };
@@ -202,7 +204,7 @@ unsafe fn copy_string(element: *const c_void, attribute: &str) -> Option<*const 
 }
 
 unsafe fn copy_title(window: *const c_void) -> String {
-    let Some(value) = (unsafe { copy_string(window, "AXTitle") }) else { return String::new() };
+    let Some(value) = (unsafe { copy_attribute(window, "AXTitle") }) else { return String::new() };
     let object = unsafe { &*(value as *const AnyObject) };
     let title = object.downcast_ref::<NSString>().map(|s| s.to_string()).unwrap_or_default();
     unsafe { CFRelease(value) };
@@ -219,9 +221,10 @@ fn capture_app() {
     if LAST.lock().unwrap().replace(ok) != Some(ok) {
         main_thread::run(publish); // the permission changed in System Settings
     }
-    let Some((app, title)) = frontmost().filter(|_| ok) else { return };
-    let private = ["Private Browsing", "Incognito", "InPrivate"].iter().any(|w| title.contains(w));
-    if SKIP_APPS.contains(&app.as_str()) || private {
+    let Some((app, title)) = objc2::rc::autoreleasepool(|_| frontmost()).filter(|_| ok) else { return };
+    let title = if BROWSERS.contains(&app.as_str()) { String::new() } else { title };
+    // Switched off while the Accessibility calls ran: nothing is kept.
+    if SKIP_APPS.contains(&app.as_str()) || !capturing() || !desktop() {
         return;
     }
     if store_glue::with(|s| s.add_capture("app", &app, &title, "")).flatten().is_some() {
@@ -340,7 +343,7 @@ pub fn invoke(name: &str, arg: &Json) -> bool {
         }
         "request_accessibility" => request_accessibility(),
         "open_accessibility_settings" => open_accessibility_settings(),
-        "set_awareness_summary" => prefs::set("awareness_summary", json!(arg.as_bool().unwrap_or(true))),
+        "set_awareness_summary" => prefs::set("awareness_summary", json!(arg.as_bool().unwrap_or(false))),
         "set_awareness_retention" => {
             let days = Some(arg.as_f64().unwrap_or(7.0) as i64).filter(|d| [1, 7, 30].contains(d)).unwrap_or(7);
             prefs::set("awareness_retention", json!(days));

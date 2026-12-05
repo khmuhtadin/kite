@@ -1,0 +1,180 @@
+//! Kite: a light AI browser. One process: CEF (Chrome runtime) for pages,
+//! zgx + Luau (`ui/`) for the shell. See PLAN.md.
+mod browser_api;
+mod debug;
+mod engine;
+mod mac_app;
+mod tabs;
+
+use cef::{args::Args, *};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSView;
+use std::{
+    any::Any,
+    path::PathBuf,
+    rc::Rc,
+    sync::{atomic::Ordering, Arc},
+    time::{Duration, Instant},
+};
+use zgx::native_view::NativeContent;
+use zgx_desktop::{Application, FontData, Titlebar, WindowOptions};
+use zgx_script::{ScriptHost, Value};
+
+fn main() {
+    let exe = std::env::current_exe().unwrap();
+    let loader = library_loader::LibraryLoader::new(&exe, false);
+    assert!(loader.load(), "cannot load the Chromium Embedded Framework");
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+
+    // Before anything touches NSApp (winit, CEF).
+    mac_app::install();
+
+    let args = Args::new();
+    let mut app = engine::KiteApp::new();
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    assert_eq!(code, -1, "the main executable only runs the browser process");
+
+    let data = data_dir();
+    std::fs::create_dir_all(data.join("logs")).unwrap();
+    let settings = Settings {
+        external_message_pump: 1,
+        no_sandbox: 1,
+        browser_subprocess_path: CefString::from(
+            exe.parent().unwrap().join("../Frameworks/Kite Helper.app/Contents/MacOS/Kite Helper").canonicalize().unwrap().to_str().unwrap(),
+        ),
+        root_cache_path: CefString::from(data.join("Web").to_str().unwrap()),
+        cache_path: CefString::from(data.join("Web/Default").to_str().unwrap()),
+        persist_session_cookies: 1,
+        log_severity: LogSeverity::ERROR,
+        log_file: CefString::from(data.join("logs/cef.log").to_str().unwrap()),
+        ..Default::default()
+    };
+    assert_eq!(
+        initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()),
+        1,
+        "CEF failed to initialize"
+    );
+
+    let ui_dir = ui_dir(&exe);
+    let mut application = Application::new();
+    for name in ["Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf"] {
+        if let Ok(bytes) = std::fs::read(ui_dir.join("assets/fonts").join(name)) {
+            application = application.font(FontData::new(Arc::<[u8]>::from(bytes)).unwrap());
+        }
+    }
+    application
+        .window(WindowOptions {
+            title: "Kite".into(),
+            width: 1280.,
+            height: 820.,
+            min_size: Some((640., 420.)),
+            titlebar: Titlebar::Inset,
+            frame_autosave: Some("main".into()),
+            ..Default::default()
+        })
+        .run(move |cx| {
+            let mtm = MainThreadMarker::new().unwrap();
+            let host = ScriptHost::new(&cx.ui.runtime, ui_dir.join("app.luau")).app_id("Kite");
+
+            // One container view for every tab's browser view; the layout
+            // places it where the script puts `ui.host_view { name = "web" }`.
+            let container = NSView::new(mtm);
+            container.setAutoresizesSubviews(true);
+            let content: Rc<dyn Any> = Rc::new(container.clone());
+            zgx_script::host_view("web", move || {
+                zgx::web_view::native_view(NativeContent::Platform(content.clone()))
+            });
+
+            actions(&host);
+            tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
+            if tabs::CONTEXT_READY.load(Ordering::Acquire) {
+                tabs::send(tabs::Ev::Ready);
+            }
+
+            if let Err(error) = host.reload() {
+                eprintln!("kite: ui: {error}");
+            }
+            cx.tasks.spawn(host.watch(Duration::from_millis(250)));
+            let menus = zgx_run::serve_commands(&host, cx);
+            debug::start(&host, cx);
+            host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
+            cx.on_closed(move || {
+                drop(menus);
+                tabs::with(|tabs| tabs.close_all());
+            });
+            cx.render(host.view());
+        })
+        .unwrap();
+
+    // Browsers close asynchronously; let CEF finish before shutting down.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while tabs::LIVE_BROWSERS.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+        do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shutdown();
+    drop(loader);
+}
+
+/// The actions Luau calls (`ui.invoke` / `ui.action`); see ui/host/contract.luau.
+fn actions(host: &ScriptHost) {
+    fn id(arg: &Value) -> Option<tabs::TabId> {
+        arg.as_f64().map(|id| id as tabs::TabId)
+    }
+    fn text(arg: &Value) -> Option<String> {
+        match arg {
+            Value::Str(s) => Some(s.to_string()),
+            _ => None,
+        }
+    }
+    host.action("new_tab", |arg| {
+        let url = text(&arg).map(|t| tabs::fix_url(&t)).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
+        tabs::with(|t| t.open(tabs::next_id(), &url));
+    });
+    host.action("close_tab", |arg| {
+        tabs::with(|t| {
+            if let Some(id) = id(&arg).or(t.active_id()) {
+                t.close(id);
+            }
+        });
+    });
+    host.action("select_tab", |arg| {
+        if let Some(id) = id(&arg) {
+            tabs::with(|t| t.select(id));
+        }
+    });
+    host.action("navigate", |arg| {
+        if let Some(text) = text(&arg) {
+            tabs::with(|t| t.navigate(&text));
+        }
+    });
+    host.action("back", |_| {
+        tabs::with(|t| t.back());
+    });
+    host.action("forward", |_| {
+        tabs::with(|t| t.forward());
+    });
+    host.action("reload", |_| {
+        tabs::with(|t| t.reload());
+    });
+    host.action("stop", |_| {
+        tabs::with(|t| t.stop());
+    });
+    host.action("focus_page", |_| {
+        tabs::with(|t| t.focus_page());
+    });
+}
+
+/// `~/Library/Application Support/Kite`.
+fn data_dir() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/Kite")
+}
+
+/// The Luau scripts: `KITE_UI` (a checkout's `ui/`, for hot reload while
+/// developing), else the bundle's `Contents/Resources/ui`.
+fn ui_dir(exe: &std::path::Path) -> PathBuf {
+    match std::env::var_os("KITE_UI") {
+        Some(dir) => PathBuf::from(dir),
+        None => exe.parent().unwrap().join("../Resources/ui"),
+    }
+}

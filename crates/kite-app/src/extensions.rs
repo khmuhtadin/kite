@@ -114,7 +114,7 @@ pub fn publish() {
     let mut out = Vec::new();
     for (enabled, list) in [(true, list_in(&dir())), (false, list_in(&disabled_dir()))] {
         for e in list {
-            let icon = e.icon.as_ref().and_then(|i| std::fs::read(e.path.join(i)).ok()).filter(|png| {
+            let icon = e.icon.as_ref().filter(|i| !i.contains("..")).and_then(|i| std::fs::read(e.path.join(i)).ok()).filter(|png| {
                 crate::sidebar::register_png(&format!("ext_{}", e.id), png)
             });
             let page = |p: &Option<String>| p.as_ref().map(|p| format!("chrome-extension://{}/{p}", e.id));
@@ -140,15 +140,22 @@ fn find(id: &str) -> Option<(Extension, bool)> {
         .find(|(e, _)| e.id == id)
 }
 
+/// A version folder's name as numbers ("10.2.1_0" → [10, 2, 1, 0]), so 10.0 sorts after 9.0.
+fn version_key(dir: &Path) -> Vec<u64> {
+    dir.file_name().unwrap_or_default().to_string_lossy().split(['.', '_']).map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+/// Copy a folder, without Chrome's `_metadata` and without symlinks.
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
-        if name == "_metadata" {
+        let kind = entry.file_type()?;
+        if name == "_metadata" || kind.is_symlink() {
             continue;
         }
-        if entry.file_type()?.is_dir() {
+        if kind.is_dir() {
             copy_dir(&entry.path(), &to.join(&name))?;
         } else {
             std::fs::copy(entry.path(), to.join(&name))?;
@@ -169,9 +176,13 @@ pub fn import_from(profiles: &[PathBuf], into: &Path, skip: impl Fn(&str) -> boo
             }
             // The newest version folder.
             let mut versions: Vec<PathBuf> = std::fs::read_dir(entry.path()).into_iter().flatten().flatten().map(|v| v.path()).filter(|v| v.join("manifest.json").exists()).collect();
-            versions.sort();
+            versions.sort_by_key(|v| version_key(v));
             let Some(source) = versions.pop() else { continue };
-            copy_dir(&source, &into.join(&id))?;
+            // A copy that fails halfway goes: it would load broken at every launch.
+            if let Err(e) = copy_dir(&source, &into.join(&id)) {
+                let _ = std::fs::remove_dir_all(into.join(&id));
+                return Err(e.into());
+            }
             n += 1;
         }
     }
@@ -199,7 +210,8 @@ pub fn invoke(name: &str, arg: &Value) {
                 return restart_notice(format!("{} is off: turn it on in Manage, then restart Kite", e.name));
             }
             if let Some(popup) = e.popup {
-                crate::tabs::with(|t| t.open_peek(&format!("chrome-extension://{}/{popup}", e.id)));
+                // Extensions live in the default profile only.
+                crate::tabs::with(|t| t.open_peek_in(&format!("chrome-extension://{}/{popup}", e.id), crate::profiles::DEFAULT));
             } else if let Some(options) = e.options {
                 crate::tabs::with(|t| t.open(crate::tabs::next_id(), &format!("chrome-extension://{}/{options}", e.id)));
             } else {
@@ -294,6 +306,9 @@ mod tests {
         assert_eq!(e.popup.as_deref(), Some("popup/index.html"));
         assert_eq!(e.options.as_deref(), Some("options.html"));
         assert_eq!(list_in(&into).len(), 1);
+        let mut versions = vec![PathBuf::from("10.0_0"), PathBuf::from("9.1_0")];
+        versions.sort_by_key(|v| version_key(v));
+        assert_eq!(versions.last().unwrap(), Path::new("10.0_0"), "versions compare as numbers");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

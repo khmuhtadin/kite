@@ -66,7 +66,8 @@ pub fn badge(title: &str) -> Option<String> {
         let after = &rest[digits.len()..];
         let plus = after.starts_with('+');
         let after = if plus { &after[1..] } else { after };
-        if !digits.is_empty() && digits.len() <= 6 && after.starts_with(')') {
+        // Three digits at most: "(2021)" is a year, not a count.
+        if !digits.is_empty() && digits.len() <= 3 && after.starts_with(')') {
             let n: u32 = digits.parse().ok()?;
             return match n {
                 0 => None,
@@ -84,43 +85,53 @@ pub fn badge(title: &str) -> Option<String> {
 /// `kite.bookmarks`: every bookmark, by folder then position, with its favicon once Kite has it.
 pub fn publish_bookmarks() {
     let list = store_glue::with(|s| s.list_bookmarks(None)).unwrap_or_default();
-    let mut out = Vec::new();
+    let (mut out, mut new_hosts) = (Vec::new(), Vec::new());
     for b in list {
         let host = crate::pages::site(&b.url);
         let icon = ICONS.with(|i| i.borrow().contains(&host)).then(|| format!("host:bfav_{host}"));
-        if !host.is_empty() && ASKED.with(|a| a.borrow_mut().insert(host.clone())) {
-            fetch_favicon(host);
+        // Public sites only: intranet names and addresses stay off Google's favicon service.
+        if host.contains('.') && !host.starts_with(|c: char| c.is_ascii_digit()) && ASKED.with(|a| a.borrow_mut().insert(host.clone())) {
+            new_hosts.push(host);
         }
         out.push(json!({"id": b.id, "url": b.url, "title": if b.title.is_empty() { &b.url } else { &b.title }, "folder": b.folder, "icon": icon}));
     }
     agent_runner::set_shared("kite.bookmarks", Json::Array(out));
+    if !new_hosts.is_empty() {
+        fetch_favicons(new_hosts);
+    }
 }
 
 fn favicon_dir() -> PathBuf {
     crate::data_dir().join("Favicons")
 }
 
-/// A site's favicon: from `Favicons/<host>.png`, else Google's favicon service (kept there), then registered
-/// as `host:bfav_<host>` and the bookmarks published again.
-fn fetch_favicon(host: String) {
+/// Sites' favicons, one worker for the batch: each from `Favicons/<host>.png`, else Google's favicon service
+/// (kept there once it decodes), registered as `host:bfav_<host>`; the bookmarks are published again once.
+fn fetch_favicons(hosts: Vec<String>) {
     std::thread::spawn(move || {
-        let file = favicon_dir().join(format!("{host}.png"));
-        let bytes = match std::fs::read(&file) {
-            Ok(b) => b,
-            Err(_) => {
-                let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
-                let Ok(mut response) = ureq::get(&url).call() else { return };
-                let Ok(b) = response.body_mut().read_to_vec() else { return };
-                let _ = std::fs::create_dir_all(favicon_dir());
-                let _ = std::fs::write(&file, &b);
-                b
+        let mut found = Vec::new();
+        for host in hosts {
+            let file = favicon_dir().join(format!("{host}.png"));
+            if let Ok(b) = std::fs::read(&file) {
+                found.push((host, b, None));
+                continue;
             }
-        };
+            let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
+            let Ok(mut response) = ureq::get(&url).call() else { continue };
+            let Ok(b) = response.body_mut().read_to_vec() else { continue };
+            found.push((host, b, Some(file)));
+        }
         main_thread::run(move || {
-            if register_png(&format!("bfav_{host}"), &bytes) {
-                ICONS.with(|i| i.borrow_mut().insert(host));
-                publish_bookmarks();
+            for (host, bytes, file) in found {
+                if register_png(&format!("bfav_{host}"), &bytes) {
+                    if let Some(file) = file {
+                        let _ = std::fs::create_dir_all(favicon_dir());
+                        let _ = std::fs::write(file, &bytes);
+                    }
+                    ICONS.with(|i| i.borrow_mut().insert(host));
+                }
             }
+            publish_bookmarks();
         });
     });
 }
@@ -415,7 +426,7 @@ mod tests {
         assert_eq!(badge("Rust (programming language)"), None);
         assert_eq!(badge("Notes (draft) (4)"), Some("4".into()), "the first count, after other brackets");
         assert_eq!(badge("Plain title"), None);
-        assert_eq!(badge("(12345678) x"), None, "too long to be a count");
+        assert_eq!(badge("Dune (2021) - IMDb"), None, "a year is not a count");
     }
 
     #[test]

@@ -745,14 +745,19 @@ impl Tabs {
     // --- Peek ---
 
     pub fn open_peek(&mut self, url: &str) {
+        // The peek shares the page's cookies: the active tab's profile.
+        let profile = self.active.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.into());
+        self.open_peek_in(url, &profile);
+    }
+
+    /// A peek in `profile` (an extension's popup: the default profile, where extensions load).
+    pub fn open_peek_in(&mut self, url: &str, profile: &str) {
         if self.quitting {
             return;
         }
         self.close_peek();
         let id = next_id();
-        // The peek shares the page's cookies: the active tab's profile.
-        let profile = self.active.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.into());
-        crate::profiles::set_tab(id, &profile);
+        crate::profiles::set_tab(id, profile);
         let Some(live) = self.create_browser(id, url) else { return };
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);

@@ -96,11 +96,11 @@ local rows = ui.computed(function(): { string }
 	return list
 end)
 
--- A bookmark's place in its folder (0-based).
-local function indexIn(b: Bookmark): number
+-- A bookmark's place in its folder (0-based), not counting `moving` (the one dragged there).
+local function indexIn(b: Bookmark, moving: number?): number
 	local i = 0
 	for _, o in H.bookmarks:peek() do
-		if o.folder == b.folder then
+		if o.folder == b.folder and o.id ~= moving then
 			if o.id == b.id then
 				return i
 			end
@@ -168,7 +168,7 @@ local function moveMenu(b: Bookmark): { any }
 	return items
 end
 
-local function bookmarkRow(id: number, inFolder: boolean): any
+local function bookmarkRow(id: number): any
 	local dropping = ui.use_state(false)
 	local function b(): Bookmark?
 		return find(id)
@@ -181,7 +181,10 @@ local function bookmarkRow(id: number, inFolder: boolean): any
 		press_scale = 1,
 		h = S.row - 4,
 		mx = 10,
-		pl = if inFolder then 33 else 11,
+		pl = function()
+			local cur = b()
+			return if cur and not isTop(cur.folder) then 33 else 11
+		end,
 		pr = 10,
 		gap = 10,
 		relative = true,
@@ -235,7 +238,7 @@ local function bookmarkRow(id: number, inFolder: boolean): any
 			dropping:set(false)
 			local cur = b()
 			if cur then
-				dropInto(p, cur.folder, indexIn(cur))
+				dropInto(p, cur.folder, indexIn(cur, p.bookmark))
 			end
 		end,
 		context_menu = function()
@@ -484,9 +487,7 @@ function Bookmarks.section(): any
 						if string.sub(key, 1, 1) == "f" then
 							return folderRow(string.sub(key, 2))
 						end
-						local id = tonumber(string.sub(key, 2)) :: number
-						local b = find(id)
-						return bookmarkRow(id, b ~= nil and not isTop(b.folder))
+						return bookmarkRow(tonumber(string.sub(key, 2)) :: number)
 					end, {
 						key = function(k: string)
 							return k

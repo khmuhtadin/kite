@@ -11,6 +11,7 @@ local Pages = require("./features/pages")
 local Toast = require("./kit/toast")
 local Sh = require("./kit/shaders")
 local Tabtools = require("./features/tabtools")
+local Activity = require("./features/activity")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -38,6 +39,7 @@ function Shell.commands()
 	Panel.commands()
 	Pages.commands()
 	Tabtools.commands()
+	Activity.commands()
 end
 
 -- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
@@ -175,6 +177,7 @@ function Shell.page(): any
 		progressBar(),
 		ui.host_view { name = "web", grow = 1 },
 		if H.live then nil else standIn(),
+		Activity.overlay(),
 		Tabtools.overlay(),
 		Pages.overlay(),
 	}
@@ -253,6 +256,7 @@ local function strip(): any
 		pr = 4,
 		opacity = ui.tween(hidden, { from = 0, to = 1, duration = M.sidebar, ease = M.ease.out }),
 		Sidebar.toggleButton(),
+		Activity.button(),
 		ui.row { gap = 2, Sidebar.navButtons() },
 		ui.text {
 			function()

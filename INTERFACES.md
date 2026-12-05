@@ -49,7 +49,8 @@ Tool names it must classify: Claude Code (`Read`, `Write`, `Edit`, `MultiEdit`, 
 
 ## kite-automation (browser automation over CDP, no CEF dependency)
 ```rust
-pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>; }
+pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>;
+                             fn subscribe(&self, event: &str, listener: Listener) {} } // optional: events to a listener (it must not `send`)
 pub struct Page<'a> { cdp: &'a dyn Cdp, refs: RefMap }
 // snapshot (Accessibility.getFullAXTree -> compact text tree with refs "e12"), click/type/fill/select/press/
 // scroll/hover/wait/eval/text/screenshot/navigate(with load wait + one retry). Input via Input.dispatch* (trusted).
@@ -171,3 +172,7 @@ Markdown files under `~/Kite/memory/` are the truth: `MEMORY.md` (index, at most
 - `--permission full-access`: `approvals::set_full_access(chat)` (in memory, until Kite quits): `approvals::check_edit` allows everything for that chat and its `SessionConfig.full_access` is set. Refused unless `prefs.json` `cli_full_access` is true (Settings › Permissions, `set_cli_full_access`). Its subagents are not included.
 - `install_cli` (kite-app `external.rs`): symlink `~/.local/bin/kite` -> the running binary (a file there that is no symlink is left alone); `kite.cli_installed`. `connect_external` registers the link when it is installed.
 - UI keys: `kite.chat.origin` / `full_access`, `kite.chats[].origin`, `kite.running[].origin`, `kite.cli_full_access`, `kite.cli_installed`.
+## Agent activity (wb/activity)
+- kite-automation: `Cdp::subscribe` (above; `WsCdp` reads events only while a `send` waits). `screencast`: `FRAME`, `params()` (JPEG, at most 640 px), `frame(params) -> (jpeg, session id)`, `Throttle::delay(now)` (acks 200 ms apart = 5 fps). `cursor`: `Page::click/type_text/fill/select/hover` first glide the agent's cursor to the target (`<kite-cursor>`, a closed shadow root made in the isolated world "kite"; fixed, no pointer events, no focus; `path(from, to) -> (points, ms)`), a click ripples; `Page::cursor_position()`, `remove_cursor()`, `cursor::REMOVE_JS`. `Page::thumbnail(width) -> JPEG`.
+- kite-mcp: `Browser::acted(chat, tab, tool)` (default no-op) after open, navigate, click, type, fill, select, press, scroll, hover, upload, back, forward.
+- kite-app: `cdp.rs` sends events to `subscribe`d listeners (main thread) and has `post(tab, method, params)` (no reply, never wakes a tab). `activity.rs`: `changed()` (any thread) → `sync` on the main thread: screencasts of agent tabs (awake, and in the background or the view open) as `host:cast<tab>`, `kite.activity`, `kite.activity_open` (tabs.rs hides the pages while open; selecting a tab closes it), `kite.timeline`; `casting(tab)` (tabs.rs keeps a cast page drawing while hidden: `was_hidden(false)`), `forget(tab)` (from `cdp::forget`: a new browser is cast again); `drop_cursor(tab)` on take_tab, take_over, Stop and the end of a turn. `timeline.rs`: a chat's tool calls in `sessions/<chat>/steps/steps.json`, a 480 px JPEG per browser step (`<id>.jpg`, from `acted`), the newest 200; steps of chats no longer in kite.db are removed at launch.

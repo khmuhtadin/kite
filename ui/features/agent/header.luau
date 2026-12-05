@@ -78,6 +78,70 @@ local function agentPicker(): any
 	}
 end
 
+-- The open chat's model: the agent's default or one it lists (`models`). Hidden for agents that list none.
+local function modelPicker(): any
+	local open = ui.state("model_picker_open", false)
+	local function models(): { string }
+		local a = H.agent(currentAgent())
+		return if a and a.models then a.models else {}
+	end
+	return ui.show(function()
+		return #models() > 0
+	end, function()
+		return Menu.menu {
+			open = open,
+			label = "Model",
+			w = 220,
+			anchor = B.pressable(Tip.add({
+				h = 24,
+				pl = 7,
+				pr = 4,
+				gap = 3,
+				rounded = T.radius.sm,
+				color = C.text_muted,
+				hover = { bg = C.raised, color = C.text_secondary },
+				role = "button",
+				on_click = function()
+					open:set(not open:peek())
+				end,
+				ui.text {
+					function()
+						local chat = H.chat:get()
+						return if chat and chat.model then chat.model else "Default"
+					end,
+					text_size = T.type.small.size,
+					font = T.font.mono,
+					truncate = true,
+					max_w = 120,
+				},
+				Icons.icon("chevron_down", 12),
+			}, "Model for this chat")),
+			build = function()
+				local chat = H.chat:peek()
+				local current = if chat then chat.model else nil
+				local items = { Menu.header("MODEL") }
+				table.insert(items, Menu.item {
+					label = "Default",
+					checked = current == nil,
+					on_click = function()
+						H.act("set_model", nil)
+					end,
+				})
+				for _, m in models() do
+					table.insert(items, Menu.item {
+						label = m,
+						checked = current == m,
+						on_click = function()
+							H.act("set_model", m)
+						end,
+					})
+				end
+				return ui.column(items)
+			end,
+		}
+	end)
+end
+
 local function ago(t: number): string
 	local d = os.time() - t
 	if d < 60 then
@@ -176,6 +240,7 @@ function Header.view(): any
 		Orb { status = H.status, size = 16 },
 		ui.div { w = 2 },
 		agentPicker(),
+		modelPicker(),
 		ui.div { grow = 1 },
 		chatsList(),
 		B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", on_click = Header.newChat },

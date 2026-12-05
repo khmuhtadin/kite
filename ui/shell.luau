@@ -129,6 +129,15 @@ function Shell.root(props: { [any]: any }): any
 	props.text_size = T.type.body.size
 	table.insert(props, Settings.dialog())
 	table.insert(props, Toast.host())
+	-- Toasts Rust asks for (`kite.notice`, e.g. an import's counts).
+	local shown = 0
+	ui.effect(function()
+		local n = H.notice:get()
+		if n and n.id ~= shown then
+			shown = n.id
+			Toast.show(n.text, { kind = n.kind })
+		end
+	end)
 	return ui.row(props)
 end
 

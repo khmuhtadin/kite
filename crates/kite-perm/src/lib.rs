@@ -138,7 +138,7 @@ pub fn classify(a: &Action) -> Category {
     let tool = tool_name(&a.tool);
     match tool {
         // Claude Code
-        "Read" | "Glob" | "Grep" | "LS" | "WebFetch" | "WebSearch" | "TodoWrite" | "Task" | "BashOutput" => {
+        "Read" | "Glob" | "Grep" | "LS" | "WebFetch" | "WebSearch" | "TodoWrite" | "Task" | "BashOutput" | "Skill" => {
             Category::Read
         }
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => classify_write(&a.args, root),

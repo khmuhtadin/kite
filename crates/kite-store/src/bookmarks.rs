@@ -47,6 +47,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Bookmarks whose title or url contains every word of `query` (case-insensitive), one per url.
+    pub fn search_bookmarks(&self, query: &str, limit: usize) -> anyhow::Result<Vec<Bookmark>> {
+        let words: Vec<String> = query.split_whitespace().map(|w| format!("%{}%", w.to_lowercase())).collect();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cond = vec!["lower(title || ' ' || url) LIKE ?"; words.len()].join(" AND ");
+        let sql = format!("SELECT id, url, title, folder FROM bookmarks WHERE {cond} GROUP BY url ORDER BY length(url) LIMIT {limit}");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(words), |r| {
+            Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Import a Chromium-format "Bookmarks" JSON file (Chrome, Arc, Aside, Ask...).
     /// Folders become "Root/Sub/Sub" strings. Returns how many bookmarks were read.
     pub fn import_chrome_bookmarks(&mut self, path: &Path) -> anyhow::Result<usize> {

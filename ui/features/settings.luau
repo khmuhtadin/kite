@@ -264,6 +264,39 @@ local function permissions(): any
 	)
 end
 
+-- ── Import ──────────────────────────────────────────────────────────────────────────────────────────────────────
+local function import(): any
+	local function browserRow(b: { id: string, name: string }): any
+		return ui.row {
+			h = 44,
+			px = 12,
+			gap = 10,
+			items = "center",
+			Icons.icon("globe", 15),
+			ui.text { b.name, weight = 500, grow = 1 },
+			B.button { "Import", tone = "ghost", size = "sm", icon = "download", on_click = function()
+				H.act("import_browser", { from = b.id })
+				Toast.show("Importing from " .. b.name .. "…")
+			end },
+		}
+	end
+	return section(
+		"Import",
+		"Bring bookmarks and history over from another browser on this Mac (every profile). The omnibox suggests from them as you type.",
+		ui.show(function()
+			return #H.browsers:get() > 0
+		end, function()
+			return group(ui.each(H.browsers, browserRow, {
+				key = function(b: any)
+					return b.id
+				end,
+			}))
+		end, function()
+			return ui.text { "No other browser found on this Mac.", color = C.text_muted, text_size = T.type.small.size }
+		end)
+	)
+end
+
 -- The settings content alone (the gallery shows it outside the dialog too): sections in a list at the left, the
 -- chosen one at the right.
 Settings.page = ui.state("settings_page", "providers")
@@ -272,6 +305,7 @@ local PAGES = {
 	{ id = "agents", label = "Agents", icon = "sparkle", build = agents },
 	{ id = "mcp", label = "MCP", icon = "terminal", build = mcp },
 	{ id = "permissions", label = "Permissions", icon = "shield", build = permissions },
+	{ id = "import", label = "Import", icon = "download", build = import },
 }
 
 function Settings.content(): any

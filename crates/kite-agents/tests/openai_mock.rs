@@ -47,6 +47,7 @@ fn loop_with_tools_and_permissions() {
         mcp_token: "tok".into(),
         model: None,
         api_key: Some("sk-test".into()),
+        ..Default::default()
     };
     let kind = AgentKind::OpenAi { base_url: format!("{provider}/v1"), model: "mock".into() };
     let mut s = start(&kind, cfg).unwrap();

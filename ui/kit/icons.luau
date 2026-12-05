@@ -40,6 +40,9 @@ local PATHS = {
 	shield = svg('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>'),
 	plug = svg('<path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/>'),
 	trash = svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+	download = svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+	star = svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>'),
+	clock = svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
 	sparkle = svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'),
 }
 

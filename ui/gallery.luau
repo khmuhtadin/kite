@@ -26,7 +26,7 @@ local ENTRIES = {
 	"shell", "panel", "panel:empty", "panel:streaming", "panel:error",
 	"approval:read", "approval:write_in_project", "approval:write_outside", "approval:shell",
 	"approval:shell_destructive", "approval:send", "approval:pay", "approval:signin", "approval:browse",
-	"settings", "sidebar", "kit",
+	"settings", "settings:import", "sidebar", "kit",
 }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
@@ -44,6 +44,7 @@ ui.effect(function()
 	else
 		H.mock.scenario("conversation")
 	end
+	Settings.page:set(if e == "settings:import" then "import" else "providers")
 end)
 
 local function frame(child: any, w: number?): any
@@ -191,7 +192,7 @@ end
 local function stage(e: string): any
 	if e == "shell" then
 		return Shell.view()
-	elseif e == "settings" then
+	elseif e == "settings" or e == "settings:import" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 600, frame(Settings.content(), 720) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

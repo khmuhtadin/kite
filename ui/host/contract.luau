@@ -44,6 +44,7 @@ export type AgentInfo = {
 	version: string?,
 	signed_in: boolean?,
 	kind: string,      -- "claude" | "codex" | "acp" | "openai"
+	models: { string }, -- models a chat can pick (`set_model`), the default first for Codex; empty: no picker
 }
 
 -- `kite.chat`: the open chat (one at a time in the side panel), or nil.
@@ -52,6 +53,7 @@ export type Chat = {
 	title: string,
 	agent: string,     -- AgentInfo.id
 	cwd: string,       -- project folder the agent works in (real file system)
+	model: string?,    -- picked with `set_model`; nil = the agent's default
 	status: string,    -- "idle" | "working" | "waiting" (approval pending) | "error"
 	messages: { Message },
 	pending: Approval?,
@@ -77,6 +79,11 @@ export type Approval = {
 -- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean } } OpenAI-compatible.
 -- `kite.mcp`: { port: number, running: boolean } the local MCP server other agents can use (`kite mcp`).
 -- `kite.write_in_project`: string, "allow" | "ask" (kite-perm default for writes inside the project folder).
+-- `kite.browsers`: { { id: string, name: string } } browsers with a profile on disk that `import_browser` can read.
+-- `kite.suggestions`: { Suggestion } for the text last sent with `suggest` (bookmarks first, then history, ≤ 6).
+-- `kite.notice`: { id: number, text: string, kind: string }? a toast from Rust (kind "success" | "error" | "info");
+--   a new id each time.
+export type Suggestion = { title: string, url: string, kind: string } -- kind: "bookmark" | "history"
 
 -- Actions:
 --   toggle_panel     no arg
@@ -89,11 +96,16 @@ export type Approval = {
 --   save_provider    arg: { name: string, base_url: string, model: string, api_key: string? } (key goes to Keychain)
 --   remove_provider  arg: string (name)
 --   set_write_in_project arg: "allow" | "ask"
+--   set_model        arg: string? (one of the agent's `models`; nil = default). The agent restarts with it at the
+--                    next message, resuming the conversation.
+--   import_browser   arg: { from: "chrome" | "arc" | "aside" | "ask" | "brave" } bookmarks and history of every
+--                    profile; ends with a `kite.notice` giving the counts
+--   suggest          arg: string (the omnibox text) → `kite.suggestions`
 -- Commands: toggle_panel (⌘E), new_chat (⌘⇧E)
 
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
-	"save_provider", "remove_provider", "set_write_in_project" }
+	"save_provider", "remove_provider", "set_write_in_project", "set_model", "import_browser", "suggest" }
 M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat" }
 return M

@@ -46,13 +46,21 @@ impl Default for Profiles {
 }
 
 impl Profiles {
-    /// A missing file: just `default`.
+    /// A missing file: just `default`. An unreadable one panics: going on
+    /// without its profiles would delete their folders (`install`).
     pub fn load(path: &Path) -> Profiles {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        match std::fs::read_to_string(path) {
+            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Profiles::default(),
+            Err(e) => panic!("{}: {e}", path.display()),
+        }
     }
 
+    /// Written whole or not at all (a temporary file, then a rename).
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
         Ok(())
     }
 
@@ -250,8 +258,11 @@ fn context(profile: &str) -> Option<RequestContext> {
     }))
 }
 
-/// A profile's cookie store (main thread), for cookie imports.
+/// A profile's cookie store (main thread), for cookie imports; None for a profile that is gone.
 pub fn cookie_manager(profile: &str) -> Option<CookieManager> {
+    if !STATE.lock().unwrap().saved.exists(profile) {
+        return None;
+    }
     match context(profile) {
         Some(c) => c.cookie_manager(None),
         None => cookie_manager_get_global_manager(None),
@@ -302,6 +313,9 @@ fn invoke(name: &str, a: &Json) {
                 st.tabs.tabs_in(id)
             };
             tabs::with(|t| {
+                // The active tab last: closing it selects a neighbour, which should not be one of these.
+                let mut gone = gone;
+                gone.sort_by_key(|&tab| Some(tab) == t.active_id());
                 for tab in gone {
                     t.close(tab);
                 }

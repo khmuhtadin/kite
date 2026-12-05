@@ -35,9 +35,7 @@ pub trait Browser: Send + Sync {
     /// Open `url` in a new tab of `profile` (`chat_profile`).
     fn open(&self, url: &str, profile: &str) -> anyhow::Result<TabId>;
     /// The profile a chat's agent browses in; "default" for outside agents.
-    fn chat_profile(&self, _chat: Option<&str>) -> String {
-        "default".into()
-    }
+    fn chat_profile(&self, chat: Option<&str>) -> String;
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
     fn close(&self, tab: TabId) -> anyhow::Result<()>;
     /// The alert/confirm/prompt the tab's page shows, as text (`pages.rs`), or None.

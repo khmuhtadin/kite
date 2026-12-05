@@ -10,15 +10,24 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 mod click_preview;
+pub mod cursor;
 mod keys;
 pub mod net;
 pub mod readable;
+pub mod screencast;
 pub mod snapshot;
 #[cfg(feature = "ws")]
 pub mod ws;
 
+/// Called with an event's `params`.
+pub type Listener = Box<dyn Fn(&Value) + Send + Sync>;
+
 pub trait Cdp: Send + Sync {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>;
+
+    /// Call `listener` for every `event` ("Page.screencastFrame") from now on; a later one for the same event
+    /// replaces it. Optional: a Cdp without events ignores it. The listener must not call `send`.
+    fn subscribe(&self, _event: &str, _listener: Listener) {}
 }
 
 /// What `wait` waits for. With no condition set, it just sleeps `ms`.
@@ -104,6 +113,7 @@ impl<'a> Page<'a> {
         let id = parse_ref(r)?;
         let before = self.state()?;
         let (x, y) = self.center(id)?;
+        let _ = self.cursor_to((x, y), true);
         self.mouse("mouseMoved", x, y)?;
         self.mouse("mousePressed", x, y)?;
         self.mouse("mouseReleased", x, y)?;
@@ -114,6 +124,7 @@ impl<'a> Page<'a> {
     pub fn type_text(&self, r: &str, text: &str) -> anyhow::Result<String> {
         let id = parse_ref(r)?;
         let before = self.state()?;
+        self.cursor_at(id);
         self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
         self.cdp.send("Input.insertText", json!({"text": text}))?;
         self.changes(&format!("typed into {r}{}", self.value_note(id)), &before, Some(id))
@@ -123,6 +134,7 @@ impl<'a> Page<'a> {
     pub fn fill(&self, r: &str, text: &str) -> anyhow::Result<String> {
         let id = parse_ref(r)?;
         let before = self.state()?;
+        self.cursor_at(id);
         self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
         self.call_on(id, "function(){ if (this.select) this.select(); else document.execCommand('selectAll'); }", json!(null))?;
         if text.is_empty() {
@@ -137,6 +149,7 @@ impl<'a> Page<'a> {
     pub fn select(&self, r: &str, option: &str) -> anyhow::Result<String> {
         let id = parse_ref(r)?;
         let before = self.state()?;
+        self.cursor_at(id);
         let err = self.call_on(
             id,
             r#"function(want){
@@ -238,6 +251,7 @@ impl<'a> Page<'a> {
         let id = parse_ref(r)?;
         let before = self.state()?;
         let (x, y) = self.center(id)?;
+        let _ = self.cursor_to((x, y), false);
         self.mouse("mouseMoved", x, y)?;
         self.changes(&format!("hovering {r}"), &before, Some(id))
     }
@@ -291,6 +305,16 @@ impl<'a> Page<'a> {
             t.push_str("\n... (text truncated)");
         }
         Ok(t)
+    }
+
+    /// JPEG of the viewport, `width` CSS pixels wide (a timeline step's picture).
+    pub fn thumbnail(&self, width: f64) -> anyhow::Result<Vec<u8>> {
+        let m = self.cdp.send("Page.getLayoutMetrics", json!({}))?;
+        let vp = &m["cssVisualViewport"];
+        let (w, h) = (vp["clientWidth"].as_f64().context("no viewport")?, vp["clientHeight"].as_f64().context("no viewport")?);
+        let clip = json!({"x": vp["pageX"], "y": vp["pageY"], "width": w, "height": h, "scale": width / w});
+        let r = self.cdp.send("Page.captureScreenshot", json!({"format": "jpeg", "quality": 60, "clip": clip}))?;
+        Ok(base64::engine::general_purpose::STANDARD.decode(r["data"].as_str().context("no screenshot data")?)?)
     }
 
     /// PNG of the viewport.

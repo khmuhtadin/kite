@@ -505,4 +505,37 @@ export type Attachment = {
 -- The composer keeps one draft per tab, in memory (UI only).
 table.insert(M.actions, "mention_search")
 table.insert(M.actions, "selection_action")
+
+-- ── Agent activity (wb/activity) ────────────────────────────────────────────────────────────────────────────────
+-- `kite.activity`: { ActivityTab } every tab an agent controls (`kite.tabs[].agent_chat`), in tab order.
+-- `kite.activity_open`: boolean, the Activity view is shown where the page is (Rust hides the pages meanwhile);
+--   selecting a tab closes it.
+-- `kite.timeline`: { TimelineStep } the open chat's tool calls, oldest first (the newest 200; empty with no chat).
+-- An agent's cursor (an orange arrow that glides to what it clicks, types in, hovers or selects) is drawn in its
+-- pages by kite-automation; it goes when the tab is taken or the turn ends.
+export type ActivityTab = {
+	tab: number,
+	chat: number,
+	title: string,     -- the chat's title
+	agent: string,     -- AgentInfo.id
+	profile: string,   -- Profile id of the tab
+	step: string?,     -- the chat's last tool call, one line ("click e12"); nil before the first
+	status: string,    -- "working" | "waiting" (an approval) | "done" (its turn ended) | "idle"
+	frame: string?,    -- "host:cast<tab>": the page live (a screencast, about 5 frames a second); nil until the
+	                   -- first frame (show the tab's `preview` / `screenshot` meanwhile)
+	steps: { TimelineStep }, -- the chat's last few steps, oldest first, without `shot` (the card's hover)
+}
+export type TimelineStep = {
+	id: number,
+	tool: string,      -- the tool's name as the agent calls it ("mcp__kite__click", "Bash")
+	summary: string,   -- one line: the command, path, URL or ref it acts on
+	at: number,        -- unix seconds
+	shot: string?,     -- a browser step: the path of a small JPEG of the page after it (`ui.image { src }`)
+}
+-- Actions:
+--   toggle_activity  no arg; opens or closes the Activity view
+--   focus_agent_tab  arg: { tab: number } closes the view, selects the tab and gives it the keyboard
+-- A card's Take over is open_chat + take_over + focus_agent_tab; its Stop is open_chat + stop_agent.
+table.insert(M.actions, "toggle_activity")
+table.insert(M.actions, "focus_agent_tab")
 return M

@@ -51,6 +51,8 @@ pub trait Browser: Send + Sync {
     fn save_boost(&self, _host: &str, _css: &str, _js: &str) -> anyhow::Result<()> {
         bail!("this browser has no boosts")
     }
+    /// `tool` just acted on `tab`'s page for `chat` (the app pictures the step for its timeline).
+    fn acted(&self, _chat: Option<&str>, _tab: TabId, _tool: &str) {}
 }
 
 /// Blocks until the user answers. `chat` is the Kite chat the calling agent belongs to (`?chat=<id>` on

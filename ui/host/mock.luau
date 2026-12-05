@@ -1411,6 +1411,19 @@ return function(H: any): { [string]: any }
 	local baseScenario = mock.scenario
 	mock.scenario = function(name: string)
 		H.page_summary:set(nil)
+		H.timeline:set({})
+		if name == "timeline" then
+			baseScenario("streaming")
+			H.timeline:set({
+				{ id = 1, tool = "Read", summary = "~/Projects/notes/q3-report.md", at = now - 240 },
+				{ id = 2, tool = "mcp__kite__open", summary = "https://notion.so/q3-report", at = now - 205, shot = "mock" },
+				{ id = 3, tool = "mcp__kite__click", summary = "e41", at = now - 180, shot = "mock" },
+				{ id = 4, tool = "mcp__kite__fill", summary = "e52", at = now - 171, shot = "mock" },
+				{ id = 5, tool = "Bash", summary = "wc -w q3-report.md", at = now - 96 },
+				{ id = 6, tool = "mcp__kite__scroll", summary = "mcp__kite__scroll", at = now - 40, shot = "mock" },
+			})
+			return
+		end
 		H.dictation:set({ state = "idle", text = "", final = false, error = nil })
 		if name == "subagents" then
 			mock.open_chat(6)
@@ -1721,6 +1734,56 @@ return function(H: any): { [string]: any }
 		ui.after(2500, function()
 			H.tidying:set(false)
 		end)
+	end
+
+	-- ── Agent activity (contract: Agent activity) ───────────────────────────────────────────────────────────────
+	mock.toggle_activity = function()
+		H.activity_open:set(not H.activity_open:peek())
+	end
+	mock.focus_agent_tab = function(a: { tab: number })
+		H.activity_open:set(false)
+		mock.select_tab(a.tab)
+	end
+	-- The Activity view for the gallery: "live" (three agent tabs), "empty", or "closed".
+	function mock.activity(name: string)
+		H.activity_open:set(name ~= "closed")
+		if name ~= "live" then
+			H.activity:set({})
+			return
+		end
+		local checkout = 0
+		for _, t in H.tabs:peek() :: { any } do
+			if t.title == "Checkout · TAP Air Portugal" then
+				checkout = t.id
+			end
+		end
+		if checkout == 0 then
+			sampleTab { title = "Checkout · TAP Air Portugal", url = "https://www.flytap.com/checkout", agent_chat = 6, agent_done = false, profile = "ig-us" }
+		end
+		local list = {}
+		for _, t in H.tabs:peek() :: { any } do
+			if t.agent_chat == 10 then
+				table.insert(list, { tab = t.id, chat = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", profile = "default",
+					step = "click e41", status = "working", frame = nil, steps = {
+						{ id = 1, tool = "mcp__kite__open", summary = "https://www.booking.com/", at = now - 95 },
+						{ id = 2, tool = "mcp__kite__fill", summary = "e12", at = now - 60 },
+						{ id = 3, tool = "mcp__kite__click", summary = "e41", at = now - 8 },
+					} })
+			elseif t.agent_chat == 6 then
+				table.insert(list, { tab = t.id, chat = 6, title = "Compare flight prices to Lisbon", agent = "codex", profile = "ig-us",
+					step = "click e77", status = "waiting", frame = nil, steps = {
+						{ id = 1, tool = "mcp__kite__navigate", summary = "https://www.flytap.com/checkout", at = now - 30 },
+						{ id = 2, tool = "mcp__kite__click", summary = "e77", at = now - 4 },
+					} })
+			elseif t.agent_chat == 11 then
+				table.insert(list, { tab = t.id, chat = 11, title = "Check train options Porto → Lisbon", agent = "claude-code", profile = "default",
+					step = "text", status = "done", frame = nil, steps = {
+						{ id = 1, tool = "open", summary = "https://www.cp.pt/", at = now - 320 },
+						{ id = 2, tool = "text", summary = "text", at = now - 300 },
+					} })
+			end
+		end
+		H.activity:set(list)
 	end
 
 	-- A browser scenario for the gallery: "plain" clears them all.

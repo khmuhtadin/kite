@@ -1,5 +1,5 @@
 //! Websocket Cdp and a headless Chrome launcher, for tests and dev tools.
-use crate::Cdp;
+use crate::{Cdp, Listener};
 use anyhow::{anyhow, bail, Context};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,6 +16,8 @@ pub struct WsCdp {
     next_id: AtomicU64,
     /// Events seen while waiting for replies, oldest first (`take_events`).
     events: Mutex<Vec<Value>>,
+    /// `subscribe`: event name and its listener, called from `send` as the event is read.
+    listeners: Mutex<Vec<(String, Listener)>>,
 }
 
 impl WsCdp {
@@ -25,7 +27,7 @@ impl WsCdp {
         let stream = TcpStream::connect(host)?;
         stream.set_read_timeout(Some(Duration::from_secs(60)))?;
         let (ws, _) = tungstenite::client(url, stream).map_err(|e| anyhow!("ws connect {url}: {e}"))?;
-        Ok(WsCdp { ws: Mutex::new(ws), next_id: AtomicU64::new(1), events: Mutex::new(Vec::new()) })
+        Ok(WsCdp { ws: Mutex::new(ws), next_id: AtomicU64::new(1), events: Mutex::new(Vec::new()), listeners: Mutex::new(Vec::new()) })
     }
 }
 
@@ -45,6 +47,11 @@ impl Cdp for WsCdp {
             let Message::Text(t) = ws.read()? else { continue };
             let v: Value = serde_json::from_str(t.as_str())?;
             if v["method"].is_string() {
+                for (event, listener) in self.listeners.lock().unwrap().iter() {
+                    if v["method"] == event.as_str() {
+                        listener(&v["params"]);
+                    }
+                }
                 self.events.lock().unwrap().push(v);
                 continue;
             }
@@ -56,6 +63,13 @@ impl Cdp for WsCdp {
             }
             return Ok(v["result"].clone());
         }
+    }
+
+    /// Events are read only while a `send` waits for its reply.
+    fn subscribe(&self, event: &str, listener: Listener) {
+        let mut listeners = self.listeners.lock().unwrap();
+        listeners.retain(|(e, _)| e != event);
+        listeners.push((event.to_string(), listener));
     }
 }
 

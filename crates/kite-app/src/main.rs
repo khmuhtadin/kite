@@ -1,5 +1,6 @@
 //! Kite: a light AI browser. One process: CEF (Chrome runtime) for pages,
 //! zgx + Luau (`ui/`) for the shell. See PLAN.md.
+mod activity;
 mod adblock;
 mod agent_runner;
 mod agentux;
@@ -50,6 +51,7 @@ mod steer;
 mod store_glue;
 mod tab_actions;
 mod tab_model;
+mod timeline;
 mod tabs;
 mod zoom;
 

@@ -14,6 +14,7 @@ local Menu = require("../kit/menu")
 local Tabtools = require("./tabtools")
 local Pages = require("./pages")
 local Profiles = require("./profiles")
+local Activity = require("./activity")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -109,6 +110,7 @@ local function toolbar()
 		pr = 10,
 		pl = Sidebar.lightsInset,
 		Sidebar.toggleButton(),
+		Activity.button(),
 		ui.div { grow = 1 },
 		Sidebar.navButtons(),
 	}

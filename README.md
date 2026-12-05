@@ -12,6 +12,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - A message sent while the agent works steers it; Queue (⌥↵) runs it after the current turn instead.
 - Automations can have a trigger: a page change (public or with your session) or a yes/no check, polled on the schedule.
 - macOS notifications while Kite is in the background (Settings › General).
+- Agent Activity: a button at the sidebar's top opens a grid of the tabs agents control, each live (a screencast), with its chat, agent, profile, current step and status, and Take over / Stop. Agents show an orange cursor where they click and type. Each chat has a Timeline of its tool calls, with a small screenshot per browser step.
 - Chats are saved. Idle agents are stopped after 5 minutes and resume the conversation on the next message.
 - One approval card for every agent, with an option to remember the answer for the session or the project.
 - Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `upload`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.

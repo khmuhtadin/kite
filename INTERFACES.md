@@ -48,7 +48,8 @@ Tool names it must classify: Claude Code (`Read`, `Write`, `Edit`, `MultiEdit`, 
 
 ## kite-automation (browser automation over CDP, no CEF dependency)
 ```rust
-pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>; }
+pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyhow::Result<Value>;
+                             fn subscribe(&self, event: &str, listener: Listener) {} } // optional: events to a listener (it must not `send`)
 pub struct Page<'a> { cdp: &'a dyn Cdp, refs: RefMap }
 // snapshot (Accessibility.getFullAXTree -> compact text tree with refs "e12"), click/type/fill/select/press/
 // scroll/hover/wait/eval/text/screenshot/navigate(with load wait + one retry). Input via Input.dispatch* (trusted).
@@ -155,3 +156,8 @@ CEF (Chrome runtime) + zgx window + Luau UI in `ui/` (tokens from PLAN.md §1.2)
 - kite-automation: `Page::highlight(ref)`, `unhighlight()`, `capture_around(ref, pad) -> JPEG`.
 - kite-agents: `bin` (`~/Kite/.bin/<day>/`, 30 days: move_to_bin, list, restore, purge, empty, rm_paths, bin_command); OpenAI loop `delete_file`; `Session::respond_edited(id, allow, input)` (OpenAI loop; ACP fs/write_text_file content). `sessions::Hooks::approve_edited(chat, a) -> (allow, input)` (default: `approve`, no input) feeds it.
 - kite-store: `import_more` (Firefox/Zen places.sqlite, Safari History.db and Bookmarks XML), `cookies` (Chromium v10 decrypt with CommonCrypto).
+
+## Agent activity (wb/activity)
+- kite-automation: `Cdp::subscribe` (above; `WsCdp` reads events only while a `send` waits). `screencast`: `FRAME`, `params()` (JPEG, at most 640 px), `frame(params) -> (jpeg, session id)`, `Throttle::delay(now)` (acks 200 ms apart = 5 fps). `cursor`: `Page::click/type_text/fill/select/hover` first glide the agent's cursor to the target (`<kite-cursor>`, a closed shadow root made in the isolated world "kite"; fixed, no pointer events, no focus; `path(from, to) -> (points, ms)`), a click ripples; `Page::cursor_position()`, `remove_cursor()`, `cursor::REMOVE_JS`. `Page::thumbnail(width) -> JPEG`.
+- kite-mcp: `Browser::acted(chat, tab, tool)` (default no-op) after open, navigate, click, type, fill, select, press, scroll, hover, upload, back, forward.
+- kite-app: `cdp.rs` sends events to `subscribe`d listeners (main thread) and has `post(tab, method, params)` (no reply, never wakes a tab). `activity.rs`: `changed()` (any thread) → `sync` on the main thread: screencasts of agent tabs (awake, and in the background or the view open) as `host:cast<tab>`, `kite.activity`, `kite.activity_open` (tabs.rs hides the pages while open; selecting a tab closes it), `kite.timeline`; `drop_cursor(tab)` on take_tab, take_over and the end of a turn. `timeline.rs`: a chat's tool calls in `sessions/<chat>/steps/steps.json`, a 480 px JPEG per browser step (`<id>.jpg`, from `acted`), the newest 200; steps of chats no longer in kite.db are removed at launch.

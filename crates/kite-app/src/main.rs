@@ -79,7 +79,10 @@ fn main() {
     // Started through the `kite` symlink: the browser only runs from its bundle.
     let exe = std::env::current_exe().unwrap();
     if std::fs::symlink_metadata(&exe).is_ok_and(|m| m.file_type().is_symlink()) {
-        let app = kite_mcp::cli::bundle().expect("the kite link points into Kite.app");
+        let Some(app) = kite_mcp::cli::bundle() else {
+            eprintln!("kite: this link does not point into Kite.app");
+            std::process::exit(1);
+        };
         let opened = std::process::Command::new("open").arg("-a").arg(app).args(&args).status();
         std::process::exit(if opened.is_ok_and(|s| s.success()) { 0 } else { 1 });
     }

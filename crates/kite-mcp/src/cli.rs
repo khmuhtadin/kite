@@ -91,7 +91,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         // Other switches are the browser's (CEF).
         f if f.starts_with('-') => Ok(Cmd::Gui),
         // Several words: a task. One word is a URL or a file for the browser (`kite run` takes one-word tasks).
-        f if f.split_whitespace().count() > 1 && !f.contains("://") => parse_run(args),
+        f if f.split_whitespace().count() > 1 => parse_run(args),
         _ => Ok(Cmd::Gui),
     }
 }
@@ -351,6 +351,7 @@ mod tests {
         assert_eq!(parsed(&["example.com"]), Ok(Cmd::Gui));
         assert_eq!(parsed(&["--remote-debugging-port=9222"]), Ok(Cmd::Gui), "the browser's own switches");
         assert_eq!(parsed(&["find the cheapest flight to Oslo"]), Ok(Cmd::Run(task("find the cheapest flight to Oslo"))));
+        assert_eq!(parsed(&["summarize https://example.com"]), Ok(Cmd::Run(task("summarize https://example.com"))));
         assert_eq!(parsed(&["run", "summarize"]), Ok(Cmd::Run(task("summarize"))), "one-word tasks need `run`");
         assert_eq!(parsed(&["--help"]), Ok(Cmd::Help));
         assert_eq!(parsed(&["--version"]), Ok(Cmd::Version));

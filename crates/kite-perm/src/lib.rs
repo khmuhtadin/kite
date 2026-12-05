@@ -194,7 +194,7 @@ impl Policy {
             Scope::Project => &mut self.rules,
         };
         list.retain(|r| !(r.category == rule.category && r.subject == rule.subject));
-        // A task allowed in a folder of its own also allows the client's later `session_*` calls.
+        // A task allowed in a folder of its own (or with Full Access) also allows the client's later calls.
         if c == Category::Tasks && allow && rule.subject != a.agent {
             list.retain(|r| !(r.category == c && r.subject == a.agent));
             list.push(Rule { category: c, subject: a.agent.clone(), allow });
@@ -212,11 +212,18 @@ fn subject(a: &Action, c: Category) -> String {
         Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::KiteSettings => tool_name(&a.tool).to_string(),
-        // The calling client, and the folder when a task names one (it becomes that chat's project).
-        Category::Tasks => match str_field(&a.args, &["cwd"]) {
-            Some(cwd) => format!("{}\n{cwd}", a.agent),
-            None => a.agent.clone(),
-        },
+        // The calling client, the folder when a task names one (it becomes that chat's project), and a CLI
+        // task's Full Access: an allowed guard task does not allow a full-access one.
+        Category::Tasks => {
+            let mut s = a.agent.clone();
+            if let Some(cwd) = str_field(&a.args, &["cwd"]) {
+                s += &format!("\n{cwd}");
+            }
+            if a.args["permission"] == "full-access" {
+                s += "\nfull-access";
+            }
+            s
+        }
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
         // The folder read from: a directory itself, else the file's parent.
         Category::ReadOutside => paths(&a.args)

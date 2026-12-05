@@ -89,7 +89,7 @@ pub(crate) fn list() -> Vec<Value> {
         tool("session_steer", "Send a session a correction: it reaches the agent in its running turn (or starts a new turn when none runs).", json!({"id": id, "message": message}), &["id", "message"], false),
         tool("session_queue", "Send a session a follow-up that runs as its own turn after the running one.", json!({"id": id, "message": message}), &["id", "message"], false),
         tool("session_stop", "Stop a session's agent (and its subagents).", json!({"id": id}), &["id"], false),
-        tool("session_list", "The sessions started from outside Kite (by you, the CLI or other agents), newest first, with their status.", json!({}), &[], true),
+        tool("session_list", "The sessions you started, newest first, with their status.", json!({}), &[], true),
     ]
 }
 
@@ -162,6 +162,13 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
         }
         server.check(name, args.clone(), chat)?;
         let id = || args["id"].as_i64().context("missing integer argument `id`");
+        // A client reaches only the sessions it started (another's may run with Full Access).
+        if name != "run_task" && name != "session_list" {
+            let id = id()?;
+            if tasks.session(id)?.origin != client {
+                bail!("no session {id}");
+            }
+        }
         let out = match name {
             "run_task" => {
                 let task = str_arg("task").context("missing string argument `task`")?;
@@ -182,7 +189,7 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
                 tasks.stop(id()?)?;
                 json!({"id": id()?, "stopped": true})
             }
-            _ => Value::Array(tasks.list()?.iter().map(|s| json!({"id": s.id, "title": s.title, "agent": s.agent, "origin": s.origin, "status": status(s)})).collect()),
+            _ => Value::Array(tasks.list()?.iter().filter(|s| s.origin == client).map(|s| json!({"id": s.id, "title": s.title, "agent": s.agent, "origin": s.origin, "status": status(s)})).collect()),
         };
         Ok(crate::tools::text(serde_json::to_string_pretty(&out)?))
     };

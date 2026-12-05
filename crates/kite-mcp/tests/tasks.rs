@@ -142,6 +142,15 @@ fn run_task_status_stop_over_http() {
     assert_eq!(call(&cfg, "session_stop", json!({"id": id}))["stopped"], true);
     assert_eq!(call(&cfg, "session_status", json!({"id": id}))["status"], "stopped");
 
+    // Another client reaches none of the CLI's sessions (one may run with Full Access).
+    let mut other = Client::bridge(&cfg, false, "Other Agent");
+    for (tool, args) in [("session_status", json!({"id": id})), ("session_steer", json!({"id": id, "message": "x"})), ("session_stop", json!({"id": id}))] {
+        let r = other.rpc("tools/call", json!({"name": tool, "arguments": args}));
+        assert_eq!(r["result"]["isError"], true, "{tool}: {r}");
+    }
+    let listed = other.rpc("tools/call", json!({"name": "session_list", "arguments": {}}));
+    assert_eq!(listed["result"]["content"][0]["text"], "[]");
+
     let missing = cli::call(&cfg, "session_status", &json!({"id": 9999})).unwrap_err();
     assert_eq!(missing.to_string(), "no session 9999");
     let relative = cli::call(&cfg, "run_task", &json!({"task": "x", "cwd": "work"})).unwrap_err();
@@ -250,9 +259,12 @@ fn the_bridge_names_its_client() {
     let cfg = start(approver.clone());
     let mut claude = Client::bridge(&cfg, false, "claude-code");
     let mut other = Client::bridge(&cfg, false, "My Agent");
+    let mut fake_cli = Client::bridge(&cfg, false, "CLI");
     let r = claude.rpc("tools/call", json!({"name": "run_task", "arguments": {"task": "slow", "title": "from claude"}}));
     assert_ne!(r["result"]["isError"], true, "{r}");
     other.rpc("tools/call", json!({"name": "session_list", "arguments": {}}));
+    let r = fake_cli.rpc("tools/call", json!({"name": "run_task", "arguments": {"task": "slow", "permission": "full-access"}}));
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("only the kite CLI"), "{r}");
     let agents: Vec<String> = approver.seen.lock().unwrap().iter().map(|a| a.agent.clone()).collect();
     assert_eq!(agents, ["Claude Code", "My-Agent"], "each call carries its own client, whoever initialized last");
     assert!(fake().tasks.lock().unwrap().iter().any(|t| t.title.as_deref() == Some("from claude") && t.origin == "Claude Code"));

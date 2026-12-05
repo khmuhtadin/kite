@@ -19,6 +19,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - Skills in Claude's `SKILL.md` format under `~/Kite/skills`. The `kite-browser` and `kite` skills are installed on every launch; agents that don't read the folder get a skills index in their first prompt.
 - Agents know Kite: the `kite` skill and `kite_*` MCP tools let them check status, add or remove providers (the API key is pasted by the user in Settings, never in chat), import from other browsers, open Settings and search bookmarks and history. They cannot change the permission mode, rules or keys.
 - One click to let Claude Code or Codex outside Kite use it (`connect_external`): the MCP bridge and the `kite-browser` skill go into their own config.
+- A `kite` command: `kite "task"` runs a task in Kite from a terminal and prints the answer. Outside agents can hand Kite a whole task the same way (`run_task`).
 
 ## Requirements
 
@@ -68,15 +69,70 @@ quit
 
 While the folder dialog is open, write a path or `cancel` to `/tmp/kite-panel` to answer it. `crates/kite-app/src/debug.rs` has the full list.
 
-## Using Kite from another agent
+## The `kite` command
 
-Kite runs an MCP server on a random `127.0.0.1` port with a random token, and writes both to `~/Library/Application Support/Kite/mcp.json` (mode 0600). `Kite mcp` is a stdio bridge to that server, so any MCP client can use the running Kite:
+Kite's binary is also its command line. Settings › MCP servers › "Install kite command" links `~/.local/bin/kite` to it (put `~/.local/bin` in your `PATH`); without the link, use `/Applications/Kite.app/Contents/MacOS/Kite`.
 
 ```sh
-claude mcp add kite -- /Applications/Kite.app/Contents/MacOS/Kite mcp
+kite "find the cheapest direct flight to Oslo in March"   # same as: kite run "..."
+kite run "fix the failing test" --cwd . --agent codex --timeout 10m
+kite session list
+kite session status 12
+kite session steer 12 "only direct flights"    # into the running turn
+kite session queue 12 "then book the cheapest" # its own turn, after the running one
+kite session stop 12
+kite memory search "seat preference"
+kite history search "rust docs"
 ```
 
+`kite run` starts a chat in the running Kite (it starts Kite when it is not running), prints the agent's steps on stderr and the final answer on stdout. It exits 0 when the task is done, 1 when it failed, was stopped or timed out, and 2 for bad usage. After a timeout or Ctrl-C the session keeps running in Kite.
+
+| Flag | |
+|---|---|
+| `--agent` | `claude-code` (default), `codex`, `acp:<name>`, `openai:<provider>` |
+| `--model`, `--profile`, `--title` | the agent's model, the Kite profile whose sign-ins it browses with, the chat's title |
+| `--cwd <folder>` | the chat's project folder (default `~/Kite`). The agent may write there without asking, so Kite asks once per folder |
+| `--permission guard\|full-access` | `guard` is the default. `full-access` runs that one chat without approvals and is refused unless Settings › Permissions › "Allow CLI to request Full Access" is on (off by default) |
+| `--timeout 90s\|10m\|2h` | stop waiting; no timeout by default |
+| `--json` | one JSON object per line on stdout: `{"type":"session","id":12}`, `{"type":"step","text":...}`, `{"type":"approval","text":...}`, `{"type":"result","id":12,"status":"done","answer":...}` |
+
+A task is a normal chat in Kite, labelled "via CLI". Its approvals show in Kite as for any chat. The first task after Kite starts asks "Let CLI run tasks in Kite?"; your yes lasts until Kite quits. `kite session` only reaches chats started from outside Kite, never your own. One-word tasks need `kite run` (`kite example.com` opens a page).
+
+The command talks to Kite's local MCP server (below) on `127.0.0.1` with the token from `mcp.json`.
+
+## Using Kite from another agent
+
+Kite runs an MCP server on a random `127.0.0.1` port with a random token, and writes both to `~/Library/Application Support/Kite/mcp.json` (mode 0600). `kite mcp` is a stdio bridge to that server, so any MCP client can use the running Kite:
+
+```sh
+claude mcp add kite -- kite mcp
+```
+
+For clients configured with JSON:
+
+```json
+{
+  "mcpServers": {
+    "kite": { "command": "kite", "args": ["mcp"] },
+    "kite-memory": { "command": "kite", "args": ["mcp", "--memory"] }
+  }
+}
+```
+
+`kite mcp --memory` only has `memory_search` and `kite_history_search`, for agents that should read what you told Kite to remember and nothing else.
+
 Kite must be running. The agent sees Kite's real tabs, including sites you are signed in to. Its actions show up as approval cards in Kite.
+
+An outside agent can also hand Kite a whole task instead of driving the browser itself:
+
+| Tool | |
+|---|---|
+| `run_task {task, agent?, model?, profile?, cwd?, title?}` | starts a chat in Kite and returns its session id at once |
+| `session_status {id, since?}` | `status` (`working`, `waiting` for an approval in Kite, `done`, `error`, `stopped`), the last step, the steps since `since`, the pending approval's headline, and the final `answer` when done |
+| `session_steer {id, message}`, `session_queue {id, message}` | a message into the running turn, or as the next turn |
+| `session_stop {id}`, `session_list` | stop a session; list the sessions this client started |
+
+These chats are labelled with the caller ("via Claude Code") and run in guard mode: their approvals go to you in Kite. Kite asks once per client whether it may run tasks at all.
 
 ## Permissions
 
@@ -94,6 +150,7 @@ Kite must be running. The agent sees Kite's real tabs, including sites you are s
 | `upload` | uploading files from the project to a site | ask, remembered per site |
 | `submit_new_site` | submitting a form on a site with no visit in your history before today | ask, remembered per site |
 | `kite_settings` | `kite_add_provider`, `kite_import_browser`, ... | ask (remembered for the session at most) |
+| `tasks` | `run_task`, `session_*` from the `kite` command or an outside agent | ask once per client and per folder, until Kite quits |
 | `signin` | sign in, clicking Log in | ask |
 | `pay` | pay, clicking Pay, Buy, Checkout, Place order | ask, can never be remembered |
 
@@ -128,7 +185,7 @@ kite-app ──> kite-agents ──> kite-perm
 | `kite-app` | Main executable and the `kite-helper` processes. CEF window and tabs, Luau host, agent runner, approvals, providers, MCP host, debug driver. The only crate that links CEF and zgx. |
 | `kite-agents` | Detects installed agents and drives them: Claude Code (stream-json), Codex (app-server), ACP, and the OpenAI-compatible loop. Agents start through the login shell. |
 | `kite-perm` | Classifies actions, applies the policy and remembered rules, and builds approval cards. Pure, with table tests. |
-| `kite-mcp` | MCP server (JSON-RPC 2.0, stdio and HTTP with a Bearer token): browser tools, memory, `approve`. |
+| `kite-mcp` | MCP server (JSON-RPC 2.0, stdio and HTTP with a Bearer token): browser tools, memory, `approve`, tasks from outside, and the `kite` command (`cli.rs`). |
 | `kite-automation` | Page automation over CDP: accessibility snapshot with refs (`e12`), trusted input events, navigation with retry. |
 | `kite-store` | SQLite (`rusqlite`, FTS5): history, bookmarks, session, chats, the memory files' index and change log, and log pruning. |
 

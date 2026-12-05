@@ -152,6 +152,9 @@ impl Server {
         if let Some(r) = crate::panel::call(name, &args, chat) {
             return r;
         }
+        if let Some(r) = crate::tasks::call(self, name, &args, chat) {
+            return r;
+        }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");
         }

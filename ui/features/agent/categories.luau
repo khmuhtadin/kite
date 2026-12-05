@@ -25,6 +25,7 @@ Cat.list = {
 	upload = { label = "Upload", icon = "arrow_up", tint = "warning", title = "Uploading project files", note = "Files from the project folder put on a site, asked once per site." },
 	submit_new_site = { label = "New site", icon = "globe", tint = "warning", title = "Forms on new sites", note = "Submitting a form on a site you never visited before today." },
 	kite_settings = { label = "Kite settings", icon = "kite", tint = "warning", title = "Changing Kite", note = "Providers, imports and Kite's own settings." },
+	tasks = { label = "Outside task", icon = "terminal", tint = "info", title = "Tasks from outside Kite", note = "The kite command or another agent starting chats here." },
 } :: { [string]: Info }
 
 function Cat.info(category: string): Info

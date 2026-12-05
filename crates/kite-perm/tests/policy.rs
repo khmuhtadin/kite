@@ -438,3 +438,59 @@ fn memory_and_skills_ask_even_when_the_project_is_kite_home() {
     assert_eq!(kite_perm::classify(&write("skills/kite/SKILL.md")), Category::WriteOutside);
     assert_eq!(kite_perm::classify(&write("notes.md")), Category::WriteInProject);
 }
+
+fn from(agent: &str, tool: &str, args: Value) -> Action {
+    Action { agent: agent.into(), tool: tool.into(), args, project_root: None }
+}
+
+#[test]
+fn outside_tasks_ask_once_per_client_for_the_session() {
+    let mut p = Policy::default();
+    let run = from("Claude Code", "run_task", json!({"task": "find flights"}));
+    assert_eq!(p.decide(&run), (Category::Tasks, Decision::Ask));
+    assert_eq!(describe(&run).headline, "Let Claude Code run tasks in Kite?");
+    assert!(Policy::rememberable(&run));
+    // A plain Allow lasts for the session; "project" is never saved to rules.json.
+    assert_eq!(p.answer_scope(&run, true, Scope::Once), Scope::Session);
+    p.remember(&run, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    for tool in ["run_task", "session_status", "session_steer", "session_queue", "session_stop", "session_list"] {
+        assert_eq!(p.decide(&from("Claude Code", tool, json!({"id": 3}))), (Category::Tasks, Decision::Allow), "{tool}");
+        assert_eq!(p.decide(&from("CLI", tool, json!({"id": 3}))).1, Decision::Ask, "another client asks for itself: {tool}");
+    }
+    // A denial is not kept: the next call asks again.
+    assert_eq!(p.answer_scope(&from("CLI", "run_task", json!({"task": "x"})), false, Scope::Once), Scope::Once);
+}
+
+#[test]
+fn a_task_in_its_own_folder_asks_per_folder() {
+    let mut p = Policy::default();
+    p.remember(&from("CLI", "run_task", json!({"task": "x"})), true, Scope::Session);
+    let in_repo = from("CLI", "run_task", json!({"task": "fix the tests", "cwd": "/Users/me/repo"}));
+    assert_eq!(p.decide(&in_repo).1, Decision::Ask, "the folder becomes the chat's project");
+    assert!(describe(&in_repo).rows.contains(&("cwd".to_string(), "/Users/me/repo".to_string())));
+
+    let mut p = Policy::default();
+    p.remember(&in_repo, true, Scope::Session);
+    assert_eq!(p.decide(&in_repo).1, Decision::Allow);
+    assert_eq!(p.decide(&from("CLI", "session_status", json!({"id": 1}))).1, Decision::Allow, "following it needs no second yes");
+    assert_eq!(p.decide(&from("CLI", "run_task", json!({"task": "x", "cwd": "/Users/me"}))).1, Decision::Ask);
+}
+
+#[test]
+fn full_access_asks_even_after_a_guard_task_was_allowed() {
+    let mut p = Policy::default();
+    p.remember(&from("CLI", "run_task", json!({"task": "x"})), true, Scope::Session);
+    let full = from("CLI", "run_task", json!({"task": "x", "permission": "full-access"}));
+    assert_eq!(p.decide(&full).1, Decision::Ask);
+    p.remember(&full, true, Scope::Session);
+    assert_eq!(p.decide(&full).1, Decision::Allow);
+}
+
+#[test]
+fn memory_and_history_search_are_reads() {
+    let p = Policy::default();
+    for tool in ["memory_search", "kite_history_search", "mcp__kite__memory_search"] {
+        assert_eq!(p.decide(&from("Claude Code", tool, json!({"query": "seat"}))), (Category::Read, Decision::Allow), "{tool}");
+    }
+}

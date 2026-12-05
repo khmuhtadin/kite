@@ -62,6 +62,8 @@ export type Chat = {
 	messages: { Message },
 	pending: Approval?,
 	taken_over: boolean?,
+	origin: string?,       -- "Tasks from outside Kite" below
+	full_access: boolean?,
 }
 export type Message = {
 	id: number,
@@ -401,6 +403,7 @@ export type RunningChat = {
 	agent: string,            -- AgentInfo.id
 	status: string,           -- "working" | "waiting"
 	pending_approval: boolean, -- open the chat to answer it
+	origin: string?,          -- "Tasks from outside Kite" below
 }
 for _, name in { "set_check", "set_appearance", "set_shortcut_preset", "set_show_click_target", "bin_refresh",
 	"bin_restore", "bin_empty", "import_cookies", "dictation_start", "dictation_stop" } do
@@ -539,4 +542,20 @@ for _, name in { "memory_open", "memory_save", "memory_delete", "memory_revert",
 	"set_memory_retention", "set_chat_memory" } do
 	table.insert(M.actions, name)
 end
+-- ── Tasks from outside Kite: the `kite` CLI and outside agents' `run_task` (wb/cli) ─────────────────────────────
+-- `kite "task"` in a terminal, or an agent on `kite mcp` calling `run_task`, starts a normal chat here.
+-- `kite.chat`, `kite.chats[]` and `kite.running[]` gain `origin: string?`: who started it ("CLI", "Claude Code",
+--   "Codex", or another MCP client's name), shown as "via <origin>"; nil: the user, in Kite.
+-- `kite.chat` gains `full_access: boolean`: nothing this chat's agent does is asked (the Full Access mode, or a
+--   CLI task run with `--permission full-access`).
+-- `kite.cli_full_access`: boolean (default false) Settings › Permissions "Allow CLI to request Full Access". Off:
+--   `kite run --permission full-access` is refused.
+-- `kite.cli_installed`: boolean, `~/.local/bin/kite` links to this Kite.
+-- Approval category "tasks": an outside client wants to run tasks ("Let Claude Code run tasks in Kite?"); asked once
+--   per client (and per folder it names), kept until Kite quits (so its card is never `rememberable`).
+-- Actions:
+--   install_cli          no arg; links ~/.local/bin/kite to Kite's binary, ends with a `kite.notice`
+--   set_cli_full_access  arg: boolean
+table.insert(M.actions, "install_cli")
+table.insert(M.actions, "set_cli_full_access")
 return M

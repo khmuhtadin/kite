@@ -66,14 +66,14 @@ CREATE TABLE IF NOT EXISTS board (
 CREATE INDEX IF NOT EXISTS board_scope ON board(scope);
 ";
 
-/// The tables above, and `chats.project_id` / `chats.parent_id` on a kite.db made before them.
+/// The tables above, and `chats.project_id` / `chats.parent_id` / `chats.origin` on a kite.db made before them.
 pub(crate) fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('chats')")?;
     let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    for column in ["project_id", "parent_id"] {
+    for (column, kind) in [("project_id", "INTEGER"), ("parent_id", "INTEGER"), ("origin", "TEXT")] {
         if !columns.iter().any(|c| c == column) {
-            conn.execute_batch(&format!("ALTER TABLE chats ADD COLUMN {column} INTEGER"))?;
+            conn.execute_batch(&format!("ALTER TABLE chats ADD COLUMN {column} {kind}"))?;
         }
     }
     Ok(())

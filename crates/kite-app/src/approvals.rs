@@ -19,6 +19,18 @@ use std::{
 static POLICY: LazyLock<Mutex<Policy>> = LazyLock::new(|| Mutex::new(Policy::load(&rules_path()).unwrap_or_default()));
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// Chats the CLI started with `--permission full-access` (tasks.rs): nothing they do is asked. Until Kite quits.
+static FULL_CHATS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+pub fn set_full_access(chat: i64) {
+    eprintln!("kite: chat {chat} runs with FULL ACCESS (asked for by the CLI)");
+    FULL_CHATS.lock().unwrap().push(chat);
+}
+
+/// Whether nothing `chat` does is asked: the Full Access mode, or a chat the CLI started that way.
+pub fn full_access(chat: i64) -> bool {
+    permission_mode() == "full" || FULL_CHATS.lock().unwrap().contains(&chat)
+}
 
 struct Waiting {
     id: String,
@@ -45,6 +57,9 @@ pub fn check(chat: Option<i64>, action: Action) -> bool {
 /// A `preview` arg (kite-mcp's JPEG of the target) is taken out and shown on the card.
 pub fn check_edit(chat: Option<i64>, mut action: Action, editable: bool) -> Option<Value> {
     let preview = action.args.as_object_mut().and_then(|o| o.remove("preview")).and_then(|v| v.as_str().map(String::from));
+    if chat.is_some_and(|c| FULL_CHATS.lock().unwrap().contains(&c)) {
+        return Some(action.args);
+    }
     let (category, decision) = POLICY.lock().unwrap().decide(&action);
     match decision {
         Decision::Allow => Some(action.args),
@@ -61,7 +76,8 @@ fn ask(chat: Option<i64>, action: Action, category: Category, editable: bool, pr
         "category": category,
         "headline": card.headline,
         "rows": card.rows.iter().map(|(label, value)| json!({"label": label, "value": value})).collect::<Vec<_>>(),
-        "rememberable": Policy::rememberable(&action),
+        // An outside client's yes is kept for the session whatever is picked: the card has no session/project choice.
+        "rememberable": category != Category::Tasks && Policy::rememberable(&action),
     });
     let mut card = card;
     approval_edits::extend(&mut card, &action, editable);
@@ -91,6 +107,11 @@ pub fn pending(open: Option<i64>) -> Option<Value> {
 /// Whether chat `chat` waits for an answer.
 pub fn waiting(chat: i64) -> bool {
     WAITING.lock().unwrap().iter().any(|w| w.chat == Some(chat))
+}
+
+/// The headline of the card chat `chat` waits on.
+pub fn waiting_headline(chat: i64) -> Option<String> {
+    WAITING.lock().unwrap().iter().find(|w| w.chat == Some(chat)).and_then(|w| w.card["headline"].as_str().map(String::from))
 }
 
 /// `kite.pending_count`: cards waiting in every chat.

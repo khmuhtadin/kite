@@ -10,6 +10,7 @@ local Approval = require("@self/approval")
 local Composer = require("@self/composer")
 local Running = require("@self/running")
 local Subagents = require("@self/subagents")
+local Origin = require("@self/origin")
 local Projects = require("@self/projects")
 local Page = require("@self/pagecard")
 local Settings = require("./settings")
@@ -59,6 +60,7 @@ function Panel.content(): any
 			return ui.column {
 				grow = 1,
 				min_h = 0,
+				Origin.view(),
 				Subagents.view(),
 				Messages.view(),
 				Page.summary(),

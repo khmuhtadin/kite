@@ -21,10 +21,12 @@ use zgx_desktop::{Application, FontData, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 fn main() {
+    let started = Instant::now();
     let exe = std::env::current_exe().unwrap();
     let loader = library_loader::LibraryLoader::new(&exe, false);
     assert!(loader.load(), "cannot load the Chromium Embedded Framework");
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    eprintln!("kite: framework loaded {} ms after launch", started.elapsed().as_millis());
 
     // Before anything touches NSApp (winit, CEF).
     mac_app::install();
@@ -34,6 +36,7 @@ fn main() {
     let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
     assert_eq!(code, -1, "the main executable only runs the browser process");
 
+    eprintln!("kite: execute_process {} ms after launch", started.elapsed().as_millis());
     let data = data_dir();
     std::fs::create_dir_all(data.join("logs")).unwrap();
     let settings = Settings {
@@ -49,12 +52,6 @@ fn main() {
         log_file: CefString::from(data.join("logs/cef.log").to_str().unwrap()),
         ..Default::default()
     };
-    assert_eq!(
-        initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()),
-        1,
-        "CEF failed to initialize"
-    );
-
     let ui_dir = ui_dir(&exe);
     let mut application = Application::new();
     for name in ["Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf"] {
@@ -62,6 +59,7 @@ fn main() {
             application = application.font(FontData::new(Arc::<[u8]>::from(bytes)).unwrap());
         }
     }
+    eprintln!("kite: starting the window {} ms after launch", started.elapsed().as_millis());
     application
         .window(WindowOptions {
             title: "Kite".into(),
@@ -73,6 +71,7 @@ fn main() {
             ..Default::default()
         })
         .run(move |cx| {
+            eprintln!("kite: window open {} ms after launch", started.elapsed().as_millis());
             let mtm = MainThreadMarker::new().unwrap();
             let host = ScriptHost::new(&cx.ui.runtime, ui_dir.join("app.luau")).app_id("Kite");
 
@@ -98,11 +97,30 @@ fn main() {
             let menus = zgx_run::serve_commands(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
+            // The close button quits as ⌘Q does: browsers first, then the window.
+            cx.on_close_requested(|| {
+                tabs::request_quit();
+                false
+            });
             cx.on_closed(move || {
                 drop(menus);
                 tabs::with(|tabs| tabs.close_all());
             });
             cx.render(host.view());
+            eprintln!("kite: window built {} ms after launch", started.elapsed().as_millis());
+
+            // CEF takes about a second to start: after the window's first
+            // frame, so the shell shows at once. The first tab opens when its
+            // context is ready (tabs::context_ready).
+            cx.tasks.spawn(async move {
+                zgx::timer::sleep(Duration::from_millis(16)).await;
+                assert_eq!(
+                    initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()),
+                    1,
+                    "CEF failed to initialize"
+                );
+                eprintln!("kite: CEF initialized {} ms after launch", started.elapsed().as_millis());
+            });
         })
         .unwrap();
 

@@ -52,6 +52,10 @@ pub enum Ev {
     Open(TabId, String),
     #[allow(dead_code)]
     Close(TabId),
+    /// CEF is ready to close a browser (do_close): tear its view down.
+    Detach(Retained<NSView>),
+    /// A browser finished closing (on_before_close).
+    Closed,
     Quit,
 }
 
@@ -169,6 +173,12 @@ impl Tabs {
             Ev::Open(id, url) => self.open(id, &url),
             Ev::Close(id) => self.close(id),
             Ev::Command(_) => unreachable!("handled in drain"),
+            Ev::Detach(view) => view.removeFromSuperview(),
+            Ev::Closed => {
+                if self.quitting && LIVE_BROWSERS.load(Ordering::Acquire) == 0 {
+                    self.window.close();
+                }
+            }
             Ev::Quit => self.quit(),
         }
     }
@@ -310,6 +320,25 @@ impl Tabs {
         }
     }
 
+    /// Debug: ⌘<key> into the active page, as typed (debug.rs `cmdkey`).
+    pub fn send_cmd_key(&self, key: char) {
+        let Some(tab) = self.active_tab() else { return };
+        let code = match key {
+            '[' => 0xDB,
+            ']' => 0xDD,
+            c => c.to_ascii_uppercase() as i32,
+        };
+        let event = KeyEvent {
+            type_: KeyEventType::RAWKEYDOWN,
+            modifiers: EVENTFLAG_COMMAND_DOWN,
+            windows_key_code: code,
+            character: key as u16,
+            unmodified_character: key as u16,
+            ..Default::default()
+        };
+        tab.browser.host().unwrap().send_key_event(Some(&event));
+    }
+
     pub fn back(&self) {
         if let Some(tab) = self.active_tab() {
             tab.browser.go_back();
@@ -350,10 +379,14 @@ impl Tabs {
             return;
         }
         self.quitting = true;
+        if self.tabs.is_empty() {
+            self.window.close();
+            return;
+        }
+        // The window closes once the last browser has (Ev::Closed).
         for tab in self.tabs.drain(..) {
             tab.browser.host().unwrap().close_browser(1);
         }
-        self.window.close();
     }
 
     pub fn close_all(&mut self) {
@@ -433,9 +466,14 @@ wrap_display_handler! {
 
         fn on_favicon_urlchange(&self, _browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
             let Some(list) = icon_urls else { return };
+            // The first icon URL (pages list their best first).
             let raw: *mut cef::sys::_cef_string_list_t = list.into();
-            let urls: Vec<String> = CefStringList::from(raw as *const cef::sys::_cef_string_list_t).into_iter().collect();
-            if let Some(url) = urls.into_iter().next() {
+            let url = unsafe {
+                let mut value = std::mem::zeroed();
+                (cef::sys::cef_string_list_size(raw) > 0 && cef::sys::cef_string_list_value(raw, 0, &mut value) > 0)
+                    .then(|| CefString::from(std::ptr::from_ref(&value)).to_string())
+            };
+            if let Some(url) = url {
                 send(Ev::FaviconUrl(self.tab, url));
             }
         }
@@ -491,8 +529,20 @@ wrap_life_span_handler! {
             LIVE_BROWSERS.fetch_add(1, Ordering::AcqRel);
         }
 
+        // A windowed browser's default close also closes its NSWindow, which
+        // is the whole app's window here: keep the window and finish the close
+        // by tearing the browser's view down (CEF then calls on_before_close).
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            let handle = browser.and_then(|b| b.host()).map(|h| h.window_handle() as *mut NSView);
+            if let Some(view) = handle.and_then(|v| unsafe { Retained::retain(v) }) {
+                send(Ev::Detach(view));
+            }
+            1
+        }
+
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             LIVE_BROWSERS.fetch_sub(1, Ordering::AcqRel);
+            send(Ev::Closed);
         }
     }
 }

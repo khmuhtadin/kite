@@ -8,6 +8,10 @@
 //!   run <command id>      a Luau command, as its menu item or shortcut would
 //!   new <url> | nav <text> | close | select <index> | back | forward | reload
 //!   dump <path.json>      the tab model as published to Luau
+//!   js <code>             run JavaScript in the active page
+//!   views [path]          the window's view tree, frames and flags
+//!   quit                  quit as ⌘Q does
+//!   cmdkey <char>         ⌘<char> typed into the active page
 use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
@@ -71,6 +75,12 @@ fn run(host: &ScriptHost, line: &str) {
             let value = host.shared("kite.tabs", zgx_script::Value::Nil);
             let json = value.with_untracked(|v| v.to_json());
             let _ = std::fs::write(arg, json);
+        }
+        "quit" => tabs::request_quit(),
+        // A ⌘-key sent into the active page, as if typed there: checks that
+        // CEF hands Kite's shortcuts back (tabs.rs `shortcut`).
+        "cmdkey" => {
+            tabs::with(|t| t.send_cmd_key(arg.chars().next().unwrap_or('t')));
         }
         "js" => {
             tabs::with(|t| t.eval(arg));

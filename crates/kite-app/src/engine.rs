@@ -2,7 +2,7 @@
 //! external message pump driven from the main run loop (zgx/winit owns the
 //! loop, CEF only gets `do_message_loop_work` calls when it asks for them).
 use cef::*;
-use std::ffi::c_void;
+use std::{cell::Cell, ffi::c_void};
 
 /// Chromium features Kite never uses. Each one costs memory, CPU or network.
 const DISABLED_FEATURES: &str = "OptimizationGuideModelDownloading,OptimizationHintsFetching,\
@@ -77,12 +77,18 @@ wrap_browser_process_handler! {
 
         // Called from any thread: hop to the main queue.
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
-            schedule_pump(delay_ms.max(0) as u64);
+            schedule_pump(delay_ms);
         }
     }
 }
 
-// libdispatch, to run the pump on the main thread after a delay.
+// The pump, after cefclient's MainMessageLoopExternalPump: work runs on the
+// main queue and never re-entrantly (a nested run loop inside CEF would call
+// us again: that call is repeated once the outer one returns). Delayed work
+// waits at most 33 ms. Unlike cefclient there is no standing 30 Hz timer, so
+// an idle browser costs no CPU.
+const MAX_DELAY_MS: i64 = 1000 / 30;
+
 #[repr(C)]
 struct DispatchQueue {
     _private: [u8; 0],
@@ -90,21 +96,60 @@ struct DispatchQueue {
 unsafe extern "C" {
     static _dispatch_main_q: DispatchQueue;
     fn dispatch_time(when: u64, delta: i64) -> u64;
-    fn dispatch_after_f(
-        when: u64,
-        queue: *const DispatchQueue,
-        context: *mut c_void,
-        work: extern "C" fn(*mut c_void),
-    );
+    fn dispatch_async_f(queue: *const DispatchQueue, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    fn dispatch_after_f(when: u64, queue: *const DispatchQueue, context: *mut c_void, work: extern "C" fn(*mut c_void));
 }
 
-extern "C" fn pump(_: *mut c_void) {
-    do_message_loop_work();
+thread_local! {
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static REENTERED: Cell<bool> = const { Cell::new(false) };
+    /// The timer that counts; older ones fire and do nothing (no cancel in libdispatch).
+    static TIMER: Cell<usize> = const { Cell::new(0) };
+    static TIMER_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn schedule_pump(delay_ms: u64) {
+/// From any thread: hand the request to the main thread.
+pub fn schedule_pump(delay_ms: i64) {
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, delay_ms as isize as *mut c_void, scheduled) };
+}
+
+extern "C" fn scheduled(context: *mut c_void) {
+    on_schedule(context as isize as i64);
+}
+
+fn on_schedule(delay_ms: i64) {
+    let timer = TIMER.get() + 1; // kills any pending timer
+    TIMER.set(timer);
+    TIMER_PENDING.set(false);
+    if delay_ms <= 0 {
+        do_work();
+        return;
+    }
+    TIMER_PENDING.set(true);
+    let delay = delay_ms.min(MAX_DELAY_MS);
     unsafe {
-        let when = dispatch_time(0, (delay_ms * 1_000_000) as i64);
-        dispatch_after_f(when, &raw const _dispatch_main_q, std::ptr::null_mut(), pump);
+        let when = dispatch_time(0, delay * 1_000_000);
+        dispatch_after_f(when, &raw const _dispatch_main_q, timer as *mut c_void, fired);
+    }
+}
+
+extern "C" fn fired(context: *mut c_void) {
+    if context as usize == TIMER.get() {
+        TIMER_PENDING.set(false);
+        do_work();
+    }
+}
+
+fn do_work() {
+    if ACTIVE.get() {
+        REENTERED.set(true);
+        return;
+    }
+    ACTIVE.set(true);
+    REENTERED.set(false);
+    do_message_loop_work();
+    ACTIVE.set(false);
+    if REENTERED.get() {
+        schedule_pump(0);
     }
 }

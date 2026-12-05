@@ -32,7 +32,9 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 thread_local! {
-    /// Hosts whose favicon was asked for (once per launch), and those registered as `host:bfav_<host>`.
+    /// Hosts of bookmarks; hosts whose favicon was asked for (once per launch); those registered as `host:bfav_<host>`.
+    static BOOKMARKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static PUBLISH_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static ICONS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
@@ -84,55 +86,94 @@ pub fn badge(title: &str) -> Option<String> {
 /// `kite.bookmarks`: every bookmark, by folder then position, with its favicon once Kite has it.
 pub fn publish_bookmarks() {
     let list = store_glue::with(|s| s.list_bookmarks(None)).unwrap_or_default();
-    let (mut out, mut new_hosts) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
     for b in list {
         let host = crate::pages::site(&b.url);
-        let icon = ICONS.with(|i| i.borrow().contains(&host)).then(|| format!("host:bfav_{host}"));
-        // Public sites only: intranet names and addresses stay off Google's favicon service.
-        if host.contains('.') && !host.starts_with(|c: char| c.is_ascii_digit()) && ASKED.with(|a| a.borrow_mut().insert(host.clone())) {
-            new_hosts.push(host);
+        if b.url.starts_with("http") && !host.is_empty() {
+            BOOKMARKED.with(|m| m.borrow_mut().insert(host.clone()));
+            if ASKED.with(|a| a.borrow_mut().insert(host.clone())) {
+                fetch_favicon(&host, b.url.starts_with("https://"));
+            }
         }
+        let icon = ICONS.with(|i| i.borrow().contains(&host)).then(|| format!("host:bfav_{host}"));
         out.push(json!({"id": b.id, "url": b.url, "title": if b.title.is_empty() { &b.url } else { &b.title }, "folder": b.folder, "icon": icon}));
     }
     agent_runner::set_shared("kite.bookmarks", Json::Array(out));
-    if !new_hosts.is_empty() {
-        fetch_favicons(new_hosts);
+}
+
+/// Publish the bookmarks once, shortly (many favicons arriving together publish once).
+fn publish_bookmarks_soon() {
+    if PUBLISH_SOON.with(|p| p.replace(true)) {
+        return;
     }
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        main_thread::run(|| {
+            PUBLISH_SOON.with(|p| p.set(false));
+            publish_bookmarks();
+        });
+    });
 }
 
 fn favicon_dir() -> PathBuf {
     crate::data_dir().join("Favicons")
 }
 
-/// Sites' favicons, one worker for the batch: each from `Favicons/<host>.png`, else Google's favicon service
-/// (kept there once it decodes), registered as `host:bfav_<host>`; the bookmarks are published again once.
-fn fetch_favicons(hosts: Vec<String>) {
-    std::thread::spawn(move || {
-        let mut found = Vec::new();
-        for host in hosts {
-            let file = favicon_dir().join(format!("{host}.png"));
-            if let Ok(b) = std::fs::read(&file) {
-                found.push((host, b, None));
-                continue;
-            }
-            let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
-            let Ok(mut response) = ureq::get(&url).call() else { continue };
-            let Ok(b) = response.body_mut().read_to_vec() else { continue };
-            found.push((host, b, Some(file)));
+/// A site's favicon: `Favicons/<host>.png` (kept from a visit), else the site's own /favicon.ico, downloaded by an
+/// awake tab (CEF decodes .ico). No third-party favicon service: only the site itself learns of it.
+fn fetch_favicon(host: &str, https: bool) {
+    if let Ok(png) = std::fs::read(favicon_dir().join(format!("{host}.png"))) {
+        if register_png(&format!("bfav_{host}"), &png) {
+            ICONS.with(|i| i.borrow_mut().insert(host.to_string()));
         }
-        main_thread::run(move || {
-            for (host, bytes, file) in found {
-                if register_png(&format!("bfav_{host}"), &bytes) {
-                    if let Some(file) = file {
-                        let _ = std::fs::create_dir_all(favicon_dir());
-                        let _ = std::fs::write(file, &bytes);
-                    }
-                    ICONS.with(|i| i.borrow_mut().insert(host));
-                }
-            }
-            publish_bookmarks();
-        });
-    });
+        return;
+    }
+    let Some(browser) = tabs::with(|t| t.any_browser()).flatten() else {
+        // No page yet: asked again once one shows its own favicon.
+        ASKED.with(|a| a.borrow_mut().remove(host));
+        return;
+    };
+    let url = format!("{}://{host}/favicon.ico", if https { "https" } else { "http" });
+    let mut callback = BookmarkIcon::new(host.to_string());
+    browser.host().unwrap().download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut callback));
+}
+
+wrap_download_image_callback! {
+    struct BookmarkIcon {
+        host: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
+            let png = image.map(|i| png_bytes(i)).unwrap_or_default();
+            let host = self.host.clone();
+            main_thread::run(move || site_icon(&host, &png));
+        }
+    }
+}
+
+/// A CEF image as PNG bytes (empty when it has none).
+pub fn png_bytes(image: &Image) -> Vec<u8> {
+    let Some(data) = image.as_png(1.0, 1, None, None) else { return Vec::new() };
+    let mut bytes = vec![0u8; data.size()];
+    data.data(Some(&mut bytes), 0);
+    bytes
+}
+
+/// A favicon for `host` (a page's own, or its /favicon.ico): kept and shown when a bookmark is on that site
+/// (main thread). A page's icon replaces the kept one at each visit.
+pub fn site_icon(host: &str, png: &[u8]) {
+    if !png.is_empty() && BOOKMARKED.with(|m| m.borrow().contains(host)) && register_png(&format!("bfav_{host}"), png) {
+        let _ = std::fs::create_dir_all(favicon_dir());
+        let _ = std::fs::write(favicon_dir().join(format!("{host}.png")), png);
+        if ICONS.with(|i| i.borrow_mut().insert(host.to_string())) {
+            publish_bookmarks_soon();
+        }
+    }
+    // Hosts not asked yet (no tab was awake then) are asked now.
+    if ASKED.with(|a| a.borrow().len()) < BOOKMARKED.with(|m| m.borrow().len()) {
+        publish_bookmarks_soon();
+    }
 }
 
 /// Decode a PNG (CEF's decoder) and register it with the script host as `host:<name>` (main thread).

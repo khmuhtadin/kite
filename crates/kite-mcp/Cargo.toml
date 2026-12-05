@@ -10,6 +10,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 tiny_http = "0.12"
+ureq = { version = "3", features = ["json"] }
 kite-automation = { path = "../kite-automation" }
 kite-perm = { path = "../kite-perm" }
 

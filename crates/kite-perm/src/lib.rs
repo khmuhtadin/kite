@@ -23,6 +23,8 @@ pub enum Category {
     Script,
     /// Changing Kite itself through the `kite_*` tools (providers, imports, settings).
     KiteSettings,
+    /// A non-GET HTTP request sent with the user's session (`request`).
+    Request,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,6 +162,7 @@ impl Policy {
 fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
+        Category::Request => request_subject(&a.args),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::KiteSettings => tool_name(&a.tool).to_string(),
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
@@ -237,6 +240,9 @@ pub fn classify(a: &Action) -> Category {
         t if t.starts_with("kite_") => Category::KiteSettings,
         // Browser tools from kite-mcp
         "eval" => Category::Script,
+        "request" => classify_request(&a.args),
+        "network" => Category::Read,
+        "web_read" => Category::Browse,
         "click" => classify_click(&a.args),
         "press" if field(&a.args, "key").and_then(Value::as_str) == Some("Enter") && message_field(&a.args) => Category::Send,
         "press" => classify_click(&a.args),
@@ -252,6 +258,36 @@ pub fn classify(a: &Action) -> Category {
         },
         _ => Category::Shell,
     }
+}
+
+/// `request`: GET/HEAD is browsing; anything else asks, and is a payment on a payment-looking path.
+fn classify_request(args: &Value) -> Category {
+    let method = str_field(args, &["method"]).unwrap_or_default().to_uppercase();
+    if method.is_empty() || method == "GET" || method == "HEAD" {
+        Category::Browse
+    } else if payment_path(&str_field(args, &["url"]).unwrap_or_default()) {
+        Category::Pay
+    } else {
+        Category::Request
+    }
+}
+
+/// A url whose path has a word like checkout, pay, payment, order, purchase or billing.
+fn payment_path(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let path = rest.find('/').map_or("", |i| &rest[i..]).split(['?', '#']).next().unwrap_or("").to_lowercase();
+    path.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        matches!(w, "pay" | "order" | "orders") || ["checkout", "payment", "purchase", "billing"].iter().any(|p| w.contains(p))
+    })
+}
+
+/// Remembered per site and method: `https://shop.com POST`.
+fn request_subject(args: &Value) -> String {
+    let site = origin(&str_field(args, &["url"]).unwrap_or_default());
+    if site.is_empty() {
+        return site;
+    }
+    format!("{site} {}", str_field(args, &["method"]).unwrap_or_default().to_uppercase())
 }
 
 /// The element's label as ` word word ` (lowercase, single spaces), so phrases match whole words.
@@ -741,6 +777,7 @@ pub fn describe(a: &Action) -> Card {
             "kite_set_write_in_project" => "Change Kite's permission for project writes".to_string(),
             _ => "Change Kite settings".to_string(),
         },
+        Category::Request => "Send a request with your session".to_string(),
     };
     if c == Category::KiteSettings {
         let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];
@@ -766,6 +803,10 @@ pub fn describe(a: &Action) -> Card {
         push("Script", str_field(&a.args, &["expression", "script"]));
     }
     push("URL", str_field(&a.args, &["url"]));
+    if tool == "request" {
+        push("Method", str_field(&a.args, &["method"]));
+        push("Body", field(&a.args, "body").map(|b| b.as_str().map(str::to_string).unwrap_or_else(|| b.to_string())));
+    }
     push("Element", str_field(&a.args, &["element", "label", "name", "title", "ref"]));
     push("Text", str_field(&a.args, &["text", "value"]));
     push("To", str_field(&a.args, &["to", "recipient"]));

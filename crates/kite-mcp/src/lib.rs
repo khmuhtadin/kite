@@ -8,6 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+mod net;
 mod tools;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -101,7 +102,7 @@ impl Server {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools::list()})),
+            "tools/list" => Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list()].concat())})),
             "tools/call" => match params["name"].as_str() {
                 None => Err((-32602, "missing tool name".to_string())),
                 Some(name) => {

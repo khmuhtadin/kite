@@ -238,7 +238,7 @@ function P.offer(): any
 				B.button { "Not now", size = "sm", on_click = function()
 					answer("later")
 				end },
-				B.button { if o.update then "Update" else "Save", tone = "primary", size = "sm", autofocus = true, on_click = function()
+				B.button { if o.update then "Update" else "Save", tone = "primary", size = "sm", on_click = function()
 					answer("save")
 				end },
 			},

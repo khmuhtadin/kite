@@ -5,6 +5,9 @@
 -- pill while that mode is on; take over (while it works), the mic (hold to dictate, the words appear live), and send,
 -- which turns into stop while the agent works and nothing is typed. While you've taken over, a banner stands in
 -- for it: hand back, with what you did.
+-- Over the field, what goes with the message: the active tab (its readable text, url and selection; × leaves it
+-- out of this message) and what `@` added (tabs, history, memory, files of the chat's folder). Typing `@` opens the
+-- picker. The draft is kept per tab while Kite runs.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -14,6 +17,8 @@ local H = require("../../host")
 local Names = require("./names")
 local Page = require("./pagecard")
 local Profiles = require("../profiles")
+local Pages = require("../pages")
+local Tabtools = require("../tabtools")
 
 local C, M = T.color, T.motion
 local Composer = {}
@@ -24,6 +29,40 @@ Composer.openSettings = function(_page: string?) end
 local draft = ui.state("composer_draft", "")
 Composer.draft = draft
 local LINE = 21
+
+-- What `@` added ({ Attachment }), and the tab whose page chip was removed for this message (0: none).
+Composer.attached = ui.state("composer_attached", {} :: { any })
+Composer.pageOff = ui.state("composer_page_off", 0)
+-- The text after a typed `@` while the picker is open (nil: closed), and its highlighted row.
+local mention = ui.state("composer_mention", nil :: string?)
+local mentionSel = ui.state("composer_mention_sel", 1)
+local escaped = "" -- the draft the picker was closed on with Escape: it stays closed until the draft changes
+-- Drafts of the other tabs, by tab id, and the tab the draft belongs to.
+local drafts: { [number]: string } = {}
+local draftTab: number? = nil
+
+local function host(url: string): string
+	local h = string.match(url, "^%a+://([^/?#]+)") or url
+	return (string.gsub(h, "^www%.", ""))
+end
+
+-- The active tab when it goes with the message (tracked), else nil.
+local function pageTab(): any
+	local t = H.active()
+	if t == nil or Pages.private(t.id) or t.id == Composer.pageOff:get() or not string.match(t.url, "^https?://") then
+		return nil
+	end
+	return t
+end
+
+-- The picker's rows (tracked): the last search's results (kept while the next search runs, so rows don't flash).
+local mentionItems = ui.computed(function(): { any }
+	local m = H.mentions:get()
+	if mention:get() == nil then
+		return {}
+	end
+	return table.move(m.items, 1, math.min(#m.items, 10), 1, {})
+end)
 
 local function busy(): boolean
 	local s = H.status()
@@ -40,13 +79,32 @@ local function send()
 	if string.match(text, "^%s*$") or H.status() == "waiting" then
 		return
 	end
-	if Page.asking:peek() then
-		H.act("ask_about_page", text)
-		Page.asking:set(false)
-	else
-		H.act("send_message", text)
+	local context = {}
+	local t = pageTab()
+	if t then
+		table.insert(context, { kind = "tab", ref = tostring(t.id), title = t.title, detail = host(t.url) })
 	end
+	for _, a in Composer.attached:peek() do
+		table.insert(context, a)
+	end
+	H.act("send_message", if #context > 0 then { text = text, context = context } else text)
 	draft:set("")
+	Composer.attached:set({})
+	Composer.pageOff:set(0)
+end
+
+-- A picker row goes with the message; the typed `@…` goes away.
+local function pick(item: any)
+	draft:set((string.gsub(draft:peek(), "@[^%s@]*$", "")))
+	local t = pageTab()
+	local dup = item.kind == "tab" and t ~= nil and item.ref == tostring(t.id)
+	for _, a in Composer.attached:peek() do
+		dup = dup or (a.kind == item.kind and a.ref == item.ref)
+	end
+	if not dup then
+		Composer.attached:push(item)
+	end
+	Composer.focus()
 end
 
 -- ⌥Enter (or the queue button): run the message after the current turn instead of steering it.
@@ -340,46 +398,172 @@ local function listeningStrip(): any
 	}
 end
 
--- Asking about the page: a chip naming it over the field.
-local function askChip(): any
+local KIND_ICON = { history = "clock", memory = "brain", file = "file", selection = "pencil", tab = "globe" }
+
+-- One chip over the field: an icon, the title, a faint detail and ×.
+local function chip(lead: any, title: any, detail: any, remove: () -> ()): any
 	return ui.row {
-		h = 24,
-		pl = 8,
+		h = 26,
+		pl = 7,
 		pr = 2,
 		gap = 6,
 		min_w = 0,
-		self = "start",
+		max_w = 230,
 		items = "center",
 		rounded = T.radius.pill,
-		bg = C.accent_wash,
+		bg = C.raised,
 		border = 1,
-		border_color = C.accent_line,
-		color = C.accent_text,
-		Icons.icon("globe", 12),
-		ui.text {
-			function()
-				local t = H.active()
-				return "About " .. (if t then t.title else "this page")
-			end,
-			text_size = T.type.small.size,
-			weight = 500,
-			truncate = true,
-			max_w = 240,
-		},
+		border_color = C.line_subtle,
+		ui.div { w = 14, h = 14, shrink = 0, items = "center", justify = "center", color = C.text_muted, lead },
+		ui.text { title, text_size = T.type.small.size, weight = 500, truncate = true, max_w = 130 },
+		if detail ~= "" then ui.text { detail, text_size = 11.5, color = C.text_faint, truncate = true, min_w = 0, shrink = 1, max_w = 90 } else nil,
 		B.pressable {
 			w = 20,
 			h = 20,
+			shrink = 0,
 			justify = "center",
 			rounded = T.radius.pill,
-			hover = { bg = C.accent_wash },
+			color = C.text_muted,
+			hover = { bg = C.selected, color = C.text },
 			role = "button",
-			label = "Don't ask about the page",
-			on_click = function()
-				Page.asking:set(false)
-			end,
-			Icons.icon("close", 11),
+			label = "Remove",
+			on_click = remove,
+			Icons.icon("close", 10),
 		},
 	}
+end
+
+-- The active tab and what `@` added, over the field.
+local function contextChips(): any
+	local keys = ui.computed(function(): { string }
+		local list = {}
+		local t = pageTab()
+		if t then
+			table.insert(list, "page:" .. t.id)
+		end
+		for i, a in Composer.attached:get() do
+			table.insert(list, a.kind .. ":" .. a.ref)
+		end
+		return list
+	end)
+	local function find(key: string): any
+		for _, a in Composer.attached:peek() do
+			if a.kind .. ":" .. a.ref == key then
+				return a
+			end
+		end
+		return nil
+	end
+	return ui.show(function()
+		return #keys:get() > 0
+	end, function()
+		return ui.each(keys, function(key: string): any
+			local page = string.match(key, "^page:(%d+)$")
+			if page then
+				local id = tonumber(page) :: number
+				return chip(Tabtools.favicon(id, 14), function()
+					local t = H.tab(id)
+					return if t then t.title else ""
+				end, function()
+					local t = H.tab(id)
+					return if t then host(t.url) else ""
+				end, function()
+					Composer.pageOff:set(id)
+				end)
+			end
+			local a = find(key)
+			local lead = if a.kind == "tab" and H.tab(tonumber(a.ref) or 0) then Tabtools.favicon(tonumber(a.ref) :: number, 14) else Icons.icon(KIND_ICON[a.kind] or "file", 13)
+			return chip(lead, a.title, if a.kind == "tab" or a.kind == "history" then a.detail or "" else "", function()
+				for i, b in Composer.attached:peek() do
+					if b.kind .. ":" .. b.ref == key then
+						Composer.attached:remove(i)
+						break
+					end
+				end
+			end)
+		end, {
+			key = function(k: string)
+				return k
+			end,
+			direction = "row",
+			flex_wrap = true,
+			gap = 6,
+			enter = { opacity = { 0, 1 }, scale = { 0.96, 1 }, duration = M.fast, ease = M.ease.out },
+			exit = { opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = M.exit, ease = M.ease.exit },
+		})
+	end)
+end
+
+local KIND_LABEL = { tab = "Tab", history = "History", memory = "Memory", file = "File" }
+
+-- The `@` picker, over the composer: tabs, history, memory and files for what was typed after `@`.
+local function mentionPicker(): any
+	local function row(item: any, i: number): any
+		local selected = ui.computed(function()
+			return math.min(mentionSel:get(), #mentionItems:get()) == i
+		end)
+		local tab = if item.kind == "tab" then tonumber(item.ref) else nil
+		return B.pressable {
+			press_scale = 1,
+			h = 36,
+			px = 8,
+			gap = 9,
+			rounded = T.radius.sm,
+			role = "option",
+			label = item.title,
+			bg = ui.tween(selected, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
+			hover = { bg = C.raised },
+			on_press = function()
+				pick(item)
+			end,
+			ui.div {
+				w = 22,
+				h = 22,
+				shrink = 0,
+				rounded = T.radius.sm,
+				items = "center",
+				justify = "center",
+				bg = C.inset,
+				color = C.text_muted,
+				if tab and H.tab(tab) then Tabtools.favicon(tab, 14) else Icons.icon(KIND_ICON[item.kind] or "file", 13),
+			},
+			ui.text { item.title, grow = 1, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size },
+			ui.text { item.detail or "", shrink = 2, min_w = 0, max_w = 140, truncate = true, color = C.text_faint, text_size = T.type.small.size },
+			ui.text { KIND_LABEL[item.kind] or "", shrink = 0, color = C.text_muted, text_size = 11 },
+		}
+	end
+	return ui.show(function()
+		return mention:get() ~= nil
+	end, function()
+		return ui.column(Menu.panel {
+			mx = 12,
+			mb = 6,
+			p = 4,
+			gap = 0,
+			max_h = 300,
+			overflow = "hidden",
+			role = "listbox",
+			label = "Attach",
+			ui.show(function()
+				return #mentionItems:get() == 0
+			end, function()
+				return ui.text {
+					function()
+						return if H.mentions:get().q == mention:get() then "Nothing matches" else "Searching…"
+					end,
+					px = 8,
+					py = 9,
+					color = C.text_muted,
+					text_size = T.type.small.size,
+				}
+			end),
+			ui.each(mentionItems, row, {
+				key = function(item: any)
+					return item.kind .. ":" .. item.ref
+				end,
+			}),
+		})
+	end)
 end
 
 local function composer(): any
@@ -388,7 +572,38 @@ local function composer(): any
 		local s = H.dictation:get().state
 		return s == "listening" or s == "error"
 	end)
-	return ui.column {
+	-- One draft per tab: switching tabs puts the draft away and brings back the new tab's.
+	ui.effect(function()
+		local t = H.active()
+		local id = if t then t.id else 0
+		if draftTab ~= nil and draftTab ~= id then
+			drafts[draftTab] = draft:peek()
+			draft:set(drafts[id] or "")
+			drafts[id] = nil
+		end
+		draftTab = id
+	end)
+	-- A typed `@` (at the start or after a space, up to the end) opens the picker.
+	ui.effect(function()
+		local text = draft:get()
+		local q = if text == escaped then nil else string.match(text, "^@([^%s@]*)$") or string.match(text, "%s@([^%s@]*)$")
+		if q ~= mention:peek() then
+			mention:set(q)
+			mentionSel:set(1)
+			if q then
+				H.act("mention_search", q)
+			end
+		end
+	end)
+	-- "Ask" on the page card: the page goes with the next message again.
+	ui.effect(function()
+		if Page.asking:get() then
+			Page.asking:set(false)
+			Composer.pageOff:set(0)
+			Composer.focus()
+		end
+	end)
+	return ui.column { mentionPicker(), ui.column {
 		mx = 12,
 		mb = 12,
 		px = 14,
@@ -405,7 +620,7 @@ local function composer(): any
 		ui.show(function()
 			return #queued() > 0
 		end, queueList),
-		ui.show(Page.asking, askChip),
+		contextChips(),
 		ui.show(listening, listeningStrip),
 		ui.textarea {
 			ref = Composer.field,
@@ -415,8 +630,8 @@ local function composer(): any
 			placeholder = function()
 				if H.status() == "working" then
 					return "Steer it: add to what it's doing…"
-				elseif Page.asking:get() then
-					return "Ask about this page…"
+				elseif pageTab() then
+					return "Ask about this page, or @ to add more…"
 				end
 				local chat = H.chat:get()
 				local a = H.agent(if chat then chat.agent else nil)
@@ -453,6 +668,23 @@ local function composer(): any
 				if e.key == "Enter" and e.alt and busy() then
 					queue()
 					return true
+				end
+				local n = #mentionItems:peek()
+				if mention:peek() ~= nil then
+					if e.key == "Escape" then
+						escaped = draft:peek()
+						mention:set(nil)
+						return true
+					elseif e.key == "ArrowDown" and n > 0 then
+						mentionSel:set(mentionSel:peek() % n + 1)
+						return true
+					elseif e.key == "ArrowUp" and n > 0 then
+						mentionSel:set((mentionSel:peek() - 2) % n + 1)
+						return true
+					elseif (e.key == "Enter" or e.key == "Tab") and n > 0 then
+						pick(mentionItems:peek()[math.min(mentionSel:peek(), n)])
+						return true
+					end
 				end
 				if e.key == "Enter" and not e.shift then
 					send()
@@ -526,7 +758,7 @@ local function composer(): any
 				}),
 			},
 		},
-	}
+	} }
 end
 
 -- You have the browser: the agent waits. Hand it back with what you did (optional).

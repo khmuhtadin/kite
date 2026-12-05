@@ -42,6 +42,10 @@ for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich",
 	"settings:automations", "settings:skills", "settings:memory", "settings:risky" } do
 	table.insert(ENTRIES, e)
 end
+-- Composer context: the page chip and @ attachments, the @ picker, a selection's Translate.
+for _, e in { "panel:context", "panel:mention", "panel:selection" } do
+	table.insert(ENTRIES, e)
+end
 -- Browser features (sidebar, page overlays, popovers) and appearance.
 local BROWSER = {
 	"browser", "shell:light", "shell:compact", "page:split", "page:peek", "page:switcher", "page:dialog:alert",
@@ -77,7 +81,17 @@ ui.effect(function()
 	-- Risky checks turned off: their warnings.
 	H.mock.set_check({ category = "pay", check = if e == "settings:risky" then "never" else "always" })
 	H.mock.set_check({ category = "shell_destructive", check = if e == "settings:risky" then "never" else "always" })
-	Composer.draft:set(if e == "panel:working" then "and keep it under 200 words" else "")
+	Composer.draft:set(if e == "panel:working" then "and keep it under 200 words"
+		elseif e == "panel:context" then "Compare this with my notes"
+		elseif e == "panel:mention" then "Compare this with @no"
+		else "")
+	Composer.pageOff:set(0)
+	Composer.attached:set(if e == "panel:context"
+		then {
+			{ kind = "file", ref = "~/Projects/notes/notes/q3-report.md", title = "q3-report.md", detail = "notes/q3-report.md" },
+			{ kind = "memory", ref = "Prefers direct flights", title = "Prefers direct flights", detail = "travel" },
+		}
+		else {})
 	local pageName = string.match(e, "^settings:(.+)$")
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")

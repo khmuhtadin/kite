@@ -14,6 +14,8 @@ use tungstenite::{Message, WebSocket};
 pub struct WsCdp {
     ws: Mutex<WebSocket<TcpStream>>,
     next_id: AtomicU64,
+    /// Events seen while waiting for replies, oldest first (`take_events`).
+    events: Mutex<Vec<Value>>,
 }
 
 impl WsCdp {
@@ -23,7 +25,14 @@ impl WsCdp {
         let stream = TcpStream::connect(host)?;
         stream.set_read_timeout(Some(Duration::from_secs(60)))?;
         let (ws, _) = tungstenite::client(url, stream).map_err(|e| anyhow!("ws connect {url}: {e}"))?;
-        Ok(WsCdp { ws: Mutex::new(ws), next_id: AtomicU64::new(1) })
+        Ok(WsCdp { ws: Mutex::new(ws), next_id: AtomicU64::new(1), events: Mutex::new(Vec::new()) })
+    }
+}
+
+impl WsCdp {
+    /// The events (`{method, params}`) seen so far; clears them.
+    pub fn take_events(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.events.lock().unwrap())
     }
 }
 
@@ -35,8 +44,12 @@ impl Cdp for WsCdp {
         loop {
             let Message::Text(t) = ws.read()? else { continue };
             let v: Value = serde_json::from_str(t.as_str())?;
+            if v["method"].is_string() {
+                self.events.lock().unwrap().push(v);
+                continue;
+            }
             if v["id"].as_u64() != Some(id) {
-                continue; // event or stale reply
+                continue; // stale reply
             }
             if !v["error"].is_null() {
                 bail!("{method}: {}", v["error"]["message"].as_str().unwrap_or("error"));

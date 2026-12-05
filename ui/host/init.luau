@@ -63,6 +63,7 @@ H.external = ui.shared("kite.external", { ["claude-code"] = false, codex = false
 H.open_settings = ui.shared("kite.open_settings", nil :: { id: number, section: string, provider: string? }?)
 H.profiles = ui.shared("kite.profiles", {} :: { contract.Profile })
 H.board = ui.shared("kite.board", { project = nil, posts = {} } :: { project: number?, posts: { contract.BoardPost } })
+H.mentions = ui.shared("kite.mentions", { q = "", items = {} } :: { q: string, items: { contract.Attachment } })
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

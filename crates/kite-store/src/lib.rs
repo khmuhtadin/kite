@@ -9,6 +9,7 @@ mod maintenance;
 mod memory;
 mod projects;
 mod session;
+pub mod vault;
 #[cfg(test)]
 mod tests;
 
@@ -96,6 +97,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
         projects::migrate(&conn)?;
+        conn.execute_batch(vault::SCHEMA)?;
         Ok(Store { conn })
     }
 }

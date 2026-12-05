@@ -190,6 +190,8 @@ impl Policy {
             Scope::Once => return,
             // Kite's own settings and outside clients' tasks are remembered for the session only.
             Scope::Session | Scope::Project if matches!(c, Category::KiteSettings | Category::Tasks) => &mut self.session,
+            // A saved login filled by an agent: per site, for the session only.
+            Scope::Project if tool_name(&a.tool) == "autofill" => &mut self.session,
             Scope::Session => &mut self.session,
             Scope::Project => &mut self.rules,
         };
@@ -307,6 +309,8 @@ pub fn classify(a: &Action) -> Category {
         // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
         "show" | "automation_propose" => Category::Read,
         "sign_in" | "signin" => Category::Signin,
+        // Filling a saved login from Kite's vault (the agent never gets the values).
+        "autofill" => Category::Signin,
         // Kite's self-control tools: reads are reads, everything else changes Kite.
         t if KITE_READ.contains(&t) => Category::Read,
         t if t.starts_with("kite_") => Category::KiteSettings,
@@ -873,6 +877,7 @@ pub fn describe(a: &Action) -> Card {
         Category::Upload => "Upload files to a site".to_string(),
         Category::SubmitNewSite => "Submit a form on a site you never visited".to_string(),
         Category::Pay => "Pay".to_string(),
+        Category::Signin if tool == "autofill" => "Fill your saved login".to_string(),
         Category::Signin => "Sign in".to_string(),
         Category::Browse => format!("Browser: {tool}"),
         Category::KiteSettings => match tool {
@@ -890,6 +895,12 @@ pub fn describe(a: &Action) -> Card {
         for (k, v) in a.args.as_object().into_iter().flatten() {
             rows.push((k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())));
         }
+        return Card { headline, rows };
+    }
+    // A saved login: the site and the username, nothing the agent passed.
+    if tool == "autofill" {
+        let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), origin(&str_field(&a.args, &["url"]).unwrap_or_default()))];
+        rows.push(("Username".to_string(), a.args["username"].as_str().unwrap_or("(none saved)").to_string()));
         return Card { headline, rows };
     }
     let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];

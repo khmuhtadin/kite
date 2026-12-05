@@ -14,6 +14,9 @@
 //!   quit                  quit as ⌘Q does
 //!   cmdkey <char>         ⌘<char> sent into the active page (CEF SendKeyEvent)
 //!   pagekey <char>        ⌘<char> as typed with the page focused (an NSEvent)
+//!   key <char>            ⌘<char> as typed wherever the focus is (Kite's own fields too)
+//!   type <text>           plain keys typed wherever the focus is
+//!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
 //! While the folder dialog (a modal panel) is up, write
@@ -124,6 +127,18 @@ fn run(host: &ScriptHost, line: &str) {
             tabs::with(|t| t.focus_page());
             cmd_key(arg.chars().next().unwrap_or('t'));
         }
+        "click" => {
+            let mut xy = arg.split_whitespace().filter_map(|v| v.parse::<f64>().ok());
+            if let (Some(x), Some(y)) = (xy.next(), xy.next()) {
+                click(x, y);
+            }
+        }
+        "key" => cmd_key(arg.chars().next().unwrap_or('a')),
+        "type" => {
+            for c in arg.chars() {
+                key_event(c, objc2_app_kit::NSEventModifierFlags::empty(), 0);
+            }
+        }
         "js" => {
             tabs::with(|t| t.eval(arg));
         }
@@ -131,6 +146,8 @@ fn run(host: &ScriptHost, line: &str) {
             let mtm = objc2::MainThreadMarker::new().unwrap();
             let mut out = String::new();
             for window in objc2_app_kit::NSApp(mtm).windows().iter() {
+                let f = window.frame();
+                out.push_str(&format!("window visible={} key={} frame=({:.0},{:.0} {:.0}x{:.0})\n", window.isVisible(), window.isKeyWindow(), f.origin.x, f.origin.y, f.size.width, f.size.height));
                 if let Some(view) = window.contentView() {
                     describe(&view, 0, &mut out);
                 }
@@ -180,13 +197,13 @@ fn run(host: &ScriptHost, line: &str) {
 }
 
 fn cmd_key(key: char) {
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
-    use objc2_foundation::{NSPoint, NSString};
-    let mtm = objc2::MainThreadMarker::new().unwrap();
-    let app = objc2_app_kit::NSApp(mtm);
-    let Some(window) = app.keyWindow().or_else(|| app.windows().iter().find(|w| w.isVisible())) else { return };
-    // macOS virtual key codes for the keys Kite binds.
+    // macOS virtual key codes for the keys Kite binds and the Edit menu's.
     let code: u16 = match key {
+        'a' => 0,
+        'c' => 8,
+        'v' => 9,
+        'x' => 7,
+        'z' => 6,
         't' => 17,
         'w' => 13,
         'l' => 37,
@@ -195,12 +212,62 @@ fn cmd_key(key: char) {
         ']' => 30,
         _ => 0,
     };
+    key_event(key, objc2_app_kit::NSEventModifierFlags::Command, code);
+}
+
+/// Kite's window: the largest visible one (DevTools and popups are smaller).
+fn main_window(mtm: objc2::MainThreadMarker) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    let area = |w: &objc2_app_kit::NSWindow| (w.frame().size.width * w.frame().size.height) as i64;
+    objc2_app_kit::NSApp(mtm).windows().iter().filter(|w| w.isVisible()).max_by_key(|w| area(w))
+}
+
+fn click(x: f64, y: f64) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::NSPoint;
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let app = objc2_app_kit::NSApp(mtm);
+    let Some(main) = main_window(mtm) else { return };
+    // The point on screen (from the main window's top left), then the frontmost Kite window there (a popup is a
+    // window of its own) and the point in it (window coordinates start at the bottom left).
+    let f = main.frame();
+    let screen = NSPoint::new(f.origin.x + x, f.origin.y + f.size.height - y);
+    let inside = |w: &objc2_app_kit::NSWindow| {
+        let r = w.frame();
+        w.isVisible() && screen.x >= r.origin.x && screen.x < r.origin.x + r.size.width && screen.y >= r.origin.y && screen.y < r.origin.y + r.size.height
+    };
+    let window = app.orderedWindows().iter().find(|w| inside(w)).unwrap_or(main);
+    let r = window.frame();
+    let point = NSPoint::new(screen.x - r.origin.x, screen.y - r.origin.y);
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            point,
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            0,
+            1,
+            1.,
+        );
+        if let Some(event) = event {
+            app.sendEvent(&event);
+        }
+    }
+}
+
+fn key_event(key: char, flags: objc2_app_kit::NSEventModifierFlags, code: u16) {
+    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_foundation::{NSPoint, NSString};
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let app = objc2_app_kit::NSApp(mtm);
+    let Some(window) = app.keyWindow().or_else(|| app.windows().iter().find(|w| w.isVisible())) else { return };
     let text = NSString::from_str(&key.to_string());
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
             kind,
             NSPoint::new(0., 0.),
-            NSEventModifierFlags::Command,
+            flags,
             0.,
             window.windowNumber(),
             None,
@@ -269,16 +336,18 @@ unsafe extern "C" {
 
 fn snapshot(path: &str) {
     let mtm = objc2::MainThreadMarker::new().unwrap();
-    let windows = objc2_app_kit::NSApp(mtm).windows();
-    let Some(window) = windows.iter().find(|w| w.isVisible()) else {
+    let Some(window) = main_window(mtm) else {
         eprintln!("kite debug: no window to snap");
         return;
     };
     let number = window.windowNumber() as u32;
-    // CGRectNull: the window's own bounds. Including window, bounds ignore framing.
-    let null = CGRect { x: f64::INFINITY, y: f64::INFINITY, w: 0., h: 0. };
+    // The window and what is above it in its frame (Kite's popups and menus are windows of their own); CG's
+    // global coordinates start at the top left of the main screen.
+    let f = window.frame();
+    let screen_h = objc2_app_kit::NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
+    let rect = CGRect { x: f.origin.x, y: screen_h - f.origin.y - f.size.height, w: f.size.width, h: f.size.height };
     unsafe {
-        let image = CGWindowListCreateImage(null, 1 << 3, number, 1 << 0);
+        let image = CGWindowListCreateImage(rect, (1 << 1) | (1 << 3), number, 1 << 0);
         if image.is_null() {
             eprintln!("kite debug: window capture failed");
             return;

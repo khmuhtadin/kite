@@ -1,5 +1,6 @@
 --!strict
--- The open chat's timeline (`kite.timeline`), under the header: one line with how many steps it took; open, the
+-- The open chat's timeline (`kite.timeline`), under the header once the title menu opened it: one line with how
+-- many steps it took (a click folds it away); the
 -- tool calls with their time, newest first, and for browser steps a small picture of the page after the step
 -- (resting on it shows it larger).
 local T = require("../../kit/tokens")
@@ -95,8 +96,9 @@ function Timeline.view(): any
 			anime.animate(chevron, { rotate = if o then 90 else 0, duration = M.base, ease = M.ease.out })
 		end
 	end)
+	-- Opened from the title menu; the bar folds it away again.
 	return ui.show(function()
-		return #H.timeline:get() > 0
+		return expanded:get() and #H.timeline:get() > 0
 	end, function()
 		return ui.column {
 			shrink = 0,

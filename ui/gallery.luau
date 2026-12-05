@@ -84,6 +84,14 @@ end
 for _, e in { "settings:computer", "approval:computer", "panel:computer", "activity:computer" } do
 	table.insert(ENTRIES, e)
 end
+-- The agent panel, simpler (fx/panel): the panel at 320, 420 and 520 px wide (the agent working), the title menu
+-- over a long conversation, the loadouts popover, and Settings › Models.
+for _, e in { "panel:320", "panel:420", "panel:520", "panel:history", "panel:loadouts", "settings:models" } do
+	table.insert(ENTRIES, e)
+end
+local Header = require("./features/agent/header")
+local Loadouts = require("./features/agent/loadouts")
+local ModelsPage = require("./features/settings_models")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -145,6 +153,18 @@ ui.effect(function()
 		open:set(false)
 	end
 	Passwords.sheetOpen:set(false)
+	Header.menuOpen:set(false)
+	Loadouts.open:set(false)
+	if e == "settings:models" then
+		ModelsPage.edit(1)
+	else
+		ModelsPage.editing:set(nil)
+	end
+	if e == "panel:history" or e == "panel:loadouts" then
+		ui.after(500, function()
+			(if e == "panel:history" then Header.menuOpen else Loadouts.open):set(true)
+		end)
+	end
 	if e == "page:autofill" then
 		ui.after(500, function()
 			Passwords.sheetOpen:set(true)
@@ -320,7 +340,7 @@ local function stage(e: string): any
 	elseif e == "kit" then
 		return kitPage()
 	end
-	return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), 400) }
+	return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), tonumber(string.match(e, "^panel:(%d+)$")) or 400) }
 end
 
 local function nav(): { any }

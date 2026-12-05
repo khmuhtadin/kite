@@ -241,6 +241,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             mcp_url: format!("{url}?chat={id}"),
             mcp_token: token,
             model: t["model"].as_str().map(String::from),
+            effort: None,
             api_key,
             resume: None,
             plugin_dir: Some(library::plugin_dir()),

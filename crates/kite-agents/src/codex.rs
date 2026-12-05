@@ -222,6 +222,10 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }
+    // Codex calls the top effort "xhigh".
+    if let Some(e) = &cfg.effort {
+        p["config"]["model_reasoning_effort"] = json!(if e == "max" { "xhigh" } else { e.as_str() });
+    }
     // The user's servers: Codex asks before their tools (an approval to Kite).
     for m in cfg.mcp_servers.iter().filter(|m| m.name != "kite") {
         let env: serde_json::Map<String, Value> = m.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
@@ -443,5 +447,15 @@ mod tests {
         let p = thread_params(&SessionConfig { cwd: "/p".into(), full_access: true, ..Default::default() });
         assert_eq!(p["sandbox"], "danger-full-access");
         assert_eq!(p["approvalPolicy"], "untrusted", "approvals still go to Kite");
+    }
+
+    #[test]
+    fn effort_goes_into_the_thread_config() {
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), ..Default::default() });
+        assert!(p["config"]["model_reasoning_effort"].is_null());
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), effort: Some("low".into()), ..Default::default() });
+        assert_eq!(p["config"]["model_reasoning_effort"], "low");
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), effort: Some("max".into()), ..Default::default() });
+        assert_eq!(p["config"]["model_reasoning_effort"], "xhigh");
     }
 }

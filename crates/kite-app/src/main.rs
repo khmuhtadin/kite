@@ -30,6 +30,7 @@ mod errors;
 mod external;
 mod import_more;
 mod library;
+mod loadouts;
 mod mac_app;
 mod main_thread;
 mod mcp_host;

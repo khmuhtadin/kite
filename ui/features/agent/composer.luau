@@ -1,13 +1,13 @@
 --!strict
--- The composer: a multiline field (Enter sends, Shift+Enter breaks the line) that grows to eight lines. Sent while the
--- agent works, a message steers the running turn. Under it: the project folder chip, the profile (with more than
--- one), the model, the red Full Access
--- pill while that mode is on; take over (while it works), the mic (hold to dictate, the words appear live), and send,
--- which turns into stop while the agent works and nothing is typed. While you've taken over, a banner stands in
--- for it: hand back, with what you did.
--- Over the field, what goes with the message: the active tab (its readable text, url and selection; × leaves it
--- out of this message) and what `@` added (tabs, history, memory, files of the chat's folder). Typing `@` opens the
--- picker. The draft is kept per tab while Kite runs.
+-- The composer, as in Aside and Ask: a multiline field (Enter sends, Shift+Enter breaks the line) that grows to
+-- eight lines. Sent while the agent works, a message steers the running turn (⌥Enter queues it instead). Over the
+-- field, what goes with the message: the active tab (its readable text, url and selection; × leaves it out of this
+-- message) and what `@` added (tabs, history, memory, files of the chat's folder); typing `@` opens the picker. Under
+-- it: + (add context, the project folder, remember this chat, and while it works queue and take over), the
+-- confirmation toggle (red: this chat skips every approval), the model pill (loadouts and reasoning), the mic
+-- (click to dictate and click again, or hold to talk: the words go into the field as they come) and send, which turns
+-- into stop while the agent works and nothing is typed. The chat browses in the profile of its tab (no picker here).
+-- While you've taken over, a banner stands in for it: hand back, with what you did. The draft is kept per tab.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -16,7 +16,7 @@ local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
 local Page = require("./pagecard")
-local Profiles = require("../profiles")
+local Loadouts = require("./loadouts")
 local Pages = require("../pages")
 local Tabtools = require("../tabtools")
 
@@ -170,161 +170,6 @@ local function basename(path: string): string
 	return string.match(path, "([^/]+)/*$") or path
 end
 
-local function folderChip(): any
-	return B.pressable(Tip.add({
-		press_scale = 0.97,
-		h = 26,
-		pl = 7,
-		pr = 9,
-		gap = 5,
-		shrink = 1,
-		min_w = 0,
-		rounded = T.radius.pill,
-		bg = C.raised,
-		color = C.text_secondary,
-		text_size = T.type.small.size,
-		hover = { bg = C.selected, color = C.text },
-		role = "button",
-		on_click = function()
-			H.act("pick_folder")
-		end,
-		ui.div { color = C.accent_text, Icons.icon("folder", 13) },
-		ui.text {
-			function()
-				local chat = H.chat:get()
-				return basename(if chat then chat.cwd else "~/Kite")
-			end,
-			truncate = true,
-			min_w = 0,
-			max_w = 110,
-		},
-	}, "Project folder: the agent reads and writes here"))
-end
-
--- The open chat's model: the agent's default or one it lists (`models`). Hidden for agents that list none.
-local function modelPicker(): any
-	local open = ui.state("model_picker_open", false)
-	local function models(): { string }
-		local chat = H.chat:get()
-		local a = H.agent(if chat then chat.agent else nil)
-		return if a and a.models then a.models else {}
-	end
-	return ui.show(function()
-		return #models() > 0
-	end, function()
-		return Menu.menu {
-			open = open,
-			label = "Model",
-			w = 240,
-			anchor = B.pressable(Tip.add({
-				h = 26,
-				pl = 8,
-				pr = 5,
-				gap = 3,
-				shrink = 0,
-				rounded = T.radius.pill,
-				color = C.text_muted,
-				hover = { bg = C.raised, color = C.text_secondary },
-				role = "button",
-				on_click = function()
-					open:set(not open:peek())
-				end,
-				ui.text {
-					function()
-						local chat = H.chat:get()
-						return if chat and chat.model then chat.model else "Default model"
-					end,
-					text_size = T.type.small.size,
-					truncate = true,
-					max_w = 100,
-				},
-				Icons.icon("chevron_down", 12),
-			}, "Model for this chat")),
-			build = function()
-				local chat = H.chat:peek()
-				local current = if chat then chat.model else nil
-				local items = { Menu.header("MODEL") }
-				table.insert(items, Menu.item {
-					label = "Default",
-					checked = current == nil,
-					on_click = function()
-						H.act("set_model", nil)
-					end,
-				})
-				for _, m in models() do
-					table.insert(items, Menu.item {
-						label = m,
-						checked = current == m,
-						on_click = function()
-							H.act("set_model", m)
-						end,
-					})
-				end
-				return ui.column(items)
-			end,
-		}
-	end)
-end
-
--- Full Access is on: every agent action runs unasked. Red, and it stays while the mode does.
-local function fullAccessPill(): any
-	return ui.show(function()
-		return H.permission_mode:get() == "full"
-	end, function()
-		return B.pressable(Tip.add({
-			press_scale = 1,
-			h = 22,
-			pl = 6,
-			pr = 8,
-			gap = 4,
-			shrink = 0,
-			rounded = T.radius.pill,
-			bg = C.danger_wash,
-			border = 1,
-			border_color = C.danger_line,
-			color = C.danger_text,
-			text_size = 11.5,
-			weight = 600,
-			role = "button",
-			on_click = function()
-				Composer.openSettings("permissions")
-			end,
-			Icons.icon("bolt", 12),
-			ui.text { "Full Access" },
-		}, "Agents act without asking. Turn off in Settings › Permissions"))
-	end)
-end
-
--- Whether this chat is remembered: a quiet button, gold once it is not. Hidden while memory is off.
-local function memoryToggle(): any
-	local forgetful = ui.computed(function()
-		local chat = H.chat:get() :: any
-		return chat ~= nil and chat.remember == false
-	end)
-	return ui.show(function()
-		return H.chat:get() ~= nil and H.memory:get().enabled
-	end, function()
-		return B.pressable(Tip.add({
-			w = 26,
-			h = 26,
-			shrink = 0,
-			justify = "center",
-			rounded = T.radius.pill,
-			color = ui.tween(forgetful, { from = C.text_muted, to = C.warning, duration = M.fast }),
-			bg = ui.tween(forgetful, { from = C.clear, to = C.warning_wash, duration = M.fast }),
-			hover = { bg = C.raised },
-			role = "switch",
-			checked = function()
-				return not forgetful:get()
-			end,
-			on_click = function()
-				H.act("set_chat_memory", forgetful:peek())
-			end,
-			Icons.icon("brain", 14),
-		}, "Remember this chat (gold: nothing said here goes into memory)"))
-	end)
-end
-
 local function round(props: { [string]: any }, tip: string, keys: string?): any
 	props.w = props.w or 32
 	props.h = props.h or 32
@@ -333,6 +178,117 @@ local function round(props: { [string]: any }, tip: string, keys: string?): any
 	props.role = "button"
 	props.shrink = 0
 	return B.pressable(Tip.add(props, tip, keys))
+end
+
+-- The folder's last part, "~" for home.
+local function basename(path: string): string
+	return string.match(path, "([^/]+)/*$") or path
+end
+
+-- + : what else goes with the message, and this chat's options.
+local function plusMenu(): any
+	local open = ui.state("composer_plus_open", false)
+	return Menu.menu {
+		open = open,
+		label = "Add",
+		w = 270,
+		placement = { side = "top", align = "start", offset = 8 },
+		anchor = round({
+			w = 28,
+			h = 28,
+			color = C.text_secondary,
+			bg = C.raised,
+			hover = { bg = C.selected, color = C.text },
+			on_click = function()
+				open:set(not open:peek())
+			end,
+			Icons.icon("plus", 15),
+		}, "Add context and options"),
+		build = function()
+			local chat = H.chat:peek() :: any
+			local items = {
+				Menu.item { label = "Tabs, history, memory, files", icon = "at", shortcut = "@", on_click = function()
+					local text = draft:peek()
+					draft:set(if text == "" or string.match(text, "%s$") then text .. "@" else text .. " @")
+					Composer.focus()
+				end },
+				Menu.item {
+					label = "Project folder",
+					icon = "folder",
+					detail = basename(if chat then chat.cwd else "~/Kite"),
+					on_click = function()
+						H.act("pick_folder")
+					end,
+				},
+			}
+			if chat and H.memory:peek().enabled then
+				table.insert(items, Menu.item {
+					label = "Remember this chat",
+					icon = "brain",
+					checked = chat.remember ~= false,
+					on_click = function()
+						H.act("set_chat_memory", chat.remember == false)
+					end,
+				})
+			end
+			if busy() then
+				table.insert(items, Menu.separator())
+				table.insert(items, Menu.item { label = "Queue the message", icon = "clock", shortcut = "⌥↵", on_click = queue })
+				table.insert(items, Menu.item { label = "Take over the browser", icon = "hand", on_click = function()
+					H.act("take_over")
+				end })
+			end
+			return ui.column(items)
+		end,
+	}
+end
+
+-- Confirmations: off (the shield) asks before risky actions as Settings › Permissions says; on (red, the bolt) this
+-- chat's agent acts without asking. In the global Full Access mode it stays red and leads to Settings.
+local function confirmToggle(): any
+	local skip = ui.computed(function()
+		local chat = H.chat:get() :: any
+		return H.permission_mode:get() == "full" or (chat ~= nil and chat.chat_full_access == true)
+	end)
+	return B.pressable {
+		press_scale = 0.94,
+		w = 28,
+		h = 28,
+		shrink = 0,
+		justify = "center",
+		rounded = T.radius.pill,
+		border = 1,
+		border_color = ui.tween(skip, { from = C.clear, to = C.danger_line, duration = M.fast }),
+		bg = ui.tween(skip, { from = C.clear, to = C.danger_wash, duration = M.fast }),
+		color = ui.tween(skip, { from = C.text_muted, to = C.danger_text, duration = M.fast }),
+		hover = { bg = C.raised },
+		role = "switch",
+		label = "Skip confirmations in this chat",
+		checked = skip,
+		tooltip = Tip.card((function()
+			if H.permission_mode:get() == "full" then
+				return "Full Access is on in every chat (Settings › Permissions)"
+			end
+			return if skip:get() then "Full Access here: nothing is asked" else "Asks before risky actions"
+		end) :: any),
+		tooltip_delay = M.tooltip_delay,
+		on_click = function()
+			if H.permission_mode:peek() == "full" then
+				Composer.openSettings("permissions")
+			elseif H.chat:peek() then
+				H.act("set_chat_full_access", not skip:peek())
+			end
+		end,
+		ui.presence(function()
+			return if skip:get() then "bolt" else "shield"
+		end, function(icon: string)
+			return Icons.icon(icon, 14)
+		end, {
+			mode = "wait",
+			enter = { opacity = { 0, 1 }, scale = { 0.8, 1 }, duration = M.base, ease = M.ease.out },
+			exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+		}),
+	}
 end
 
 local function sendButton(): any
@@ -357,20 +313,49 @@ local function stopButton(): any
 	}, "Stop", "⌘.")
 end
 
-local dictated = false -- the last final text is already in the draft
+-- The draft as it was when dictation started (nil: not dictating): the words so far go after it.
+local dictationBase: string? = nil
 
--- Push to talk: hold to dictate (on-device); the words go into the draft when released.
+local function join(base: string, words: string): string
+	return if base == "" or string.match(base, "%s$") then base .. words else base .. " " .. words
+end
+
+-- The mic: a click starts dictating and the next click stops; held down, it stops when let go. macOS asks for
+-- Speech Recognition and the Microphone the first time. The words go into the field as they come.
 local function micButton(listening: any): any
 	ui.effect(function()
-		local d = H.dictation:get()
+		local d = H.dictation:get() :: any
+		-- Dictation started elsewhere (the new tab page) is not ours.
+		if d.target ~= nil and d.target ~= "composer" then
+			dictationBase = nil
+			return
+		end
 		if d.state == "listening" then
-			dictated = false
-		elseif d.final and d.text ~= "" and not dictated then
-			dictated = true
-			local text = draft:peek()
-			draft:set(if text == "" or string.match(text, "%s$") then text .. d.text else text .. " " .. d.text)
+			if dictationBase == nil then
+				dictationBase = draft:peek()
+			end
+			if d.text ~= "" then
+				draft:set(join(dictationBase :: string, d.text))
+			end
+		elseif d.final and dictationBase ~= nil then
+			if d.text ~= "" then
+				draft:set(join(dictationBase, d.text))
+			end
+			dictationBase = nil
+		else
+			dictationBase = nil
+		end
+		-- An error stays a few seconds, then the strip goes.
+		if d.state == "error" then
+			ui.after(5000, function()
+				if H.dictation:peek().state == "error" then
+					H.act("dictation_stop")
+				end
+			end)
 		end
 	end)
+	local pressedAt = 0
+	local wasListening = false
 	return round({
 		w = 30,
 		h = 30,
@@ -379,13 +364,20 @@ local function micButton(listening: any): any
 		hover = { bg = C.raised },
 		label = "Dictate",
 		on_press = function()
-			H.act("dictation_start")
+			pressedAt = ui.now()
+			wasListening = H.dictation:peek().state == "listening"
+			if not wasListening then
+				H.act("dictation_start", { target = "composer" })
+			end
 		end,
 		on_release = function()
-			H.act("dictation_stop")
+			-- A second click, or let go after holding it: stop.
+			if wasListening or ui.now() - pressedAt > 400 then
+				H.act("dictation_stop")
+			end
 		end,
 		Icons.icon("mic", 15),
-	}, "Hold to dictate")
+	}, "Dictate: click, or hold to talk")
 end
 
 -- While listening: a pulsing dot and the words so far, over the field.
@@ -414,15 +406,14 @@ local function listeningStrip(): any
 				if d.state == "error" then
 					return d.error or "Dictation failed"
 				end
-				return if d.text == "" then "Listening…" else d.text
+				return "Listening… click the mic to stop"
 			end,
 			grow = 1,
 			wrap = true,
 			line_height = LINE,
-			italic = true,
+			text_size = T.type.small.size,
 			color = function()
-				local d = H.dictation:get()
-				return if d.state == "error" then C.danger_text elseif d.text == "" then C.text_muted else C.text_secondary
+				return if H.dictation:get().state == "error" then C.danger_text else C.text_muted
 			end,
 		},
 	}
@@ -599,8 +590,8 @@ end
 local function composer(): any
 	local focused = ui.state("composer_focused", false)
 	local listening = ui.computed(function()
-		local s = H.dictation:get().state
-		return s == "listening" or s == "error"
+		local d = H.dictation:get() :: any
+		return (d.state == "listening" or d.state == "error") and (d.target == nil or d.target == "composer")
 	end)
 	-- One draft per tab: switching tabs puts the draft away and brings back the new tab's.
 	ui.effect(function()
@@ -727,51 +718,12 @@ local function composer(): any
 			items = "center",
 			gap = 4,
 			ml = -4,
+			mr = -3,
 			min_w = 0,
-			folderChip(),
-			Profiles.picker {
-				open = ui.state("profile_picker_open", false),
-				current = function()
-					local chat = H.chat:get() :: any
-					return if chat and chat.profile then chat.profile else "default"
-				end,
-				pick = function(id: string)
-					H.act("set_chat_profile", id)
-				end,
-				tooltip = "Profile: whose sign-ins the agent browses with",
-			},
-			modelPicker(),
-			memoryToggle(),
-			fullAccessPill(),
-			ui.div { grow = 1 },
-			ui.show(function()
-				return H.status() == "working"
-			end, function()
-				return ui.row {
-					gap = 2,
-					items = "center",
-					shrink = 0,
-					ui.text { "↵ steers", text_size = 11.5, color = C.text_faint, pr = 4 },
-					round({
-						w = 30,
-						h = 30,
-						color = C.text_secondary,
-						hover = { bg = C.raised, color = C.text },
-						on_click = queue,
-						Icons.icon("clock", 15),
-					}, "Queue: run after this turn", "⌥↵"),
-					round({
-						w = 30,
-						h = 30,
-						color = C.text_secondary,
-						hover = { bg = C.raised, color = C.text },
-						on_click = function()
-							H.act("take_over")
-						end,
-						Icons.icon("hand", 15),
-					}, "Take over the browser"),
-				}
-			end),
+			plusMenu(),
+			confirmToggle(),
+			ui.div { grow = 1, min_w = 4 },
+			Loadouts.pill(),
 			micButton(listening),
 			ui.div {
 				w = 32,

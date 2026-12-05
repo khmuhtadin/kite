@@ -1,6 +1,6 @@
 --!strict
--- The agent side panel at the window's right (⌘E): header, transcript, the pending approval, and the composer. Its
--- left edge drags to resize it (kept across launches).
+-- The agent side panel at the window's right (⌘E): header, transcript (with the history lines at its left edge), the
+-- pending approval, and the composer. Its left edge drags to resize it (kept across launches, 320–660 px).
 local T = require("../kit/tokens")
 local Resize = require("../kit/resize")
 local H = require("../host")
@@ -8,7 +8,8 @@ local Header = require("@self/header")
 local Messages = require("@self/messages")
 local Approval = require("@self/approval")
 local Composer = require("@self/composer")
-local Running = require("@self/running")
+local History = require("@self/history")
+local Loadouts = require("@self/loadouts")
 local Subagents = require("@self/subagents")
 local Origin = require("@self/origin")
 local Timeline = require("@self/timeline")
@@ -23,6 +24,7 @@ local Panel = {}
 Panel.width = ui.persist("panel_width", S.panel)
 Header.openSettings = Settings.show
 Composer.openSettings = Settings.show
+Loadouts.openSettings = Settings.show
 
 function Panel.commands()
 	ui.command { id = "toggle_panel", title = "Toggle Agent Panel", menu = "View", key = "cmd+e", reserved = true, run = function()
@@ -47,6 +49,7 @@ function Panel.commands()
 	ui.command { id = "settings", title = "Settings…", menu = "App", key = "cmd+,", run = function()
 		Settings.show()
 	end }
+	Loadouts.commands()
 end
 
 function Panel.content(): any
@@ -55,7 +58,6 @@ function Panel.content(): any
 		h_full = true,
 		min_w = 0,
 		Header.view(),
-		Running.view(),
 		ui.show(function()
 			return Projects.page:get() ~= 0
 		end, Projects.view, function()
@@ -65,7 +67,7 @@ function Panel.content(): any
 				Origin.view(),
 				Subagents.view(),
 				Timeline.view(),
-				Messages.view(),
+				ui.column { grow = 1, min_h = 0, relative = true, Messages.view(), History.rail() },
 				Page.summary(),
 				Computer.panel(),
 				Approval.view(),

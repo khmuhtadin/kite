@@ -92,6 +92,9 @@ local PATHS = {
 	sparkle = svg('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>'),
 	pointer = svg('<path d="M5 3.5l6.2 16 2.2-6.6 6.6-2.2z"/>'),
 	monitor = svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/>'),
+	expand = svg('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
+	arrow_down = svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>'),
+	at = svg('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9"/>'),
 }
 
 local M = {}

@@ -21,7 +21,8 @@ end
 
 local function send()
 	local text = draft:peek()
-	if string.match(text, "^%s*$") or busy() then
+	-- While the agent works the message steers it; only a pending approval holds it back.
+	if string.match(text, "^%s*$") or H.status() == "waiting" then
 		return
 	end
 	H.act("send_message", text)

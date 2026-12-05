@@ -8,18 +8,18 @@ local Header = require("@self/header")
 local Messages = require("@self/messages")
 local Approval = require("@self/approval")
 local Composer = require("@self/composer")
+local Running = require("@self/running")
+local Subagents = require("@self/subagents")
+local Projects = require("@self/projects")
+local Page = require("@self/pagecard")
 local Settings = require("./settings")
 
 local S, M = T.size, T.motion
 local Panel = {}
 
 Panel.width = ui.persist("panel_width", S.panel)
-Header.openSettings = function(page: string?)
-	if page then
-		Settings.page:set(page)
-	end
-	Settings.open:set(true)
-end
+Header.openSettings = Settings.show
+Composer.openSettings = Settings.show
 
 function Panel.commands()
 	ui.command { id = "toggle_panel", title = "Toggle Agent Panel", menu = "View", key = "cmd+e", reserved = true, run = function()
@@ -42,7 +42,7 @@ function Panel.commands()
 		H.act("summarize_page")
 	end }
 	ui.command { id = "settings", title = "Settings…", menu = "App", key = "cmd+,", run = function()
-		Settings.open:set(true)
+		Settings.show()
 	end }
 end
 
@@ -50,10 +50,23 @@ function Panel.content(): any
 	return ui.column {
 		grow = 1,
 		h_full = true,
+		min_w = 0,
 		Header.view(),
-		Messages.view(),
-		Approval.view(),
-		Composer.view(),
+		Running.view(),
+		ui.show(function()
+			return Projects.page:get() ~= 0
+		end, Projects.view, function()
+			return ui.column {
+				grow = 1,
+				min_h = 0,
+				Subagents.view(),
+				Messages.view(),
+				Page.summary(),
+				Approval.view(),
+				Composer.view(),
+			}
+		end),
+		Projects.dialog(),
 	}
 end
 

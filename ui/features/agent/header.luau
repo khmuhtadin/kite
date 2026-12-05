@@ -1,7 +1,7 @@
 --!strict
 -- The panel's header, level with the traffic lights: the status orb, the agent picker (which agents are installed and
--- signed in), the red Full Access pill while that mode is on, and the chats list (new chat is there and ⌘⇧E),
--- settings and close.
+-- signed in), the project picker, and the chats list (new chat is there and ⌘⇧E; a gold count of approvals waiting
+-- anywhere), settings and close.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -11,6 +11,8 @@ local Popover = require("../../kit/popover")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
+local Projects = require("./projects")
+local Running = require("./running")
 
 local C, S, M = T.color, T.size, T.motion
 local Header = {}
@@ -104,99 +106,6 @@ local function agentPicker(): any
 	}
 end
 
--- Full Access is on: every agent action runs unasked. Red, and it stays while the mode does.
-local function fullAccessPill(): any
-	return ui.show(function()
-		return H.permission_mode:get() == "full"
-	end, function()
-		return B.pressable(Tip.add({
-			press_scale = 1,
-			h = 22,
-			pl = 6,
-			pr = 8,
-			gap = 4,
-			shrink = 0,
-			rounded = T.radius.pill,
-			bg = C.danger_wash,
-			border = 1,
-			border_color = C.danger_line,
-			color = C.danger_text,
-			text_size = 11.5,
-			weight = 600,
-			role = "button",
-			on_click = function()
-				Header.openSettings("permissions")
-			end,
-			Icons.icon("bolt", 12),
-			ui.text { "Full Access" },
-		}, "Agents act without asking. Turn off in Settings › Permissions"))
-	end)
-end
-
--- The open chat's model: the agent's default or one it lists (`models`). Hidden for agents that list none.
-local function modelPicker(): any
-	local open = ui.state("model_picker_open", false)
-	local function models(): { string }
-		local a = H.agent(currentAgent())
-		return if a and a.models then a.models else {}
-	end
-	return ui.show(function()
-		return #models() > 0
-	end, function()
-		return Menu.menu {
-			open = open,
-			label = "Model",
-			w = 240,
-			anchor = B.pressable(Tip.add({
-				h = 26,
-				pl = 6,
-				pr = 4,
-				gap = 2,
-				rounded = T.radius.sm,
-				color = C.text_muted,
-				hover = { bg = C.raised, color = C.text_secondary },
-				role = "button",
-				on_click = function()
-					open:set(not open:peek())
-				end,
-				ui.text {
-					function()
-						local chat = H.chat:get()
-						return if chat and chat.model then chat.model else "Default"
-					end,
-					text_size = T.type.small.size,
-					truncate = true,
-					shrink = 0,
-					max_w = 96,
-				},
-				Icons.icon("chevron_down", 12),
-			}, "Model for this chat")),
-			build = function()
-				local chat = H.chat:peek()
-				local current = if chat then chat.model else nil
-				local items = { Menu.header("MODEL") }
-				table.insert(items, Menu.item {
-					label = "Default",
-					checked = current == nil,
-					on_click = function()
-						H.act("set_model", nil)
-					end,
-				})
-				for _, m in models() do
-					table.insert(items, Menu.item {
-						label = m,
-						checked = current == m,
-						on_click = function()
-							H.act("set_model", m)
-						end,
-					})
-				end
-				return ui.column(items)
-			end,
-		}
-	end)
-end
-
 local function ago(t: number): string
 	local d = os.time() - t
 	if d < 60 then
@@ -207,6 +116,29 @@ local function ago(t: number): string
 		return math.floor(d / 3600) .. "h"
 	end
 	return math.floor(d / 86400) .. "d"
+end
+
+-- "Claude Code · Lisbon trip · subagent".
+local function subtitle(c: any, a: any?): string
+	local parts = { Names.name(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }) }
+	local p = H.project(c.project)
+	if p then
+		table.insert(parts, p.name)
+	end
+	if c.parent then
+		table.insert(parts, "subagent")
+	end
+	return table.concat(parts, "  ·  ")
+end
+
+-- A running chat's orb status ("working", or "waiting" for an approval), else nil.
+local function runningStatus(id: number): string?
+	for _, r in H.running:peek() do
+		if r.chat == id then
+			return if r.pending_approval then "waiting" else r.status
+		end
+	end
+	return nil
 end
 
 local function chatsList(): any
@@ -249,9 +181,11 @@ local function chatsList(): any
 						min_w = 0,
 						gap = 3,
 						ui.text { c.title, truncate = true, weight = 500 },
-						ui.text { Names.name(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }), color = C.text_muted, text_size = T.type.small.size },
+						ui.text { subtitle(c, a), color = C.text_muted, text_size = T.type.small.size, truncate = true },
 					},
-					ui.text { ago(c.updated), color = C.text_faint, text_size = T.type.small.size, font = T.font.mono },
+					if runningStatus(c.id)
+						then Orb { status = runningStatus(c.id) :: string, size = 14 }
+						else ui.text { ago(c.updated), color = C.text_faint, text_size = T.type.small.size, font = T.font.mono },
 				})
 			end
 			return ui.column {
@@ -297,10 +231,10 @@ function Header.view(): any
 		pr = 8,
 		gap = 2,
 		agentPicker(),
-		modelPicker(),
-		ui.div { grow = 1 },
-		fullAccessPill(),
-		chatsList(),
+		ui.div { w = 1, h = 16, mx = 4, bg = C.line_subtle, shrink = 0 },
+		Projects.picker(),
+		ui.div { grow = 1, min_w = 4 },
+		ui.div { relative = true, chatsList(), Running.badge() },
 		B.icon { icon = "gear", tooltip = "Settings", keys = "⌘,", on_click = function()
 			Header.openSettings()
 		end },

@@ -23,3 +23,15 @@ pub fn run(f: impl FnOnce() + Send + 'static) {
     let job: Box<Job> = Box::new(Box::new(f));
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(job) as *mut c_void, deliver) };
 }
+
+extern "C" fn deliver_now(context: *mut c_void) {
+    let job = unsafe { Box::from_raw(context as *mut Job) };
+    job();
+}
+
+/// Straight from the main dispatch queue, which also runs while a modal panel
+/// is up (zgx's loop doesn't). Only for code that doesn't touch zgx.
+pub fn run_in_modal(f: impl FnOnce() + Send + 'static) {
+    let job: Box<Job> = Box::new(Box::new(f));
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(job) as *mut c_void, deliver_now) };
+}

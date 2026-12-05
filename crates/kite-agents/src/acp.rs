@@ -219,7 +219,7 @@ pub fn parse_update(u: &Value) -> Vec<Event> {
     match u["sessionUpdate"].as_str().unwrap_or("") {
         "agent_message_chunk" => vec![Event::Text(text(u))],
         "agent_thought_chunk" => vec![Event::Thinking(text(u))],
-        "tool_call" => vec![Event::ToolCall { id: str_of(&u["toolCallId"]), name: str_of(&u["title"]), input: u["rawInput"].clone() }],
+        "tool_call" => vec![Event::ToolCall { id: str_of(&u["toolCallId"]), name: str_of(&u["title"]), input: u["rawInput"].clone(), parent: None }],
         "tool_call_update" => {
             let status = u["status"].as_str().unwrap_or("");
             if status != "completed" && status != "failed" {
@@ -385,7 +385,7 @@ mod tests {
         let e = upd(r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"think"}}"#);
         assert!(matches!(&e[..], [Event::Thinking(t)] if t == "think"));
         let e = upd(r#"{"sessionUpdate":"tool_call","toolCallId":"call_1","title":"Write hello.txt","kind":"edit","status":"pending","rawInput":{"path":"hello.txt"}}"#);
-        assert!(matches!(&e[..], [Event::ToolCall { id, name, input }] if id == "call_1" && name == "Write hello.txt" && input["path"] == "hello.txt"));
+        assert!(matches!(&e[..], [Event::ToolCall { id, name, input, .. }] if id == "call_1" && name == "Write hello.txt" && input["path"] == "hello.txt"));
         assert!(upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"in_progress"}"#).is_empty());
         let e = upd(r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}"#);
         assert!(matches!(&e[..], [Event::ToolResult { output, is_error: false, .. }] if output == "done"));

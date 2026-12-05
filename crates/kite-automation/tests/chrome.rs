@@ -214,3 +214,23 @@ fn selection_popup_calls_its_binding() {
     page.navigate(&fixture("article.html")).unwrap();
     page.install_selection_popup().unwrap();
 }
+
+#[test]
+fn capture_skips_pages_with_a_password_field_in_use() {
+    let Some((_chrome, cdp)) = setup("login.html") else { return };
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Welcome back".into()), ..Default::default() }).unwrap();
+    let r = page.capture().unwrap().expect("an empty, unfocused password field: captured");
+    assert_eq!(r.title, "Sign in to Example Bank");
+    assert!(r.text.contains("Sign in to see your accounts."), "{}", r.text);
+    // Filled (typed, or by a password manager): nothing is read.
+    page.eval("document.getElementById('pw').value = 'hunter2'").unwrap();
+    assert!(page.capture().unwrap().is_none());
+    // Empty but focused: still nothing.
+    page.eval("const pw = document.getElementById('pw'); pw.value = ''; pw.focus()").unwrap();
+    assert!(page.capture().unwrap().is_none());
+    // Focus elsewhere, field empty: captured again, and never with a field's value.
+    page.eval("document.getElementById('note').focus(); document.getElementById('user').value = 'ana'").unwrap();
+    let r = page.capture().unwrap().expect("captured");
+    assert!(!r.text.contains("hunter2") && !r.text.contains("ana"), "{}", r.text);
+}

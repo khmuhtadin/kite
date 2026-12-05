@@ -77,6 +77,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
         return;
     }
     crate::selection::page_loaded(tab);
+    crate::awareness::page_loaded(tab);
     let url = CefString::from(&frame.url()).to_string();
     let mut js = String::new();
     if let Some(css) = crate::adblock::cosmetic_css(&url) {

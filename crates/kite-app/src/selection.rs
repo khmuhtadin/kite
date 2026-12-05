@@ -43,10 +43,11 @@ pub fn run(kind: &str, text: &str) {
     if !ai::enabled() || text.is_empty() || !matches!(kind, "summarize" | "translate") {
         return;
     }
-    let Some(agent) = agent_runner::cheapest_agent() else {
+    let agents = agent_runner::one_shot_agents();
+    if agents.is_empty() {
         agent_runner::notice(json!({"text": "No agent to answer with", "kind": "error"}));
         return;
-    };
+    }
     let lang = language();
     let (ask, task) = if kind == "summarize" {
         ("Summarize".to_string(), "Summarize the selected text below in a few short bullet points.".to_string())
@@ -62,7 +63,7 @@ pub fn run(kind: &str, text: &str) {
     let chip = json!({"kind": "selection", "title": "Selected text"});
     let Some(chat) = agent_runner::local_chat(&format!("{ask}: {}", text.lines().next().unwrap_or("")), shown, chip) else { return };
     std::thread::spawn(move || {
-        let reply = page_summary::one_shot(agent, &prompt);
+        let reply = page_summary::one_shot_any(&agents, &prompt).map(|(reply, by)| reply + &page_summary::answered_by(&agents, &by));
         main_thread::run(move || agent_runner::local_reply(chat, reply));
     });
 }

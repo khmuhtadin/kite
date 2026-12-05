@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Task {
     pub task: String,
-    /// Agent id (claude-code, codex, acp:<name>, openai:<provider>). None: Claude Code.
+    /// Agent id (claude-code, codex, acp:<name>, openai:<provider>). None: the cheapest installed one.
     pub agent: Option<String>,
     pub model: Option<String>,
     /// The Kite profile (cookies and sign-ins) the agent browses in.
@@ -52,6 +52,11 @@ pub trait Tasks: Send + Sync {
     /// A message that runs as its own turn after the running one (no turn running: now).
     fn queue(&self, id: i64, message: &str) -> anyhow::Result<()>;
     fn stop(&self, id: i64) -> anyhow::Result<()>;
+    /// Another installed, signed-in agent than `after`, for a task that failed with it (session_status's
+    /// `next_agent`; `kite "task"` without --agent tries it once).
+    fn next_agent(&self, _after: &str) -> Option<String> {
+        None
+    }
     /// The user lets the CLI ask for Full Access (asked before the user is, so a refused task asks nothing).
     fn full_access_allowed(&self) -> bool {
         true
@@ -82,13 +87,13 @@ pub(crate) fn list() -> Vec<Value> {
         tool("run_task", "Hand a whole task to Kite: it starts a new chat run by one of the user's agents, which browses with the user's sign-ins and works in a folder. Returns the session id at once; follow it with session_status. The user sees the chat in Kite (labelled with your name) and answers its approvals there. Write the task self-contained: that agent does not see this conversation.",
             json!({
                 "task": {"type": "string", "description": "What to do and what to report back."},
-                "agent": {"type": "string", "description": "claude-code, codex, acp:<name> or openai:<provider>. Default: claude-code."},
+                "agent": {"type": "string", "description": "claude-code, codex, acp:<name> or openai:<provider>. Default: the cheapest installed one (claude-code when installed)."},
                 "model": {"type": "string", "description": "Model for that agent. Default: its default."},
                 "profile": {"type": "string", "description": "Kite profile id whose sign-ins to browse with. Default: default."},
                 "cwd": {"type": "string", "description": "Absolute folder to work in. Default: Kite's folder (~/Kite)."},
                 "title": {"type": "string", "description": "The chat's title. Default: the task's first line."}
             }), &["task"], false),
-        tool("session_status", "How a session started with run_task is doing: status (working, waiting: an approval waits in Kite, done, error, stopped), the last step, the steps since `since`, and the final answer when it is done.",
+        tool("session_status", "How a session started with run_task is doing: status (working, waiting: an approval waits in Kite, done, error, stopped), the last step, the steps since `since`, the final answer when it is done, and after an error `next_agent`: another agent you could run the task with.",
             json!({"id": id, "since": {"type": "integer", "description": "`next` from your last session_status, to get only new steps."}}), &["id"], true),
         tool("session_steer", "Send a session a correction: it reaches the agent in its running turn (or starts a new turn when none runs).", json!({"id": id, "message": message}), &["id", "message"], false),
         tool("session_queue", "Send a session a follow-up that runs as its own turn after the running one.", json!({"id": id, "message": message}), &["id", "message"], false),
@@ -183,7 +188,14 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
                 let id = tasks.run(t)?;
                 json!({"id": id, "status": "working"})
             }
-            "session_status" => report(&tasks.session(id()?)?, args["since"].as_u64().unwrap_or(0) as usize),
+            "session_status" => {
+                let s = tasks.session(id()?)?;
+                let mut v = report(&s, args["since"].as_u64().unwrap_or(0) as usize);
+                if v["status"] == "error" {
+                    v["next_agent"] = json!(tasks.next_agent(&s.agent));
+                }
+                v
+            }
             "session_steer" => {
                 tasks.steer(id()?, s(args, "message")?)?;
                 json!({"id": id()?, "sent": true})

@@ -140,7 +140,10 @@ fn tick() {
     if !ai::enabled() || BUSY.load(Ordering::Relaxed) {
         return;
     }
-    let Some(agent) = agent_runner::cheapest_agent() else { return };
+    let agents = agent_runner::one_shot_agents();
+    if agents.is_empty() {
+        return;
+    }
     let now = Instant::now();
     let Some(chat) = due(|d| d.iter().find(|(_, at)| **at <= now).map(|(chat, _)| *chat)) else { return };
     due(|d| d.remove(&chat));
@@ -148,7 +151,12 @@ fn tick() {
     std::thread::spawn(move || {
         let dir = dir();
         if let Some(Some((prompt, upto))) = store_glue::with(|s| s.memory_distill_prompt(&dir, chat, &local_date(self::now()))) {
-            match page_summary::one_shot(agent, &prompt) {
+            match page_summary::one_shot_any(&agents, &prompt).map(|(reply, by)| {
+                if let Some(by) = by {
+                    eprintln!("kite: memory: chat {chat} distilled by {by}");
+                }
+                reply
+            }) {
                 // Switched off or told not to remember while the model worked: the reply is dropped.
                 Ok(_) if !enabled() || !remembers(chat) => {
                     store_glue::with(|s| s.memory_mark_distilled(chat));

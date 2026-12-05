@@ -1,8 +1,7 @@
 //! The actions for spaces, pins, folders, the archive, split view, peek, the
 //! ⌃Tab switcher and tidy_tabs (ui/host/contract.luau). The tab model
 //! (tab_model.rs) decides; tabs.rs shows.
-use crate::{agent_runner, main_thread, providers, tabs};
-use kite_agents::AgentKind;
+use crate::{agent_runner, main_thread, tabs};
 use serde_json::{json, Value as Json};
 use zgx_script::ScriptHost;
 
@@ -179,7 +178,7 @@ pub fn invoke(name: &str, a: &Json) {
 
 // --- tidy_tabs ---
 
-/// Ask the default agent to group the current space's loose tabs; the
+/// Ask the cheapest agent (the next one when it fails) to group the current space's loose tabs; the
 /// answer becomes tab groups (`kite.tidying` while it thinks).
 fn tidy() {
     let Some(list) = tabs::with(|t| {
@@ -206,8 +205,13 @@ fn tidy() {
         return;
     };
     let prompt = format!("{TIDY_PROMPT}\n{}", Json::Array(list));
+    let agents = agent_runner::one_shot_agents();
     std::thread::spawn(move || {
-        let result = ask(&prompt).and_then(|answer| parse_groups(&answer));
+        let mut by = None;
+        let result = crate::page_summary::one_shot_any(&agents, &prompt).and_then(|(answer, b)| {
+            by = b;
+            parse_groups(&answer)
+        });
         main_thread::run(move || {
             tabs::with(|t| {
                 t.tidying = false;
@@ -217,7 +221,10 @@ fn tidy() {
                 t.changed();
             });
             match result {
-                Ok(groups) => agent_runner::notice(json!({"text": format!("Tidied into {} groups", groups.len()), "kind": "success"})),
+                Ok(groups) => {
+                    let by = by.map(|b| format!(" (by {b})")).unwrap_or_default();
+                    agent_runner::notice(json!({"text": format!("Tidied into {} groups{by}", groups.len()), "kind": "success"}))
+                }
                 Err(e) => agent_runner::notice(json!({"text": format!("Tidy failed: {e:#}"), "kind": "error"})),
             }
         });
@@ -227,16 +234,6 @@ fn tidy() {
 const TIDY_PROMPT: &str = "Group these browser tabs by topic. Answer with JSON only, no prose: \
 {\"groups\": [{\"name\": \"<1-3 words>\", \"tabs\": [<tab ids>]}]}. Put each tab in at most one group; \
 leave out tabs that fit no group of two or more. The tabs:";
-
-/// Claude Code if installed (its cheapest model), else the first OpenAI-compatible provider.
-fn ask(prompt: &str) -> anyhow::Result<String> {
-    if kite_agents::detect().iter().any(|i| i.kind == AgentKind::ClaudeCode) {
-        return kite_agents::one_shot(&AgentKind::ClaudeCode, None, prompt);
-    }
-    let p = providers::load().into_iter().next().ok_or_else(|| anyhow::anyhow!("no Claude Code and no provider"))?;
-    let key = providers::key(&p.name);
-    kite_agents::one_shot(&AgentKind::OpenAi { base_url: p.base_url, model: p.model }, key.as_deref(), prompt)
-}
 
 /// `{"groups": [{"name", "tabs"}]}`, anywhere in the answer (models wrap it in prose or fences).
 fn parse_groups(answer: &str) -> anyhow::Result<Vec<(String, Vec<u64>)>> {

@@ -114,6 +114,46 @@ impl Server {
     }
 }
 
+/// What an automation's page_change trigger watches. Without `selector` and `login`: `web_read`'s text (no
+/// cookies, no tab). Else the page is fetched from a tab on its site (opened for this and closed after), with the
+/// user's session when `login`, and the text of `selector` (default: the body) is taken from it.
+pub fn watch_text(browser: &dyn crate::Browser, url: &str, selector: Option<&str>, login: bool) -> anyhow::Result<String> {
+    if selector.is_none() && !login {
+        return web_read(url);
+    }
+    let site = origin(url);
+    if !site.starts_with("http") {
+        bail!("needs an absolute http(s) url, got {url:?}");
+    }
+    let found = browser.tabs().into_iter().find(|t| origin(&t.url) == site).map(|t| t.id);
+    let tab = match found {
+        Some(t) => t,
+        None => {
+            let t = browser.open("about:blank")?;
+            Page::new(browser.cdp(t)?.as_ref()).navigate(&format!("{site}/"))?;
+            t
+        }
+    };
+    let js = format!(
+        r#"(async () => {{
+            const r = await fetch({url}, {{credentials: {cred}}});
+            const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+            doc.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
+            const el = {sel} ? doc.querySelector({sel}) : doc.body;
+            if (!el) throw new Error('nothing matches ' + {sel});
+            return el.textContent.replace(/\s+/g, ' ').trim();
+        }})()"#,
+        url = json!(url),
+        cred = json!(if login { "include" } else { "omit" }),
+        sel = json!(selector),
+    );
+    let out = browser.cdp(tab).and_then(|cdp| Page::new(cdp.as_ref()).eval(&js));
+    if found.is_none() {
+        let _ = browser.close(tab);
+    }
+    Ok(out?.as_str().unwrap_or("").to_string())
+}
+
 /// GET a public page without cookies and make it readable.
 fn web_read(url: &str) -> anyhow::Result<String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {

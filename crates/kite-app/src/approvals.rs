@@ -70,6 +70,7 @@ fn ask(chat: Option<i64>, action: Action, category: Category, editable: bool, pr
         card["target"] = action.args["label"].clone();
     }
     eprintln!("kite: approval {id}: {}", card["headline"]);
+    let headline = card["headline"].as_str().unwrap_or("").to_string();
     let (tx, rx) = mpsc::channel();
     WAITING.lock().unwrap().push(Waiting { id: id.clone(), chat, action, card, editable, answer: tx });
     main_thread::run(move || {
@@ -77,6 +78,7 @@ fn ask(chat: Option<i64>, action: Action, category: Category, editable: bool, pr
             click_preview::show(&id, &jpeg);
         }
         agent_runner::publish();
+        crate::notify::post("An agent is waiting for your approval", &headline, chat);
     });
     rx.recv().unwrap_or(None)
 }

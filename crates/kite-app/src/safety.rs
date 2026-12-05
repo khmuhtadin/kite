@@ -15,6 +15,7 @@ pub const ACTIONS: &[&str] = &[
     "import_cookies",
     "dictation_start",
     "dictation_stop",
+    "set_notifications",
 ];
 
 /// After agent_runner::install (publishing goes through its host).
@@ -25,6 +26,7 @@ pub fn install(host: &ScriptHost) {
     publish_checks();
     appearance::publish();
     dictation::publish_idle();
+    crate::notify::publish();
     bin_ui::start();
 }
 
@@ -58,6 +60,7 @@ pub fn invoke(name: &str, arg: &Value) {
         }
         "dictation_start" => dictation::start(),
         "dictation_stop" => dictation::stop(),
+        "set_notifications" => crate::notify::set_enabled(arg.as_bool().unwrap_or(true)),
         _ => eprintln!("kite: unknown action {name}"),
     }
 }

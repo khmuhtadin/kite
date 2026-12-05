@@ -13,7 +13,9 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - One approval card for every agent, with an option to remember the answer for the session or the project.
 - Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.
 - Memory: `memory_search` and `memory_write` MCP tools, stored in SQLite with FTS5.
-- Skills in Claude's `SKILL.md` format under `~/Kite/skills`. A `kite-browser` skill is installed on every launch.
+- Skills in Claude's `SKILL.md` format under `~/Kite/skills`. The `kite-browser` and `kite` skills are installed on every launch; agents that don't read the folder get a skills index in their first prompt.
+- Agents know Kite: the `kite` skill and `kite_*` MCP tools let them check status, add or remove providers (the API key is pasted by the user in Settings, never in chat), import from other browsers, open Settings and search bookmarks and history. They cannot change the permission mode, rules or keys.
+- One click to let Claude Code or Codex outside Kite use it (`connect_external`): the MCP bridge and the `kite-browser` skill go into their own config.
 
 ## Requirements
 
@@ -86,6 +88,7 @@ Kite must be running. The agent sees Kite's real tabs, including sites you are s
 | `shell` | other shell commands | ask |
 | `shell_destructive` | `rm -rf`, `git push --force`, `sudo`, ... | ask |
 | `send` | send, upload, clicking Send, Post, Reply | ask |
+| `kite_settings` | `kite_add_provider`, `kite_import_browser`, ... | ask (remembered for the session at most) |
 | `signin` | sign in, clicking Log in | ask |
 | `pay` | pay, clicking Pay, Buy, Checkout, Place order | ask, can never be remembered |
 

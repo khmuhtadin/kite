@@ -21,6 +21,8 @@ pub enum Category {
     Browse,
     /// JavaScript in a page (`eval`).
     Script,
+    /// Changing Kite itself through the `kite_*` tools (providers, imports, settings).
+    KiteSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +119,7 @@ impl Policy {
         let ok = match c {
             Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
             Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
+            Category::KiteSettings => !KITE_PERMISSION.contains(&tool_name(&a.tool)),
             Category::Shell => !command(&a.args)
                 .is_some_and(|cmd| unquote(&cmd).split_whitespace().any(|w| sensitive(w, a.project_root.as_deref()))),
             _ => true,
@@ -133,6 +136,8 @@ impl Policy {
         let rule = Rule { category: c, subject: subject(a, c), allow };
         let list = match scope {
             Scope::Once => return,
+            // Kite's own settings are remembered for the session only.
+            Scope::Session | Scope::Project if c == Category::KiteSettings => &mut self.session,
             Scope::Session => &mut self.session,
             Scope::Project => &mut self.rules,
         };
@@ -146,6 +151,7 @@ fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
+        Category::KiteSettings => tool_name(&a.tool).to_string(),
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
         // The folder read from: a directory itself, else the file's parent.
         Category::ReadOutside => paths(&a.args)
@@ -176,6 +182,11 @@ const BROWSER_READ: &[&str] = &["tabs", "snapshot", "text", "screenshot", "wait"
 const BROWSER_ACT: &[&str] = &[
     "open", "navigate", "type", "fill", "select", "scroll", "hover", "close", "back", "forward", "download",
 ];
+
+/// Kite's self-control tools (kite-mcp) that only read.
+const KITE_READ: &[&str] = &["kite_status", "kite_list_providers", "kite_list_importable", "kite_open_settings", "kite_bookmarks", "kite_history_search"];
+/// Kite tools that change permissions: asked every time, never remembered.
+const KITE_PERMISSION: &[&str] = &["kite_set_write_in_project"];
 
 /// `mcp__kite__click` -> `click`.
 fn tool_name(tool: &str) -> &str {
@@ -211,6 +222,9 @@ pub fn classify(a: &Action) -> Category {
         "memory_search" => Category::Read,
         "memory_write" => Category::WriteInProject,
         "sign_in" | "signin" => Category::Signin,
+        // Kite's self-control tools: reads are reads, everything else changes Kite.
+        t if KITE_READ.contains(&t) => Category::Read,
+        t if t.starts_with("kite_") => Category::KiteSettings,
         // Browser tools from kite-mcp
         "eval" => Category::Script,
         "click" => classify_click(&a.args),
@@ -708,7 +722,21 @@ pub fn describe(a: &Action) -> Card {
         Category::Pay => "Pay".to_string(),
         Category::Signin => "Sign in".to_string(),
         Category::Browse => format!("Browser: {tool}"),
+        Category::KiteSettings => match tool {
+            "kite_add_provider" => "Add a provider to Kite".to_string(),
+            "kite_remove_provider" => "Remove a provider from Kite".to_string(),
+            "kite_import_browser" => "Import bookmarks and history".to_string(),
+            "kite_set_write_in_project" => "Change Kite's permission for project writes".to_string(),
+            _ => "Change Kite settings".to_string(),
+        },
     };
+    if c == Category::KiteSettings {
+        let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];
+        for (k, v) in a.args.as_object().into_iter().flatten() {
+            rows.push((k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())));
+        }
+        return Card { headline, rows };
+    }
     let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];
     let mut push = |label: &str, value: Option<String>| {
         if let Some(v) = value {

@@ -5,7 +5,7 @@
 //! The chat model lives on the main thread. A turn runs on a worker thread
 //! that owns the agent session while it runs; its events come back to the
 //! main thread (main_thread::run) and are published whole.
-use crate::{approvals, library, main_thread, mcp_host, providers, store_glue, tabs};
+use crate::{approvals, external, library, main_thread, mcp_host, providers, store_glue, tabs};
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -94,6 +94,8 @@ pub const ACTIONS: &[&str] = &[
     "set_model",
     "import_browser",
     "suggest",
+    "connect_external",
+    "disconnect_external",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -122,6 +124,7 @@ pub fn install(host: &ScriptHost) {
     publish_settings();
     library::install_skills();
     library::publish_browsers();
+    external::publish();
     set_shared("kite.suggestions", json!([]));
     std::thread::spawn(|| {
         let found = kite_agents::detect();
@@ -228,6 +231,11 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "suggest" => library::suggest(arg.as_str().unwrap_or("")),
+        "connect_external" | "disconnect_external" => {
+            if let Some(agent) = s(&arg["agent"]) {
+                external::set(agent, name == "connect_external");
+            }
+        }
         _ => eprintln!("kite: unknown action {name}"),
     }
 }
@@ -405,6 +413,9 @@ fn send_message(prompt: String) {
         let fresh = c.session.is_none();
         let resume = st.resumes.get(&c.id).cloned().filter(|_| fresh);
         let mut preface = String::new();
+        if fresh {
+            preface.push_str(PREAMBLE);
+        }
         if fresh && kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());
         }
@@ -557,6 +568,11 @@ fn deliver(chat: i64, event: Option<Event>) {
     });
 }
 
+/// Before the first prompt of every agent process.
+const PREAMBLE: &str = "You are running inside Kite, an AI web browser on the user's Mac; the user answers your approvals in Kite.\n\
+To look at or change Kite itself (providers, imports from other browsers, settings, status) use the `kite_*` tools and read the `kite` skill first.\n\
+Never ask the user to paste API keys or passwords in chat: they go in Kite's Settings.\n\n";
+
 /// The browser as the agent should know it, put before each prompt.
 fn context() -> String {
     let tabs = tabs::SNAPSHOT.lock().unwrap().clone();
@@ -637,6 +653,11 @@ pub fn set_shared(key: &str, value: Json) {
     with(|st| set(&st.host, key, value));
 }
 
+/// A shared key's value (main thread), e.g. `kite.agents`; null when unset.
+pub fn get_shared(key: &str) -> Json {
+    with(|st| serde_json::from_str(&st.host.shared(key, Value::Nil).signal().get().to_json()).unwrap_or(Json::Null)).unwrap_or(Json::Null)
+}
+
 /// `kite.notice`: a toast. `value`: { text, kind }; each gets a new id.
 pub fn notice(mut value: Json) {
     with(|st| {
@@ -687,7 +708,7 @@ fn publish_chats() {
 }
 
 /// `kite.agents`, `kite.providers`, `kite.write_in_project`.
-fn publish_settings() {
+pub fn publish_settings() {
     let providers = providers::load();
     with(|st| {
         let mut agents: Vec<Json> = st

@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 use kite_automation::ws::{Chrome, WsCdp};
 use kite_automation::Cdp;
-use kite_mcp::{Approver, Browser, Memory, TabId, TabInfo};
+use kite_mcp::{Approver, Browser, KiteControl, Memory, TabId, TabInfo};
 use std::sync::{Arc, Mutex};
 
 pub struct ChromeBrowser {
@@ -95,5 +95,16 @@ impl Memory for Notes {
     fn write(&self, text: &str, tags: &str) -> anyhow::Result<()> {
         self.0.lock().unwrap().push((text.into(), tags.into()));
         Ok(())
+    }
+}
+
+/// Records `kite_*` calls and answers with the tool name.
+#[derive(Default)]
+pub struct Kite(pub Mutex<Vec<(String, serde_json::Value)>>);
+
+impl KiteControl for Kite {
+    fn run(&self, tool: &str, args: &serde_json::Value) -> anyhow::Result<String> {
+        self.0.lock().unwrap().push((tool.into(), args.clone()));
+        Ok(format!("ran {tool}"))
     }
 }

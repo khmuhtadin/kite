@@ -43,6 +43,12 @@ pub trait Memory: Send + Sync {
     fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>;
 }
 
+/// Kite itself, for the `kite_*` tools: `tool` is one of them (already approved), `args` its arguments.
+/// Returns the text the agent sees. Nothing here changes permission mode or rules or reads API keys.
+pub trait KiteControl: Send + Sync {
+    fn run(&self, tool: &str, args: &Value) -> anyhow::Result<String>;
+}
+
 /// `mcp.json` written by a running Kite so other agents can reach it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct McpConfig {
@@ -59,19 +65,21 @@ const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot`
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
 `memory_search` holds what the user told Kite to remember (preferences, facts about them, their accounts and projects): \
-search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`.";
+search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
+The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them.";
 
 pub struct Server {
     browser: Arc<dyn Browser>,
     approver: Arc<dyn Approver>,
     memory: Arc<dyn Memory>,
+    control: Arc<dyn KiteControl>,
     current: Mutex<Option<TabId>>,
     agent: Mutex<String>,
 }
 
 impl Server {
-    pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>) -> Server {
-        Server { browser, approver, memory, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
+    pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>, control: Arc<dyn KiteControl>) -> Server {
+        Server { browser, approver, memory, control, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
     }
 
     /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for
@@ -128,8 +136,8 @@ impl Server {
     }
 }
 
-pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
-    serve_io(Arc::new(Server::new(b, ap, mem)), std::io::stdin().lock(), std::io::stdout())
+pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>, kite: Arc<dyn KiteControl>) -> anyhow::Result<()> {
+    serve_io(Arc::new(Server::new(b, ap, mem, kite)), std::io::stdin().lock(), std::io::stdout())
 }
 
 /// Newline-delimited JSON-RPC. Each request runs on its own thread, so a pending
@@ -155,9 +163,16 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
 
 /// Streamable HTTP on an already bound listener: POST /mcp with `Authorization: Bearer <token>`, JSON
 /// responses. `/mcp?chat=<id>` tells the Approver which chat the agent works for.
-pub fn serve_http(listener: TcpListener, token: String, b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()> {
+pub fn serve_http(
+    listener: TcpListener,
+    token: String,
+    b: Arc<dyn Browser>,
+    ap: Arc<dyn Approver>,
+    mem: Arc<dyn Memory>,
+    kite: Arc<dyn KiteControl>,
+) -> anyhow::Result<()> {
     let http = tiny_http::Server::from_listener(listener, None).map_err(|e| anyhow::anyhow!("mcp http server: {e}"))?;
-    let server = Arc::new(Server::new(b, ap, mem));
+    let server = Arc::new(Server::new(b, ap, mem, kite));
     let auth = format!("Bearer {token}");
     for mut req in http.incoming_requests() {
         let (server, auth) = (server.clone(), auth.clone());

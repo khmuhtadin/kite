@@ -115,9 +115,22 @@ export type Suggestion = { title: string, url: string, kind: string } -- kind: "
 -- Actions: set_permission_mode arg: "guard" | "full";  toggle_sidebar no arg.
 -- Commands: toggle_sidebar (⌘S)
 
+-- ── Kite self-control and outside agents (added before implementation) ───────────────────────────────────────────
+-- `kite.open_settings`: { id: number, section: string, provider: string? }? set when an agent asks Kite to show
+--   Settings (kite-mcp `kite_open_settings`, `kite_add_provider`): open Settings on `section` ("providers" | "agents"
+--   | "mcp" | "permissions" | "import") and, for "providers", on that provider (to paste its API key). A new id each time.
+-- `kite.external`: { ["claude-code"]: boolean, codex: boolean } whether Claude Code / Codex outside Kite are set up
+--   to use it (Kite's MCP bridge and the kite-browser skill in their own config).
+-- `kite.chat.pending.category` can also be "kite_settings" (an agent changing Kite: providers, imports, settings).
+-- Actions:
+--   connect_external     arg: { agent: "claude-code" | "codex" } one click "Use Kite with Claude Code / Codex";
+--                        ends with a `kite.notice` and a new `kite.external`
+--   disconnect_external  arg: { agent: "claude-code" | "codex" }
+
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
-	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest" }
+	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest",
+	"connect_external", "disconnect_external" }
 M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
 return M

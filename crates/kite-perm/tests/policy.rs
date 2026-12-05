@@ -429,3 +429,12 @@ fn uploads_and_new_site_submits() {
     assert_eq!(p.decide(&known), (Category::Browse, Decision::Allow));
     assert_eq!(serde_json::to_value(Category::SubmitNewSite).unwrap(), json!("submit_new_site"));
 }
+
+#[test]
+fn memory_and_skills_ask_even_when_the_project_is_kite_home() {
+    let home = PathBuf::from(std::env::var("HOME").unwrap()).join("Kite");
+    let write = |p: &str| Action { agent: "claude".into(), tool: "Write".into(), args: json!({"file_path": p}), project_root: Some(home.clone()) };
+    assert_eq!(kite_perm::classify(&write("memory/preferences.md")), Category::WriteOutside);
+    assert_eq!(kite_perm::classify(&write("skills/kite/SKILL.md")), Category::WriteOutside);
+    assert_eq!(kite_perm::classify(&write("notes.md")), Category::WriteInProject);
+}

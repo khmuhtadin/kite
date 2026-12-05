@@ -12,6 +12,7 @@ local Agents = require("./settings_agents")
 local Safety = require("./settings_safety")
 local AI = require("./settings_ai")
 local Tools = require("./settings_tools")
+local Profiles = require("./profiles")
 
 local C, M = T.color, T.motion
 local Settings = {}
@@ -27,6 +28,7 @@ local GROUPS = {
 	{ label = "Kite", pages = {
 		{ id = "general", label = "General", icon = "gear", build = General.page },
 		{ id = "permissions", label = "Permissions", icon = "shield", build = Safety.permissions },
+		{ id = "profiles", label = "Profiles", icon = "layers", build = Profiles.page },
 	} },
 	{ label = "Agents", pages = {
 		{ id = "agents", label = "Agents & providers", icon = "sparkle", build = Agents.page },

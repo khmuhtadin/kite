@@ -9,6 +9,7 @@ local Toast = require("../kit/toast")
 local H = require("../host")
 local Names = require("./agent/names")
 local K = require("./settings_kit")
+local Profiles = require("./profiles")
 
 local C, M = T.color, T.motion
 local P = {}
@@ -227,6 +228,9 @@ function P.mcp(): any
 end
 
 -- ── Import ──────────────────────────────────────────────────────────────────────────────────────────────────────
+-- The profile imported sign-ins go to.
+local importProfile = ui.state("import_profile", "default")
+
 local function browserRow(b: { id: string, name: string, cookies: boolean? }): any
 	return K.row {
 		lead = K.iconTile(if b.id == "safari" then "compass" else "globe"),
@@ -239,7 +243,7 @@ local function browserRow(b: { id: string, name: string, cookies: boolean? }): a
 			items = "center",
 			if b.cookies
 				then B.button { "Import sign-ins", tone = "ghost", size = "sm", icon = "key", on_click = function()
-					H.act("import_cookies", { from = b.id })
+					H.act("import_cookies", { from = b.id, profile = importProfile:peek() })
 					Toast.show("macOS asks once for " .. b.name .. "'s Keychain password…")
 				end }
 				else nil,
@@ -255,6 +259,24 @@ function P.import(): any
 	return K.page(
 		"Import",
 		"Bring bookmarks and history over from another browser on this Mac; the omnibox suggests from them as you type. Sign-ins carry your cookies over, so sites stay signed in.",
+		ui.show(function()
+			return #H.profiles:get() > 1
+		end, function()
+			return K.card({ K.row {
+				title = "Sign-ins go to",
+				note = "The profile that gets the cookies of “Import sign-ins”",
+				control = Profiles.picker {
+					open = ui.state("import_profile_open", false),
+					current = function()
+						return importProfile:get()
+					end,
+					pick = function(id: string)
+						importProfile:set(id)
+					end,
+					tooltip = "Profile for imported sign-ins",
+				},
+			} })
+		end),
 		ui.show(function()
 			return #H.browsers:get() > 0
 		end, function()

@@ -439,4 +439,22 @@ export type BoardPost = {
 --   take_tab         arg: { tab: number } an agent's tab becomes the user's (agent_chat cleared; the agent stops using it)
 table.insert(M.actions, "cancel_subagent")
 table.insert(M.actions, "take_tab")
+
+-- ── Profiles (sub-profiles: separate sign-ins side by side) ─────────────────────────────────────────────────────
+-- `kite.profiles`: { Profile }, "default" first (never deleted). Each profile has its own cookies and storage (a
+--   persistent CEF context); signing in inside a profile is just browsing in it. Private tabs are apart from all.
+export type Profile = { id: string, name: string, color: string } -- color: a Tabtools colour name
+-- `kite.tabs[]` also has `profile: string` (Profile id; popups and peeks join their tab's).
+-- `kite.chat` also has `profile: string`: the profile its agent browses in (`open`, `request`, its subagents);
+--   `kite.running[]` also has `profile: string`. Chats on different profiles run side by side.
+-- `import_cookies` arg also takes `profile: string?` (nil = "default"): the profile the sign-ins go to.
+-- Actions:
+--   new_profile         arg: { name: string, color: string?, open: boolean? } (open: a new tab in it)
+--   edit_profile        arg: { id: string, name: string?, color: string? }
+--   delete_profile      arg: string (id; its tabs close, its chats go back to "default", its data goes)
+--   new_tab_in_profile  arg: string (id) | { profile: string, url: string? }
+--   set_chat_profile    arg: string (id) the open chat's profile (no chat open: a new chat in it)
+for _, name in { "new_profile", "edit_profile", "delete_profile", "new_tab_in_profile", "set_chat_profile" } do
+	table.insert(M.actions, name)
+end
 return M

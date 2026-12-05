@@ -1,15 +1,16 @@
 //! The NSApplication subclass CEF requires (CefAppProtocol). It must be the
 //! shared application before anything else touches NSApp, so zgx/winit pick
-//! it up instead of creating a plain NSApplication.
+//! it up instead of creating a plain NSApplication. It also takes the URLs
+//! macOS sends a running Kite (`open -a Kite <url>`, links from other apps).
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use objc2::{
-    define_class, msg_send,
+    class, define_class, msg_send, sel,
     rc::Retained,
     runtime::{AnyObject, Bool},
     ClassType, DefinedClass, MainThreadMarker,
 };
 use objc2_app_kit::{NSApp, NSApplication, NSEvent};
-use objc2_foundation::NSObjectProtocol;
+use objc2_foundation::{NSObjectProtocol, NSString, NSURL};
 use std::cell::Cell;
 
 #[derive(Default)]
@@ -36,6 +37,31 @@ define_class!(
         fn terminate(&self, _sender: Option<&AnyObject>) {
             crate::tabs::request_quit();
         }
+
+        // A 'GURL' (one URL) or 'odoc' (a list) Apple event.
+        #[unsafe(method(handleOpenEvent:withReplyEvent:))]
+        fn handle_open_event(&self, event: &AnyObject, _reply: &AnyObject) {
+            let direct: *mut AnyObject = unsafe { msg_send![event, paramDescriptorForKeyword: KEY_DIRECT_OBJECT] };
+            let Some(direct) = (unsafe { direct.as_ref() }) else { return };
+            let count: isize = unsafe { msg_send![direct, numberOfItems] };
+            // A list's items are 1-based; a single URL has 0 items.
+            let items: Vec<*mut AnyObject> = if count == 0 {
+                vec![direct as *const AnyObject as *mut AnyObject]
+            } else {
+                (1..=count).map(|i| unsafe { msg_send![direct, descriptorAtIndex: i] }).collect()
+            };
+            for item in items {
+                // A file ('odoc') as a file:// URL; a 'GURL' is plain text.
+                let file: *mut NSURL = unsafe { msg_send![item, fileURLValue] };
+                let text: *mut NSString = match unsafe { file.as_ref() } {
+                    Some(file) => unsafe { msg_send![file, absoluteString] },
+                    None => unsafe { msg_send![item, stringValue] },
+                };
+                if let Some(text) = unsafe { text.as_ref() } {
+                    open_url(text.to_string());
+                }
+            }
+        }
     }
 
     unsafe impl CrAppControlProtocol for KiteApplication {
@@ -60,4 +86,30 @@ pub fn install() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let _: Retained<KiteApplication> = unsafe { msg_send![KiteApplication::class(), sharedApplication] };
     assert!(NSApp(mtm).isKindOfClass(KiteApplication::class()));
+    register_open_events();
+    // NSApplication installs its own 'odoc' handler while finishing launching: take it back after.
+    crate::engine::run_after(std::time::Duration::ZERO, register_open_events);
+}
+
+fn register_open_events() {
+    let app = NSApp(MainThreadMarker::new().unwrap());
+    let events: *mut AnyObject = unsafe { msg_send![class!(NSAppleEventManager), sharedAppleEventManager] };
+    for (class, id) in [(GURL, GURL), (CORE_EVENT_CLASS, OPEN_DOCUMENTS)] {
+        let _: () = unsafe {
+            msg_send![events, setEventHandler: &*app, andSelector: sel!(handleOpenEvent:withReplyEvent:), forEventClass: class, andEventID: id]
+        };
+    }
+}
+
+const GURL: u32 = u32::from_be_bytes(*b"GURL");
+const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
+const OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
+const KEY_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+
+/// Open `url` as a tab; at launch the tabs come later, so it waits for them.
+fn open_url(url: String) {
+    let url = crate::tabs::fix_url(&url);
+    if crate::tabs::with(|t| t.open(crate::tabs::next_id(), &url)).is_none() {
+        crate::engine::run_after(std::time::Duration::from_millis(500), move || open_url(url));
+    }
 }

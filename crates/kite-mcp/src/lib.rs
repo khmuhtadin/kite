@@ -1,5 +1,5 @@
 //! kite-mcp: MCP server exposing Kite's browser tools. See INTERFACES.md.
-//! JSON-RPC 2.0, protocol 2025-06-18, over stdio or Streamable HTTP (JSON responses only).
+//! JSON-RPC 2.0, protocol 2025-06-18, over stdio or Streamable HTTP (JSON responses; tool calls answer as an event stream).
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -126,7 +126,8 @@ impl Server {
         let result = match method {
             "initialize" => {
                 if let Some(name) = params["clientInfo"]["name"].as_str() {
-                    *self.agent.lock().unwrap() = name.to_string();
+                    // Codex's MCP client calls itself "codex-mcp-client"; approval cards show this name.
+                    *self.agent.lock().unwrap() = if name == "codex-mcp-client" { "Codex".into() } else { name.to_string() };
                 }
                 Ok(json!({
                     "protocolVersion": PROTOCOL_VERSION,
@@ -224,6 +225,9 @@ pub fn serve_http(
                 let mut body = String::new();
                 if req.as_reader().read_to_string(&mut body).is_err() {
                     400
+                } else if body.contains("\"tools/call\"") {
+                    respond_stream(req, move || server.handle_text(&body, chat.as_deref()));
+                    return;
                 } else if let Some(resp) = server.handle_text(&body, chat.as_deref()) {
                     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
                     let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header));
@@ -236,6 +240,26 @@ pub fn serve_http(
         });
     }
     Ok(())
+}
+
+/// A tool call can wait minutes for the user's approval. Clients give up on a POST with no answer (Claude Code
+/// after 60 s), so the answer is an event stream: headers now, a comment every 15 s, the response at the end.
+fn respond_stream(req: tiny_http::Request, work: impl FnOnce() -> Option<Value> + Send + 'static) {
+    let mut w = req.into_writer();
+    let _ = w.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
+    let _ = w.flush();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(work()));
+    loop {
+        let event = match rx.recv_timeout(std::time::Duration::from_secs(15)) {
+            Ok(Some(resp)) => format!("event: message\ndata: {resp}\n\n"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ": waiting\n\n".to_string(),
+            _ => return,
+        };
+        if w.write_all(event.as_bytes()).is_err() || w.flush().is_err() || event.starts_with("event") {
+            return;
+        }
+    }
 }
 
 /// `kite mcp`: relay stdio to a running Kite's HTTP server (port + token from `config`).
@@ -284,6 +308,7 @@ fn post(cfg: &McpConfig, body: &str) -> anyhow::Result<String> {
     let mut status = String::new();
     r.read_line(&mut status)?;
     let mut len = 0;
+    let mut stream = false;
     loop {
         let mut h = String::new();
         r.read_line(&mut h)?;
@@ -294,6 +319,7 @@ fn post(cfg: &McpConfig, body: &str) -> anyhow::Result<String> {
             if k.eq_ignore_ascii_case("content-length") {
                 len = v.trim().parse()?;
             }
+            stream |= k.eq_ignore_ascii_case("content-type") && v.contains("text/event-stream");
         }
     }
     let code = status.split_whitespace().nth(1).unwrap_or("");
@@ -302,6 +328,12 @@ fn post(cfg: &McpConfig, body: &str) -> anyhow::Result<String> {
     }
     if code != "200" {
         bail!("HTTP {}", status.trim());
+    }
+    // A tool call's answer: an event stream that ends with the response (`respond_stream`).
+    if stream {
+        let mut all = String::new();
+        r.read_to_string(&mut all)?;
+        return Ok(all.lines().find_map(|l| l.strip_prefix("data: ")).unwrap_or("").to_string());
     }
     let mut buf = vec![0; len];
     r.read_exact(&mut buf)?;

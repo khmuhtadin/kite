@@ -38,9 +38,16 @@ define_class!(
             crate::tabs::request_quit();
         }
 
+        // NSApplication sets its own Apple event handlers while it finishes launching; ours go in after them.
+        #[unsafe(method(kiteWillFinishLaunching:))]
+        fn will_finish_launching(&self, _note: &AnyObject) {
+            register_open_events();
+        }
+
         // A 'GURL' (one URL) or 'odoc' (a list) Apple event.
         #[unsafe(method(handleOpenEvent:withReplyEvent:))]
         fn handle_open_event(&self, event: &AnyObject, _reply: &AnyObject) {
+            let id: u32 = unsafe { msg_send![event, eventID] };
             let direct: *mut AnyObject = unsafe { msg_send![event, paramDescriptorForKeyword: KEY_DIRECT_OBJECT] };
             let Some(direct) = (unsafe { direct.as_ref() }) else { return };
             let count: isize = unsafe { msg_send![direct, numberOfItems] };
@@ -51,11 +58,15 @@ define_class!(
                 (1..=count).map(|i| unsafe { msg_send![direct, descriptorAtIndex: i] }).collect()
             };
             for item in items {
-                // A file ('odoc') as a file:// URL; a 'GURL' is plain text.
-                let file: *mut NSURL = unsafe { msg_send![item, fileURLValue] };
-                let text: *mut NSString = match unsafe { file.as_ref() } {
-                    Some(file) => unsafe { msg_send![file, absoluteString] },
-                    None => unsafe { msg_send![item, stringValue] },
+                // A file ('odoc') as a file:// URL; a 'GURL' is plain text (which fileURLValue would read as a path).
+                let text: *mut NSString = if id == OPEN_DOCUMENTS {
+                    let file: *mut NSURL = unsafe { msg_send![item, fileURLValue] };
+                    match unsafe { file.as_ref() } {
+                        Some(file) => unsafe { msg_send![file, absoluteString] },
+                        None => std::ptr::null_mut(),
+                    }
+                } else {
+                    unsafe { msg_send![item, stringValue] }
                 };
                 if let Some(text) = unsafe { text.as_ref() } {
                     open_url(text.to_string());
@@ -86,9 +97,10 @@ pub fn install() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let _: Retained<KiteApplication> = unsafe { msg_send![KiteApplication::class(), sharedApplication] };
     assert!(NSApp(mtm).isKindOfClass(KiteApplication::class()));
-    register_open_events();
-    // NSApplication installs its own 'odoc' handler while finishing launching: take it back after.
-    crate::engine::run_after(std::time::Duration::ZERO, register_open_events);
+    let app = NSApp(mtm);
+    let center: *mut AnyObject = unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+    let name = NSString::from_str("NSApplicationWillFinishLaunchingNotification");
+    let _: () = unsafe { msg_send![center, addObserver: &*app, selector: sel!(kiteWillFinishLaunching:), name: &*name, object: &*app] };
 }
 
 fn register_open_events() {

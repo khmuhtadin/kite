@@ -53,7 +53,7 @@ pub fn invoke(name: &str, arg: &Value) {
         "bin_empty" => bin_ui::empty(),
         "import_cookies" => {
             if let Some(from) = arg["from"].as_str() {
-                cookies_import::import(from.to_string());
+                cookies_import::import(from.to_string(), arg["profile"].as_str().unwrap_or(crate::profiles::DEFAULT).to_string());
             }
         }
         "dictation_start" => dictation::start(),

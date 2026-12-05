@@ -26,11 +26,18 @@ pub struct TabInfo {
     pub url: String,
     pub title: String,
     pub active: bool,
+    /// The Kite profile (cookies and storage) the tab is in: "default" or one the user made.
+    pub profile: String,
 }
 
 pub trait Browser: Send + Sync {
     fn tabs(&self) -> Vec<TabInfo>;
-    fn open(&self, url: &str) -> anyhow::Result<TabId>;
+    /// Open `url` in a new tab of `profile` (`chat_profile`).
+    fn open(&self, url: &str, profile: &str) -> anyhow::Result<TabId>;
+    /// The profile a chat's agent browses in; "default" for outside agents.
+    fn chat_profile(&self, _chat: Option<&str>) -> String {
+        "default".into()
+    }
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
     fn close(&self, tab: TabId) -> anyhow::Result<()>;
     /// The alert/confirm/prompt the tab's page shows, as text (`pages.rs`), or None.

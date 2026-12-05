@@ -31,12 +31,12 @@ impl Browser for ChromeBrowser {
             .map(|(i, (id, target, _))| {
                 let t = targets.iter().find(|t| t["id"] == target.as_str());
                 let field = |k: &str| t.and_then(|t| t[k].as_str()).unwrap_or("").to_string();
-                TabInfo { id: *id, url: field("url"), title: field("title"), active: i + 1 == tabs.len() }
+                TabInfo { id: *id, url: field("url"), title: field("title"), active: i + 1 == tabs.len(), profile: "default".into() }
             })
             .collect()
     }
 
-    fn open(&self, url: &str) -> anyhow::Result<TabId> {
+    fn open(&self, url: &str, _profile: &str) -> anyhow::Result<TabId> {
         let (target, ws) = self.chrome.new_tab(url)?;
         let mut next = self.next.lock().unwrap();
         let id = *next;

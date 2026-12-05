@@ -1,0 +1,442 @@
+--!strict
+-- The page popup from the sliders button in the sidebar's strip (contract "Sidebar"): the page's actions (copy link, share, a
+-- screenshot, reader mode), the extensions (each opens its popup; + the Chrome Web Store; Manage turns them on and
+-- off, removes and imports them), Developer tools, and the site's security and permissions.
+local T = require("../kit/tokens")
+local B = require("../kit/button")
+local Icons = require("../kit/icons")
+local Popover = require("../kit/popover")
+local Tip = require("../kit/tooltip")
+local Toggle = require("../kit/toggle")
+local Toast = require("../kit/toast")
+local H = require("../host")
+local Tabtools = require("./tabtools")
+local contract = require("../host/contract")
+type Extension = contract.Extension
+
+local C, S, M = T.color, T.size, T.motion
+local X = {}
+
+X.open = ui.state("extensions_open", false)
+-- "main" or "manage".
+X.view = ui.state("extensions_view", "main")
+local permissionsShown = ui.state("extensions_permissions", false)
+
+local STORE = "https://chromewebstore.google.com/"
+-- Browsers whose installed extensions Kite can copy (Chromium profiles).
+local IMPORTABLE = { chrome = true, arc = true, aside = true, ask = true, brave = true, dia = true, comet = true,
+	helium = true, vivaldi = true, edge = true }
+
+local function close()
+	X.open:set(false)
+end
+
+local function activeUrl(): string?
+	local t = H.active()
+	return if t and string.match(t.url, "^https?://") then t.url else nil
+end
+
+-- One of the four page actions: a wide tile with its icon.
+local function action(icon: string, label: string, run: () -> ()): any
+	return B.pressable(Tip.add({
+		w = 72,
+		h = 44,
+		justify = "center",
+		rounded = T.radius.md,
+		bg = C.raised,
+		color = C.text_secondary,
+		hover = { bg = C.selected, color = C.text },
+		on_click = run,
+		Icons.icon(icon, 17),
+	}, label))
+end
+
+local function actions(): any
+	return ui.row {
+		gap = 6,
+		action("link", "Copy link", function()
+			local url = activeUrl()
+			if url then
+				ui.clipboard.write(url)
+				Toast.show("Link copied", { kind = "success" })
+			end
+			close()
+		end),
+		action("share", "Share", function()
+			close()
+			H.act("share_page")
+		end),
+		action("camera", "Screenshot of the page", function()
+			close()
+			H.act("screenshot_page")
+		end),
+		action("reader", "Reader mode", function()
+			close()
+			H.act("reader_mode")
+		end),
+	}
+end
+
+-- An extension's icon, else its initial.
+local function extIcon(e: Extension, size: number): any
+	if e.icon then
+		return ui.image { src = e.icon, w = size, h = size }
+	end
+	return ui.div {
+		w = size,
+		h = size,
+		rounded = T.radius.xs,
+		items = "center",
+		justify = "center",
+		bg = C.selected,
+		ui.text { string.upper(string.sub(e.name, 1, 1)), text_size = math.floor(size * 0.6), weight = 600 },
+	}
+end
+
+local function tile(props: { [string]: any }): any
+	props.w = 52
+	props.h = 44
+	props.justify = "center"
+	props.rounded = T.radius.md
+	props.bg = C.raised
+	props.color = C.text_secondary
+	props.hover = { bg = C.selected, color = C.text }
+	return B.pressable(props)
+end
+
+local function sectionHead(title: string, extra: any?): any
+	return ui.row {
+		px = 4,
+		pt = 4,
+		items = "center",
+		ui.text { title, grow = 1, color = C.text_muted, text_size = T.type.label.size, weight = 500 },
+		extra,
+	}
+end
+
+local function grid(): any
+	-- The enabled extensions, then "+" (id "+": the Chrome Web Store).
+	local tiles = ui.computed(function(): { any }
+		local list = {}
+		for _, e in H.extensions:get() do
+			if e.enabled then
+				table.insert(list, e)
+			end
+		end
+		table.insert(list, { id = "+" })
+		return list
+	end)
+	return ui.column {
+		gap = 8,
+		sectionHead("Extensions", B.pressable {
+			press_scale = 1,
+			h = 22,
+			px = 6,
+			rounded = T.radius.xs,
+			color = C.text_muted,
+			hover = { color = C.text, bg = C.raised },
+			text_size = T.type.label.size,
+			on_click = function()
+				X.view:set("manage")
+			end,
+			ui.text { "Manage" },
+		}),
+		ui.each(tiles, function(e: any): any
+			if e.id == "+" then
+				return tile(Tip.add({
+					on_click = function()
+						close()
+						H.act("new_tab", STORE)
+					end,
+					Icons.icon("plus", 17),
+				}, "Chrome Web Store"))
+			end
+			return tile(Tip.add({
+				on_click = function()
+					close()
+					H.act("extension_open", e.id)
+				end,
+				extIcon(e, 22),
+			}, e.name))
+		end, { key = function(e: any)
+			return e.id .. (e.icon or "")
+		end, direction = "row", gap = 6, flex_wrap = true }),
+	}
+end
+
+local function devtools(): any
+	return B.pressable {
+		press_scale = 1,
+		h = 48,
+		px = 6,
+		gap = 12,
+		rounded = T.radius.md,
+		hover = { bg = C.raised },
+		label = "Developer tools",
+		on_click = function()
+			close()
+			H.act("open_devtools")
+		end,
+		ui.div {
+			w = 34,
+			h = 34,
+			rounded = T.radius.pill,
+			items = "center",
+			justify = "center",
+			bg = C.raised,
+			color = C.text_secondary,
+			Icons.icon("code", 16),
+		},
+		ui.column {
+			gap = 1,
+			ui.text { "Developer tools" },
+			ui.text {
+				function()
+					local i = H.site_info:get()
+					return if i and i.devtools then "Open" else "Closed"
+				end,
+				color = C.text_muted,
+				text_size = T.type.small.size,
+			},
+		},
+	}
+end
+
+local SECURITY = {
+	secure = { "lock", "Secure", "The connection to this site is encrypted." },
+	insecure = { "warning", "Not secure", "This site sends what you type in plain text." },
+	["local"] = { "file", "Local page", "A page on this Mac or in an extension." },
+}
+local PERMISSION_ICONS = { camera = "video", microphone = "mic", location = "location", notifications = "bell" }
+local VALUES = { allow = "Allowed", block = "Blocked", ask = "Ask" }
+
+local function permissions(): any
+	return ui.show(permissionsShown, function()
+		return ui.column {
+			px = 4,
+			gap = 2,
+			ui.text {
+				function()
+					local i = H.site_info:get()
+					return SECURITY[if i then i.security else "local"][3]
+				end,
+				color = C.text_muted,
+				text_size = T.type.small.size,
+				wrap = true,
+				pb = 4,
+			},
+			ui.each(ui.computed(function()
+				local i = H.site_info:get()
+				return if i then i.permissions else {}
+			end), function(p: any): any
+				return ui.row {
+					h = 32,
+					gap = 10,
+					items = "center",
+					ui.div { color = C.text_muted, Icons.icon(PERMISSION_ICONS[p.kind] or "info", 15) },
+					ui.text { p.label, grow = 1 },
+					ui.text {
+						VALUES[p.value] or p.value,
+						color = if p.value == "allow" then C.accent_text elseif p.value == "block" then C.danger_text else C.text_muted,
+						text_size = T.type.small.size,
+					},
+					if p.value ~= "ask"
+						then B.button { "Reset", tone = "ghost", size = "sm", h = 24, on_click = function()
+							H.act("reset_site_permission", { kind = p.kind })
+						end }
+						else nil,
+				}
+			end, { key = function(p: any)
+				return p.kind .. p.value
+			end }),
+		}
+	end)
+end
+
+local function siteRow(): any
+	return ui.row {
+		items = "center",
+		B.pressable {
+			press_scale = 1,
+			h = 32,
+			pl = 10,
+			pr = 12,
+			gap = 7,
+			rounded = T.radius.pill,
+			bg = C.raised,
+			color = function()
+				local i = H.site_info:get()
+				return if i and i.security == "insecure" then C.danger_text else C.text_secondary
+			end,
+			hover = { bg = C.selected },
+			label = "Site security and permissions",
+			expanded = permissionsShown,
+			on_click = function()
+				permissionsShown:set(not permissionsShown:peek())
+			end,
+			ui.switch(function()
+				local i = H.site_info:get()
+				return if i then i.security else "local"
+			end, {
+				secure = function()
+					return Icons.icon("lock", 14)
+				end,
+				insecure = function()
+					return Icons.icon("warning", 14)
+				end,
+				["local"] = function()
+					return Icons.icon("file", 14)
+				end,
+			}),
+			ui.text { function()
+				local i = H.site_info:get()
+				return SECURITY[if i then i.security else "local"][2]
+			end, text_size = T.type.label.size, weight = 500 },
+		},
+		ui.div { grow = 1 },
+		ui.text {
+			function()
+				local i = H.site_info:get()
+				return if i then i.host else ""
+			end,
+			color = C.text_faint,
+			text_size = T.type.small.size,
+			truncate = true,
+			max_w = 150,
+		},
+	}
+end
+
+local function main(): any
+	return ui.column {
+		gap = 12,
+		actions(),
+		grid(),
+		ui.column { gap = 2, sectionHead("This page"), devtools() },
+		ui.div { h = 1, mx = -12, bg = C.line_subtle },
+		siteRow(),
+		permissions(),
+	}
+end
+
+local function manageRow(e: Extension): any
+	return ui.row {
+		h = 44,
+		gap = 10,
+		items = "center",
+		ui.div { opacity = if e.enabled then 1 else 0.45, extIcon(e, 20) },
+		ui.column {
+			grow = 1,
+			min_w = 0,
+			gap = 1,
+			ui.text { e.name, truncate = true },
+			ui.text { "Version " .. e.version, color = C.text_muted, text_size = T.type.small.size },
+		},
+		if e.options
+			then B.icon { icon = "gear", tooltip = "Options", size = 14, on_click = function()
+				close()
+				H.act("new_tab", e.options)
+			end }
+			else nil,
+		B.icon { icon = "trash", tooltip = "Remove", size = 14, on_click = function()
+			H.act("extension_remove", e.id)
+		end },
+		Toggle { label = "Turn " .. e.name .. " on", on = function()
+			return e.enabled
+		end, on_change = function()
+			H.act("extension_toggle", e.id)
+		end },
+	}
+end
+
+local function manage(): any
+	local sources = ui.computed(function(): { any }
+		local list = {}
+		for _, b in H.browsers:get() do
+			if IMPORTABLE[b.id] then
+				table.insert(list, b)
+			end
+		end
+		return list
+	end)
+	return ui.column {
+		gap = 10,
+		ui.row {
+			items = "center",
+			gap = 4,
+			B.icon { icon = "arrow_left", tooltip = "Back", size = 15, on_click = function()
+				X.view:set("main")
+			end },
+			ui.text { "Extensions", grow = 1, font = T.font.display, text_size = T.type.title.size + 1, weight = 500 },
+			B.icon { icon = "folder", tooltip = "Show the extensions folder", size = 15, on_click = function()
+				H.act("extensions_reveal")
+			end },
+		},
+		ui.show(function()
+			return #H.extensions:get() == 0
+		end, function()
+			return ui.text {
+				"No extensions yet. Import the ones another browser has, or put an unpacked extension's folder in the extensions folder.",
+				px = 4,
+				color = C.text_muted,
+				text_size = T.type.small.size,
+				wrap = true,
+			}
+		end, function()
+			return ui.scroll {
+				max_h = 260,
+				ui.each(H.extensions, manageRow, { key = function(e: Extension)
+					return e.id .. tostring(e.enabled)
+				end, px = 4 }),
+			}
+		end),
+		ui.show(function()
+			return #sources:get() > 0
+		end, function()
+			return ui.column {
+				gap = 6,
+				sectionHead("Import from"),
+				ui.each(sources, function(b: any): any
+					return B.button { b.name, size = "sm", on_click = function()
+						H.act("extensions_import", { from = b.id })
+					end }
+				end, { key = function(b: any)
+					return b.id
+				end, direction = "row", gap = 6, flex_wrap = true, px = 4 }),
+			}
+		end),
+		ui.text {
+			"Extensions load when Kite starts, in the Default profile. Kite shows an extension's popup over the page.",
+			px = 4,
+			color = C.text_faint,
+			text_size = T.type.small.size,
+			wrap = true,
+		},
+	}
+end
+
+-- The button and its popover.
+function X.button(): any
+	return Popover {
+		items = "stretch",
+		open = X.open,
+		label = "Page and extensions",
+		w = 336,
+		p = 12,
+		gap = 0,
+		placement = { side = "bottom", align = "start", offset = 8 },
+		anchor = B.icon { icon = "sliders", tooltip = "Page and extensions", size = 15, on_click = function()
+			local opening = not X.open:peek()
+			if opening then
+				X.view:set("main")
+				H.act("site_info")
+			end
+			X.open:set(opening)
+		end },
+		build = function()
+			return ui.switch(X.view, { main = main, manage = manage })
+		end,
+	}
+end
+
+return X

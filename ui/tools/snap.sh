@@ -18,7 +18,8 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     approval:kite_settings approval:tasks settings:general settings:automations settings:skills settings:memory settings:risky
     panel:context panel:mention panel:selection activity activity:empty panel:timeline settings:passwords page:autofill
     page:savelogin settings:awareness settings:awareness-off settings:computer approval:computer panel:computer activity:computer newtab newtab:agent palette palette:query
-    fullscreen fullscreen:subagents panel:subagents-live)
+    fullscreen fullscreen:subagents panel:subagents-live
+    sidebar:resize sidebar:bookmarks pop:extensions pop:profiles)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!

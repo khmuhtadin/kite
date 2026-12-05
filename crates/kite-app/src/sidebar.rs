@@ -1,0 +1,457 @@
+//! The left sidebar's own state (ui/host/contract.luau "Sidebar"): its width (`sidebar_width`), bookmarks with
+//! their favicons, a tab's unread count from its title, and the page tools of the extensions popup: site info and
+//! permissions, DevTools, share, a screenshot of the page and reader mode.
+use crate::{agent_runner, main_thread, store_glue, tabs, tabs::TabId};
+use cef::*;
+use serde_json::{json, Value as Json};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+use zgx_script::{ScriptHost, Value};
+
+pub const MIN_WIDTH: f64 = 200.0;
+pub const MAX_WIDTH: f64 = 480.0;
+pub const DEFAULT_WIDTH: f64 = 264.0;
+/// Where new bookmarks go; it shows as the top level (Chrome's imports put everything under it too).
+pub const TOP_FOLDER: &str = "Bookmarks Bar";
+
+pub const ACTIONS: &[&str] = &[
+    "set_sidebar_width",
+    "toggle_bookmark",
+    "add_bookmark",
+    "remove_bookmark",
+    "move_bookmark",
+    "rename_bookmark_folder",
+    "site_info",
+    "reset_site_permission",
+    "open_devtools",
+    "share_page",
+    "screenshot_page",
+    "reader_mode",
+];
+
+thread_local! {
+    /// Hosts whose favicon was asked for (once per launch), and those registered as `host:bfav_<host>`.
+    static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static ICONS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+// --- Width ---
+
+/// A width the sidebar can take: 200..480 points, whole; anything else is the default.
+pub fn clamp_width(w: f64) -> f64 {
+    if w.is_finite() { w.clamp(MIN_WIDTH, MAX_WIDTH).round() } else { DEFAULT_WIDTH }
+}
+
+/// The saved width (a number in a text file), or the default.
+pub fn load_width(path: &Path) -> f64 {
+    std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).map_or(DEFAULT_WIDTH, clamp_width)
+}
+
+fn width_path() -> PathBuf {
+    crate::data_dir().join("sidebar_width")
+}
+
+// --- Badges ---
+
+/// The unread count a page puts in its title: "(12) Inbox", "Inbox (3) - me@x.com - Gmail", "(99+) Feed".
+/// More than 99 is "99+"; zero is none.
+pub fn badge(title: &str) -> Option<String> {
+    let mut rest = title;
+    while let Some(open) = rest.find('(') {
+        rest = &rest[open + 1..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let after = &rest[digits.len()..];
+        let plus = after.starts_with('+');
+        let after = if plus { &after[1..] } else { after };
+        // Three digits at most: "(2021)" is a year, not a count.
+        if !digits.is_empty() && digits.len() <= 3 && after.starts_with(')') {
+            let n: u32 = digits.parse().ok()?;
+            return match n {
+                0 => None,
+                n if n > 99 || (plus && n == 99) => Some("99+".into()),
+                n if plus => Some(format!("{n}+")),
+                n => Some(n.to_string()),
+            };
+        }
+    }
+    None
+}
+
+// --- Bookmarks ---
+
+/// `kite.bookmarks`: every bookmark, by folder then position, with its favicon once Kite has it.
+pub fn publish_bookmarks() {
+    let list = store_glue::with(|s| s.list_bookmarks(None)).unwrap_or_default();
+    let (mut out, mut new_hosts) = (Vec::new(), Vec::new());
+    for b in list {
+        let host = crate::pages::site(&b.url);
+        let icon = ICONS.with(|i| i.borrow().contains(&host)).then(|| format!("host:bfav_{host}"));
+        // Public sites only: intranet names and addresses stay off Google's favicon service.
+        if host.contains('.') && !host.starts_with(|c: char| c.is_ascii_digit()) && ASKED.with(|a| a.borrow_mut().insert(host.clone())) {
+            new_hosts.push(host);
+        }
+        out.push(json!({"id": b.id, "url": b.url, "title": if b.title.is_empty() { &b.url } else { &b.title }, "folder": b.folder, "icon": icon}));
+    }
+    agent_runner::set_shared("kite.bookmarks", Json::Array(out));
+    if !new_hosts.is_empty() {
+        fetch_favicons(new_hosts);
+    }
+}
+
+fn favicon_dir() -> PathBuf {
+    crate::data_dir().join("Favicons")
+}
+
+/// Sites' favicons, one worker for the batch: each from `Favicons/<host>.png`, else Google's favicon service
+/// (kept there once it decodes), registered as `host:bfav_<host>`; the bookmarks are published again once.
+fn fetch_favicons(hosts: Vec<String>) {
+    std::thread::spawn(move || {
+        let mut found = Vec::new();
+        for host in hosts {
+            let file = favicon_dir().join(format!("{host}.png"));
+            if let Ok(b) = std::fs::read(&file) {
+                found.push((host, b, None));
+                continue;
+            }
+            let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
+            let Ok(mut response) = ureq::get(&url).call() else { continue };
+            let Ok(b) = response.body_mut().read_to_vec() else { continue };
+            found.push((host, b, Some(file)));
+        }
+        main_thread::run(move || {
+            for (host, bytes, file) in found {
+                if register_png(&format!("bfav_{host}"), &bytes) {
+                    if let Some(file) = file {
+                        let _ = std::fs::create_dir_all(favicon_dir());
+                        let _ = std::fs::write(file, &bytes);
+                    }
+                    ICONS.with(|i| i.borrow_mut().insert(host));
+                }
+            }
+            publish_bookmarks();
+        });
+    });
+}
+
+/// Decode a PNG (CEF's decoder) and register it with the script host as `host:<name>` (main thread).
+pub fn register_png(name: &str, png: &[u8]) -> bool {
+    let Some(image) = image_create() else { return false };
+    if image.add_png(1.0, Some(png)) == 0 {
+        return false;
+    }
+    let (mut w, mut h) = (0, 0);
+    let Some(bitmap) = image.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h)) else {
+        return false;
+    };
+    let mut pixels = vec![0u8; bitmap.size()];
+    bitmap.data(Some(&mut pixels), 0);
+    let Ok(data) = zgx::image::ImageData::new(w as u32, h as u32, pixels) else { return false };
+    let Some(host) = crate::pages::host() else { return false };
+    host.image(name, Some(std::sync::Arc::new(data)));
+    true
+}
+
+/// The active tab's url and title.
+fn active_page() -> Option<(TabId, String, String)> {
+    let snapshot = tabs::SNAPSHOT.lock().unwrap().clone();
+    if let Some(t) = snapshot.into_iter().find(|t| t.active) {
+        return Some((t.id, t.url, t.title));
+    }
+    // A private tab is not in the snapshot.
+    let id = tabs::with(|t| t.active_id()).flatten()?;
+    let browser = tabs::with(|t| t.browser(id)).flatten()?;
+    let url = CefString::from(&browser.main_frame()?.url()).to_string();
+    Some((id, url.clone(), url))
+}
+
+// --- Site info ---
+
+/// (kind, label, CEF type) of the permissions the site info row shows.
+const PERMISSIONS: &[(&str, &str, ContentSettingTypes)] = &[
+    ("camera", "Camera", ContentSettingTypes::MEDIASTREAM_CAMERA),
+    ("microphone", "Microphone", ContentSettingTypes::MEDIASTREAM_MIC),
+    ("location", "Location", ContentSettingTypes::GEOLOCATION),
+    ("notifications", "Notifications", ContentSettingTypes::NOTIFICATIONS),
+];
+
+/// "secure" (https), "insecure" (http), or "local" (Kite's own pages, files, extensions).
+pub fn security(url: &str) -> &'static str {
+    if url.starts_with("https://") {
+        "secure"
+    } else if url.starts_with("http://") {
+        "insecure"
+    } else {
+        "local"
+    }
+}
+
+fn setting_name(v: ContentSettingValues) -> &'static str {
+    if v == ContentSettingValues::ALLOW {
+        "allow"
+    } else if v == ContentSettingValues::BLOCK {
+        "block"
+    } else {
+        "ask"
+    }
+}
+
+/// `kite.site_info` for the active tab (main thread).
+fn publish_site_info() {
+    let Some(id) = tabs::with(|t| t.active_id()).flatten() else { return };
+    let Some(browser) = tabs::with(|t| t.browser(id)).flatten() else {
+        agent_runner::set_shared("kite.site_info", Json::Null);
+        return;
+    };
+    let host = browser.host().unwrap();
+    let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+    let context = host.request_context();
+    let cef_url = CefString::from(url.as_str());
+    let permissions: Vec<Json> = PERMISSIONS
+        .iter()
+        .map(|(kind, label, t)| {
+            let value = context.as_ref().map_or(ContentSettingValues::DEFAULT, |c| c.content_setting(Some(&cef_url), Some(&cef_url), *t));
+            json!({"kind": kind, "label": label, "value": setting_name(value)})
+        })
+        .collect();
+    agent_runner::set_shared(
+        "kite.site_info",
+        json!({
+            "tab": id,
+            "url": url,
+            "host": crate::pages::site(&url),
+            "security": security(&url),
+            "permissions": permissions,
+            "devtools": host.has_dev_tools() == 1,
+        }),
+    );
+}
+
+fn reset_permission(kind: &str) {
+    let Some(browser) = crate::pages::active_browser() else { return };
+    let Some((_, _, t)) = PERMISSIONS.iter().find(|p| p.0 == kind) else { return };
+    let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+    let url = CefString::from(url.as_str());
+    if let Some(context) = browser.host().unwrap().request_context() {
+        context.set_content_setting(Some(&url), Some(&url), *t, ContentSettingValues::DEFAULT);
+    }
+    publish_site_info();
+}
+
+// --- Page tools ---
+
+fn open_devtools() {
+    let Some(browser) = crate::pages::active_browser() else { return };
+    let host = browser.host().unwrap();
+    // A window of its own (no parent): Chrome style, as CEF makes it.
+    host.show_dev_tools(Some(&WindowInfo::default()), None, Some(&BrowserSettings::default()), None);
+    publish_site_info();
+}
+
+/// macOS's share menu for the active page's URL, by the window's top left (where the popup was).
+fn share_page() {
+    use objc2::{rc::Retained, runtime::AnyObject, AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApp, NSSharingServicePicker};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL};
+    let Some((_, url, _)) = active_page() else { return };
+    let Some(link) = NSURL::URLWithString(&NSString::from_str(&url)) else { return };
+    let mtm = MainThreadMarker::new().unwrap();
+    let Some(view) = NSApp(mtm).keyWindow().and_then(|w| w.contentView()) else { return };
+    let item: Retained<AnyObject> = link.into();
+    let items = NSArray::from_retained_slice(&[item]);
+    let picker = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+    let h = view.bounds().size.height;
+    let y = if view.isFlipped() { 60.0 } else { h - 60.0 };
+    picker.showRelativeToRect_ofView_preferredEdge(NSRect::new(NSPoint::new(120.0, y), NSSize::new(1.0, 1.0)), &view, NSRectEdge::MaxX);
+}
+
+/// The visible page as a PNG in ~/Downloads, then a notice.
+fn screenshot_page() {
+    let Some((tab, _, title)) = active_page() else { return };
+    std::thread::spawn(move || {
+        use base64::Engine;
+        use kite_automation::Cdp;
+        let shot = crate::cdp::TabCdp { tab }.send("Page.captureScreenshot", json!({"format": "png"}));
+        let notice = match shot.ok().and_then(|v| base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()) {
+            Some(png) => {
+                let dir = PathBuf::from(std::env::var("HOME").unwrap()).join("Downloads");
+                let name: String = title.chars().filter(|c| !"/:\\".contains(*c)).take(60).collect();
+                let path = crate::downloads::unique_path(&dir, &format!("{} screenshot.png", name.trim()));
+                match std::fs::write(&path, png) {
+                    Ok(()) => json!({"text": format!("Saved {} in Downloads", path.file_name().unwrap().to_string_lossy()), "kind": "success"}),
+                    Err(e) => json!({"text": format!("Could not save the screenshot: {e}"), "kind": "error"}),
+                }
+            }
+            None => json!({"text": "Could not take a screenshot of this page", "kind": "error"}),
+        };
+        main_thread::run(move || agent_runner::notice(notice));
+    });
+}
+
+/// Reader mode: the page's main text alone, set for reading; run again (or reload) for the page.
+const READER_JS: &str = r#"(() => {
+  if (window.__kiteReader) { location.reload(); return; }
+  window.__kiteReader = true;
+  const score = el => [...el.querySelectorAll('p')].reduce((n, p) => n + p.innerText.length, 0);
+  let best = document.querySelector('article') || document.querySelector('main');
+  if (!best || score(best) < 400) {
+    best = document.body;
+    for (const el of document.querySelectorAll('div, section')) if (score(el) > score(best) * 0.6 && el.querySelectorAll('p').length > 2 && el !== document.body) best = el;
+  }
+  const body = best.cloneNode(true);
+  body.querySelectorAll('script, style, nav, aside, form, iframe, button, footer, header, noscript, [role=navigation], [aria-hidden=true]').forEach(e => e.remove());
+  const title = document.title;
+  document.head.querySelectorAll('style, link[rel=stylesheet]').forEach(e => e.remove());
+  document.body.removeAttribute('style');
+  document.body.innerHTML = '';
+  const style = document.createElement('style');
+  style.textContent = `html{background:#f7f3ec}body{margin:0;font:19px/1.65 Georgia,serif;color:#2a2520}
+    .kr{max-width:680px;margin:0 auto;padding:56px 24px 96px}.kr h1.kt{font-size:34px;line-height:1.2;margin:0 0 28px}
+    .kr img,.kr video,.kr figure{max-width:100%;height:auto}.kr a{color:#b2541a}.kr *{max-width:100%;float:none!important;position:static!important}
+    @media (prefers-color-scheme: dark){html{background:#1d1b19}body{color:#e8e2d8}.kr a{color:#f0965a}}`;
+  document.head.appendChild(style);
+  const wrap = document.createElement('div');
+  wrap.className = 'kr';
+  const h = document.createElement('h1');
+  h.className = 'kt';
+  h.textContent = title;
+  wrap.append(h, body);
+  document.body.appendChild(wrap);
+  scrollTo(0, 0);
+})()"#;
+
+// --- Actions ---
+
+pub fn install(host: &ScriptHost) {
+    for name in ACTIONS {
+        host.action(*name, move |arg| invoke(name, &arg));
+    }
+    agent_runner::set_shared("kite.sidebar_width", json!(load_width(&width_path())));
+}
+
+/// CEF is up (its image decoder too): bookmarks with their favicons, and extensions with their icons.
+pub fn cef_ready() {
+    publish_bookmarks();
+    crate::extensions::publish();
+}
+
+pub fn invoke(name: &str, arg: &Value) {
+    let a: Json = serde_json::from_str(&arg.to_json()).unwrap_or(Json::Null);
+    let s = |k: &str| a[k].as_str().unwrap_or_default().to_string();
+    match name {
+        "set_sidebar_width" => {
+            let w = a.as_f64().map_or(DEFAULT_WIDTH, clamp_width);
+            if let Err(e) = std::fs::write(width_path(), w.to_string()) {
+                eprintln!("kite: sidebar_width: {e}");
+            }
+            agent_runner::set_shared("kite.sidebar_width", json!(w));
+        }
+        "toggle_bookmark" => {
+            let Some((_, url, title)) = active_page() else { return };
+            if !url.starts_with("http") {
+                return;
+            }
+            let ids = store_glue::with(|st| st.bookmarks_of(&url)).unwrap_or_default();
+            if ids.is_empty() {
+                store_glue::with(|st| st.add_bookmark(&url, &title, TOP_FOLDER));
+            } else {
+                for id in ids {
+                    store_glue::with(|st| st.remove_bookmark(id));
+                }
+            }
+            publish_bookmarks();
+        }
+        "add_bookmark" => {
+            let url = s("url");
+            if url.is_empty() {
+                return;
+            }
+            let title = if s("title").is_empty() { url.clone() } else { s("title") };
+            let folder = a["folder"].as_str().unwrap_or(TOP_FOLDER).to_string();
+            store_glue::with(|st| st.add_bookmark(&url, &title, &folder));
+            publish_bookmarks();
+        }
+        "remove_bookmark" => {
+            if let Some(id) = a.as_i64() {
+                store_glue::with(|st| st.remove_bookmark(id));
+                publish_bookmarks();
+            }
+        }
+        "move_bookmark" => {
+            let Some(id) = a["id"].as_i64() else { return };
+            let folder = a["folder"].as_str().unwrap_or(TOP_FOLDER).to_string();
+            let index = a["index"].as_u64().unwrap_or(u64::MAX) as usize;
+            store_glue::with_mut(|st| st.move_bookmark(id, &folder, index));
+            publish_bookmarks();
+        }
+        "rename_bookmark_folder" => {
+            let (from, to) = (s("from"), s("to"));
+            if !from.is_empty() && !to.trim().is_empty() && !to.contains('/') {
+                // The last part of the path is renamed: "Bar/Dev" to "Work" is "Bar/Work".
+                let to = match from.rsplit_once('/') {
+                    Some((parent, _)) => format!("{parent}/{}", to.trim()),
+                    None => to.trim().to_string(),
+                };
+                store_glue::with(|st| st.rename_bookmark_folder(&from, &to));
+                publish_bookmarks();
+            }
+        }
+        "site_info" => publish_site_info(),
+        "reset_site_permission" => reset_permission(&s("kind")),
+        "open_devtools" => open_devtools(),
+        "share_page" => share_page(),
+        "screenshot_page" => screenshot_page(),
+        "reader_mode" => {
+            tabs::with(|t| t.eval(READER_JS));
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn badges_from_titles() {
+        assert_eq!(badge("(12) Inbox"), Some("12".into()));
+        assert_eq!(badge("Inbox (3) - me@x.com - Gmail"), Some("3".into()));
+        assert_eq!(badge("(1,234) Feed"), None, "not a plain count");
+        assert_eq!(badge("(250) Notifications"), Some("99+".into()));
+        assert_eq!(badge("(99+) Feed"), Some("99+".into()));
+        assert_eq!(badge("(9+) Feed"), Some("9+".into()));
+        assert_eq!(badge("(0) Inbox"), None);
+        assert_eq!(badge("Rust (programming language)"), None);
+        assert_eq!(badge("Notes (draft) (4)"), Some("4".into()), "the first count, after other brackets");
+        assert_eq!(badge("Plain title"), None);
+        assert_eq!(badge("Dune (2021) - IMDb"), None, "a year is not a count");
+    }
+
+    #[test]
+    fn width_is_clamped_and_kept() {
+        assert_eq!(clamp_width(100.0), MIN_WIDTH);
+        assert_eq!(clamp_width(900.0), MAX_WIDTH);
+        assert_eq!(clamp_width(301.4), 301.0);
+        assert_eq!(clamp_width(f64::NAN), DEFAULT_WIDTH);
+        let dir = std::env::temp_dir().join(format!("kite-sidebar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sidebar_width");
+        assert_eq!(load_width(&path), DEFAULT_WIDTH, "no file: the default");
+        std::fs::write(&path, "320").unwrap();
+        assert_eq!(load_width(&path), 320.0);
+        std::fs::write(&path, "9000").unwrap();
+        assert_eq!(load_width(&path), MAX_WIDTH);
+        std::fs::write(&path, "wide").unwrap();
+        assert_eq!(load_width(&path), DEFAULT_WIDTH);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn security_from_scheme() {
+        assert_eq!(security("https://a.com"), "secure");
+        assert_eq!(security("http://a.com"), "insecure");
+        assert_eq!(security("chrome-extension://abc/popup.html"), "local");
+    }
+}

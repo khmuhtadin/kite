@@ -391,6 +391,7 @@ impl Tabs {
                     "used": place.map(|p| p.used),
                     "preview": t.preview.as_ref().filter(|_| Some(t.id) != self.active),
                     "profile": crate::profiles::of_tab(t.id),
+                    "badge": crate::sidebar::badge(&t.title),
                 })
             })
             .collect();
@@ -772,14 +773,19 @@ impl Tabs {
     // --- Peek ---
 
     pub fn open_peek(&mut self, url: &str) {
+        // The peek shares the page's cookies: the active tab's profile.
+        let profile = self.active.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.into());
+        self.open_peek_in(url, &profile);
+    }
+
+    /// A peek in `profile` (an extension's popup: the default profile, where extensions load).
+    pub fn open_peek_in(&mut self, url: &str, profile: &str) {
         if self.quitting {
             return;
         }
         self.close_peek();
         let id = next_id();
-        // The peek shares the page's cookies: the active tab's profile.
-        let profile = self.active.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.into());
-        crate::profiles::set_tab(id, &profile);
+        crate::profiles::set_tab(id, profile);
         let Some(live) = self.create_browser(id, url) else { return };
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);
@@ -1262,6 +1268,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
+        0x44 => Some("bookmark_page"),  // D
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0

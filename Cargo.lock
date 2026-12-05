@@ -2214,6 +2214,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
  "zgx",
  "zgx-desktop",

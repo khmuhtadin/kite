@@ -104,10 +104,16 @@ end
 local Header = require("./features/agent/header")
 local Loadouts = require("./features/agent/loadouts")
 local ModelsPage = require("./features/settings_models")
+-- The sidebar: dragged wider, its bookmarks with a folder open, the page popup, the profile switcher.
+for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions", "pop:profiles" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
+local Extensions = require("./features/extensions")
+local Bookmarks = require("./features/bookmarks")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
-	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen }
+	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -186,6 +192,8 @@ ui.effect(function()
 			(if e == "panel:history" then Header.menuOpen else Loadouts.open):set(true)
 		end)
 	end
+	Bookmarks.folders:set(if e == "sidebar:bookmarks" then { ["Bookmarks Bar/Dev"] = true } else {})
+	H.mock.set_space_profile(if e == "pop:profiles" then "work" else "default")
 	if e == "page:autofill" then
 		ui.after(500, function()
 			Passwords.sheetOpen:set(true)
@@ -357,6 +365,7 @@ end
 
 local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
+		or e == "sidebar:resize"
 		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" or string.sub(e, 1, 10) == "fullscreen" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then

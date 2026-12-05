@@ -227,7 +227,7 @@ end
 local function middle(): any
 	return ui.column {
 		grow = 1,
-		min_w = 360,
+		min_w = 400,
 		h_full = true,
 		items = "center",
 		topBar(),
@@ -329,8 +329,9 @@ local function tabStrip(): any
 		},
 		ui.div { w = 1, h = 16, mx = 4, shrink = 0, bg = C.line_subtle },
 		ui.each(paneTabs, function(id: number)
+			local t = H.tab(id)
 			return paneTab {
-				label = "Show tab",
+				label = "Show " .. (if t then t.title else "tab"),
 				lit = function()
 					local t = H.tab(id)
 					return Full.paneMode:get() == "page" and t ~= nil and t.active
@@ -383,12 +384,12 @@ local function pane(page: () -> any): any
 	return ui.column {
 		w = Full.paneWidth,
 		shrink = 1,
-		min_w = 280,
+		min_w = 260,
 		h_full = true,
 		relative = true,
 		pr = S.gap,
 		pb = S.gap,
-		Resize { value = Full.paneWidth, min = 360, max = 960, default = 520 },
+		Resize { value = Full.paneWidth, min = 260, max = 960, default = 520 },
 		tabStrip(),
 		ui.switch(Full.paneMode, {
 			subagents = function()
@@ -422,7 +423,8 @@ function Full.view(page: () -> any): any
 			ui.after(50, Composer.focus)
 		end,
 		on_key = function(e: any)
-			if e.key == "Escape" then
+			-- Esc with a draft in the composer is the composer's.
+			if e.key == "Escape" and Composer.draft:peek() == "" then
 				exit()
 				return true
 			end

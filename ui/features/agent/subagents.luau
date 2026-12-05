@@ -46,7 +46,22 @@ local function child(c: any, depth: number, rows: { any })
 			gap = 1,
 			ui.text { c.title, truncate = true, text_size = T.type.label.size, weight = 500 },
 			ui.text {
-				(if a then Names.name(a) else c.agent) .. "  ·  " .. (if c.status == "working" and c.step then c.step else WORD[c.status] or c.status),
+				function()
+					-- The step changes without a rebuild.
+					local cur = c
+					local chat = H.chat:get() :: any
+					local function find(list: { any })
+						for _, k in list do
+							if k.id == c.id then
+								cur = k
+							end
+							find(k.children or {})
+						end
+					end
+					find(if chat then chat.children or {} else {})
+					local step = if cur.status == "working" and cur.step then cur.step else WORD[cur.status] or cur.status
+					return (if a then Names.name(a) else c.agent) .. "  ·  " .. step
+				end,
 				truncate = true,
 				text_size = 11.5,
 				color = if c.status == "error" then C.danger_text elseif c.status == "working" then C.accent_text else C.text_muted,
@@ -134,7 +149,7 @@ end
 local function signature(list: { any }): string
 	local out = ""
 	for _, c in list do
-		out ..= c.id .. c.status .. (c.step or "") .. "(" .. signature(c.children or {}) .. ")"
+		out ..= c.id .. c.status .. "(" .. signature(c.children or {}) .. ")"
 	end
 	return out
 end

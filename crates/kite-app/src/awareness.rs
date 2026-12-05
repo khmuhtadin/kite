@@ -122,7 +122,10 @@ fn capture(tab: TabId) {
         if !capturing() || !allowed_url(&page.url) {
             return;
         }
-        if store_glue::with(|s| s.add_capture("page", &page.url, &page.title, &page.text)).flatten().is_some() {
+        // Saved passwords never reach kite.db (a "show password" page, a password in the page's text).
+        let title = crate::vault::scrub_url(&page.url, page.title);
+        let text = crate::vault::scrub_url(&page.url, page.text);
+        if store_glue::with(|s| s.add_capture("page", &page.url, &title, &text)).flatten().is_some() {
             main_thread::run(publish);
         }
     });
@@ -283,7 +286,8 @@ pub fn history_search(query: &str, since: i64) -> anyhow::Result<Vec<Json>> {
     let mut out = Vec::new();
     if enabled() {
         for h in store_glue::with(|s| s.search_captures(query, since, 20)).unwrap_or_default() {
-            out.push(json!({"id": h.id, "kind": h.kind, "title": h.title, "url": h.url, "at": h.at, "snippet": h.snippet}));
+            let (title, snippet) = (crate::vault::scrub_url(&h.url, h.title), crate::vault::scrub_url(&h.url, h.snippet));
+            out.push(json!({"id": h.id, "kind": h.kind, "title": title, "url": h.url, "at": h.at, "snippet": snippet}));
         }
     }
     let visits = store_glue::with(|s| s.search_history(query, 200)).ok_or_else(|| anyhow::anyhow!("history search failed"))?;
@@ -296,7 +300,9 @@ pub fn history_search(query: &str, since: i64) -> anyhow::Result<Vec<Json>> {
 pub fn history_read(id: i64) -> anyhow::Result<Json> {
     anyhow::ensure!(enabled(), "Context awareness is off (Settings > Memory > Awareness)");
     let c = store_glue::with(|s| s.capture(id)).flatten().ok_or_else(|| anyhow::anyhow!("no capture {id}"))?;
-    Ok(json!({"kind": c.kind, "url": c.url, "title": c.title, "at": c.at, "text": c.text}))
+    // Captured before the login was saved: masked now.
+    let (title, text) = (crate::vault::scrub_url(&c.url, c.title), crate::vault::scrub_url(&c.url, c.text));
+    Ok(json!({"kind": c.kind, "url": c.url, "title": title, "at": c.at, "text": text}))
 }
 
 // --- Settings. ---

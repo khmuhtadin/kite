@@ -31,9 +31,36 @@ pub fn set_installed(found: Vec<Installed>) {
     *INSTALLED.lock().unwrap() = found;
 }
 
-/// The user stopped chat `chat`: its subagents stop too.
-pub fn stop_children(chat: i64) {
-    ORCHESTRA.cancel_children(chat);
+/// The user stopped chat `chat`: it (when a subagent) and its subagents stop. Returns the chats stopped.
+pub fn stop(chat: i64) -> Vec<i64> {
+    match ORCHESTRA.info(chat) {
+        Some(_) => ORCHESTRA.cancel(chat),
+        None => ORCHESTRA.cancel_children(chat),
+    }
+    tree(chat)
+}
+
+/// `chat` and every chat under it.
+fn tree(chat: i64) -> Vec<i64> {
+    let mut ids = vec![chat];
+    let mut i = 0;
+    while i < ids.len() {
+        let rows = store_glue::with(|s| s.child_chats(ids[i])).unwrap_or_default();
+        ids.extend(rows.iter().map(|c| c.id));
+        i += 1;
+    }
+    ids
+}
+
+/// The person wrote in a subagent's chat: a follow-up for it. None: `chat` is no subagent this run.
+pub fn steer(chat: i64, text: &str) -> Option<anyhow::Result<()>> {
+    let info = ORCHESTRA.info(chat)?;
+    Some(ORCHESTRA.send(info.parent, chat, text))
+}
+
+/// The chats of the subagents working now.
+pub fn working() -> Vec<i64> {
+    ORCHESTRA.all().into_iter().filter(|i| i.status == Status::Working).map(|i| i.id).collect()
 }
 
 /// The approval card's agent: a subagent says which one it is.
@@ -103,7 +130,7 @@ impl Hooks for AppHooks {
 
     fn approve(&self, chat: i64, mut action: kite_perm::Action) -> bool {
         action.agent = label(Some(chat), &action.agent);
-        approvals::check(action)
+        approvals::check(Some(chat), action)
     }
 
     /// Saved as the chat's messages (contract.luau `Message`), so opening the chat shows what it did.

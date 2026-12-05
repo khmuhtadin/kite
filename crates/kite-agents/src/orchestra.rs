@@ -250,6 +250,11 @@ impl Orchestra {
         self.lock().iter().filter(|s| s.info.parent == parent).map(|s| s.info.clone()).collect()
     }
 
+    /// Every subagent, oldest first.
+    pub fn all(&self) -> Vec<Info> {
+        self.lock().iter().map(|s| s.info.clone()).collect()
+    }
+
     pub fn info(&self, id: i64) -> Option<Info> {
         self.lock().iter().find(|s| s.info.id == id).map(|s| s.info.clone())
     }

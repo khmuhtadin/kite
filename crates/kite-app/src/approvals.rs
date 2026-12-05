@@ -1,9 +1,10 @@
 //! The one approval path. Every action an agent wants to take (Claude's
 //! `approve` tool, kite-mcp's browser checks, Codex/ACP/OpenAI permission
 //! events) comes here: kite-perm's Policy decides; Allow runs, Deny refuses,
-//! Ask shows one card in the open chat (`kite.chat.pending`) and blocks the
-//! calling (worker) thread until `answer` is called. Never call `check` on
-//! the main thread.
+//! Ask queues a card for the asking chat and blocks the calling (worker)
+//! thread until `answer` is called. A chat's card shows when that chat is open
+//! (`kite.chat.pending`); `kite.pending_count` counts them all. Never call
+//! `check` on the main thread.
 use crate::{agent_runner, main_thread, store_glue};
 use kite_perm::{Action, Category, Decision, Mode, Policy, Scope};
 use serde_json::{json, Value};
@@ -21,6 +22,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 struct Waiting {
     id: String,
+    /// The asking chat; None: an agent from outside Kite.
+    chat: Option<i64>,
     action: Action,
     card: Value,
     answer: mpsc::Sender<bool>,
@@ -31,16 +34,16 @@ fn rules_path() -> PathBuf {
 }
 
 /// Blocks until the user answers when the policy says Ask.
-pub fn check(action: Action) -> bool {
+pub fn check(chat: Option<i64>, action: Action) -> bool {
     let (category, decision) = POLICY.lock().unwrap().decide(&action);
     match decision {
         Decision::Allow => true,
         Decision::Deny => false,
-        Decision::Ask => ask(action, category),
+        Decision::Ask => ask(chat, action, category),
     }
 }
 
-fn ask(action: Action, category: Category) -> bool {
+fn ask(chat: Option<i64>, action: Action, category: Category) -> bool {
     let id = format!("a{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let card = kite_perm::describe(&action);
     let card = json!({
@@ -52,14 +55,24 @@ fn ask(action: Action, category: Category) -> bool {
     });
     eprintln!("kite: approval {id}: {}", card["headline"]);
     let (tx, rx) = mpsc::channel();
-    WAITING.lock().unwrap().push(Waiting { id, action, card, answer: tx });
+    WAITING.lock().unwrap().push(Waiting { id, chat, action, card, answer: tx });
     main_thread::run(agent_runner::publish);
     rx.recv().unwrap_or(false)
 }
 
-/// The card to show: the oldest unanswered one.
-pub fn pending() -> Option<Value> {
-    WAITING.lock().unwrap().first().map(|w| w.card.clone())
+/// The card to show in chat `open` (None: no chat open): its oldest, or an outside agent's.
+pub fn pending(open: Option<i64>) -> Option<Value> {
+    WAITING.lock().unwrap().iter().find(|w| w.chat == open || w.chat.is_none()).map(|w| w.card.clone())
+}
+
+/// Whether chat `chat` waits for an answer.
+pub fn waiting(chat: i64) -> bool {
+    WAITING.lock().unwrap().iter().any(|w| w.chat == Some(chat))
+}
+
+/// `kite.pending_count`: cards waiting in every chat.
+pub fn count() -> usize {
+    WAITING.lock().unwrap().len()
 }
 
 /// The user's answer (main thread). `remember`: "session" | "project".
@@ -90,7 +103,18 @@ pub fn answer(id: &str, allow: bool, remember: Option<&str>) {
     });
 }
 
-/// Refuse everything still waiting (the agent was stopped).
+/// Refuse what `chats` still wait for (they were stopped).
+pub fn deny(chats: &[i64]) {
+    WAITING.lock().unwrap().retain(|w| match w.chat {
+        Some(c) if chats.contains(&c) => {
+            let _ = w.answer.send(false);
+            false
+        }
+        _ => true,
+    });
+}
+
+/// Refuse everything still waiting (Kite quits).
 pub fn deny_all() {
     for w in WAITING.lock().unwrap().drain(..) {
         let _ = w.answer.send(false);
@@ -150,6 +174,6 @@ impl kite_mcp::Approver for KiteApprover {
         let id = chat.and_then(|c| c.parse::<i64>().ok());
         a.agent = crate::orchestra::label(id, &a.agent);
         a.project_root = id.and_then(|id| store_glue::with(|s| s.chat(id))).map(|row| PathBuf::from(row.cwd));
-        check(a)
+        check(id, a)
     }
 }

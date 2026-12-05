@@ -543,6 +543,13 @@ return function(H: any): { [string]: any }
 		})
 	end)
 
+	-- Running chats: subagent 10 works, chat 5 waits for an approval.
+	ui.shared("kite.running", {} :: { contract.RunningChat }):set({
+		{ chat = 5, title = "Fix the flaky login test", agent = "claude-code", status = "waiting", pending_approval = true },
+		{ chat = 10, title = "Find hotels in Alfama under €150", agent = "claude-code", status = "working", pending_approval = false },
+	})
+	ui.shared("kite.pending_count", 0):set(1)
+
 	local nextProject = 2
 	mock.new_project = function(arg: { name: string, folder: string? })
 		nextProject += 1

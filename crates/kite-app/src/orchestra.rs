@@ -225,6 +225,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             Ok(id)
         })
         .context("cannot save the subagent's chat")?;
+        crate::profiles::set_chat(id, &crate::profiles::of_chat(caller));
         let (url, token) = mcp_host::endpoint();
         let cfg = SessionConfig {
             cwd,

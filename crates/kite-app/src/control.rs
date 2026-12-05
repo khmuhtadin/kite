@@ -55,6 +55,7 @@ impl kite_mcp::KiteControl for KiteControl {
                 Ok(pretty(&json!({
                     "version": env!("CARGO_PKG_VERSION"),
                     "tabs": tab_count,
+                    "profiles": crate::profiles::status(),
                     "agents": agents,
                     "providers": provider_list(),
                     "permission_mode": if mode.is_null() { json!("guard") } else { mode },

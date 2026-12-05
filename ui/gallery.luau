@@ -51,6 +51,10 @@ local BROWSER = {
 for _, e in BROWSER do
 	table.insert(ENTRIES, e)
 end
+-- Profiles: Settings › Profiles, the composer's profile pill, the sidebar's profile marks.
+for _, e in { "settings:profiles", "panel:profile", "sidebar:profiles" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,

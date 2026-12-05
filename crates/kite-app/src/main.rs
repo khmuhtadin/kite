@@ -36,6 +36,7 @@ mod popups;
 mod prefs;
 mod previews;
 mod private;
+mod profiles;
 mod projects;
 mod providers;
 mod rich;
@@ -155,6 +156,7 @@ fn main() {
             safety::install(&host);
             pages::install(&host);
             tab_actions::install(&host);
+            profiles::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

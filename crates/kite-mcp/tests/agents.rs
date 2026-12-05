@@ -6,14 +6,21 @@ use kite_mcp::{Browser, Server, TabId, TabInfo};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-struct Tabs;
+/// Tab 3 is in profile "work", as are chat 7's tabs; `open` records the profile asked for.
+#[derive(Default)]
+struct Tabs(Mutex<Vec<String>>);
 
 impl Browser for Tabs {
     fn tabs(&self) -> Vec<TabInfo> {
-        (1..=3).map(|id| TabInfo { id, url: format!("https://t{id}/"), title: String::new(), active: id == 1 }).collect()
+        let profile = |id| if id == 3 { "work" } else { "default" };
+        (1..=3).map(|id| TabInfo { id, url: format!("https://t{id}/"), title: String::new(), active: id == 1, profile: profile(id).into() }).collect()
     }
-    fn open(&self, _: &str) -> anyhow::Result<TabId> {
+    fn open(&self, _: &str, profile: &str) -> anyhow::Result<TabId> {
+        self.0.lock().unwrap().push(profile.into());
         anyhow::bail!("no browser")
+    }
+    fn chat_profile(&self, chat: Option<&str>) -> String {
+        if chat == Some("7") { "work" } else { "default" }.into()
     }
     fn cdp(&self, _: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>> {
         anyhow::bail!("no browser")
@@ -58,7 +65,7 @@ fn call(server: &Server, chat: Option<&str>, name: &str, args: Value) -> Value {
 fn agent_tools() {
     let fake = fake();
     let rec = Arc::new(Recorder::default());
-    let server = Server::new(Arc::new(Tabs), rec.clone(), Arc::new(Notes::default()), Arc::new(NoControl));
+    let server = Server::new(Arc::new(Tabs::default()), rec.clone(), Arc::new(Notes::default()), Arc::new(NoControl));
 
     let listed = server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), None).unwrap();
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -94,11 +101,25 @@ fn agent_tools() {
 fn denied_agent_tools_do_not_run() {
     let fake = fake();
     let rec = Arc::new(Recorder { deny: vec!["agents_cancel".into()], ..Default::default() });
-    let server = Server::new(Arc::new(Tabs), rec, Arc::new(Notes::default()), Arc::new(NoControl));
+    let server = Server::new(Arc::new(Tabs::default()), rec, Arc::new(Notes::default()), Arc::new(NoControl));
     let out = call(&server, Some("9"), "agents_cancel", json!({"id": 3}));
     assert_eq!(out["isError"], true);
     assert!(out["content"][0]["text"].as_str().unwrap().contains("denied"));
     assert!(!fake.0.lock().unwrap().iter().any(|c| c.0 == 9));
+}
+
+#[test]
+fn chats_open_tabs_in_their_profile() {
+    let tabs = Arc::new(Tabs::default());
+    let server = Server::new(tabs.clone(), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(NoControl));
+    call(&server, Some("7"), "open", json!({"url": "https://a.com/"}));
+    call(&server, None, "open", json!({"url": "https://a.com/"}));
+    // `request` reuses a tab on the site only in the chat's profile: none here, so it opens one in "work".
+    call(&server, Some("7"), "request", json!({"url": "https://t1/x"}));
+    assert_eq!(*tabs.0.lock().unwrap(), ["work", "default", "work"]);
+    let out = call(&server, Some("7"), "tabs", json!({}));
+    let listed: Vec<TabInfo> = serde_json::from_str(out["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(listed[2].profile, "work");
 }
 
 struct NoControl;

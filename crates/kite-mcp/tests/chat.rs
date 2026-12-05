@@ -13,8 +13,11 @@ impl Browser for NoBrowser {
     fn tabs(&self) -> Vec<TabInfo> {
         Vec::new()
     }
-    fn open(&self, _: &str) -> anyhow::Result<TabId> {
+    fn open(&self, _: &str, _: &str) -> anyhow::Result<TabId> {
         anyhow::bail!("no browser")
+    }
+    fn chat_profile(&self, _: Option<&str>) -> String {
+        "default".into()
     }
     fn cdp(&self, _: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>> {
         anyhow::bail!("no browser")

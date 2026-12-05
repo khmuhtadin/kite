@@ -1,0 +1,26 @@
+[package]
+name = "kite-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kite"
+path = "src/main.rs"
+
+[[bin]]
+name = "kite-helper"
+path = "src/bin/helper.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+kite-automation = { path = "../kite-automation" }
+cef = { version = "=158.0.0", default-features = false }
+zgx = "0.2.0"
+zgx-desktop = "0.2.0"
+zgx-script = "0.2.0"
+zgx-run = { version = "0.2.0", default-features = false }
+objc2 = "0.6.4"
+objc2-foundation = "0.3.2"
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSEvent", "NSResponder", "NSView", "NSWindow"] }

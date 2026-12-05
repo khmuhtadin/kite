@@ -1,0 +1,167 @@
+//! A development driver, on only with `KITE_DEBUG=1`: every 300 ms it reads
+//! `/tmp/kite-cmd` (one command a line), runs it and deletes the file. Lets
+//! a script (or an agent without Screen Recording or Accessibility access)
+//! check the app end to end:
+//!
+//!   snap <path.png>       the window as shown, pages included (an app may
+//!                         capture its own windows without permission)
+//!   run <command id>      a Luau command, as its menu item or shortcut would
+//!   new <url> | nav <text> | close | select <index> | back | forward | reload
+//!   dump <path.json>      the tab model as published to Luau
+use crate::tabs;
+use std::{ffi::c_void, time::Duration};
+use zgx_script::ScriptHost;
+
+const REQUEST: &str = "/tmp/kite-cmd";
+
+pub fn start(host: &ScriptHost, cx: &mut zgx_desktop::WindowContext) {
+    if std::env::var_os("KITE_DEBUG").is_none() {
+        return;
+    }
+    let host = host.clone();
+    cx.tasks.spawn(async move {
+        loop {
+            zgx::timer::sleep(Duration::from_millis(300)).await;
+            let Ok(text) = std::fs::read_to_string(REQUEST) else { continue };
+            let _ = std::fs::remove_file(REQUEST);
+            for line in text.lines() {
+                run(&host, line.trim());
+            }
+        }
+    });
+}
+
+fn run(host: &ScriptHost, line: &str) {
+    let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
+    match verb {
+        "snap" => snapshot(arg),
+        "run" => {
+            host.run_command(arg);
+        }
+        "new" => {
+            tabs::with(|t| t.open(tabs::next_id(), &tabs::fix_url(arg)));
+        }
+        "nav" => {
+            tabs::with(|t| t.navigate(arg));
+        }
+        "close" => {
+            tabs::with(|t| {
+                if let Some(id) = t.active_id() {
+                    t.close(id)
+                }
+            });
+        }
+        "select" => {
+            let index: usize = arg.parse().unwrap_or(0);
+            let id = tabs::SNAPSHOT.lock().unwrap().get(index).map(|t| t.id);
+            if let Some(id) = id {
+                tabs::with(|t| t.select(id));
+            }
+        }
+        "back" => {
+            tabs::with(|t| t.back());
+        }
+        "forward" => {
+            tabs::with(|t| t.forward());
+        }
+        "reload" => {
+            tabs::with(|t| t.reload());
+        }
+        "dump" => {
+            let value = host.shared("kite.tabs", zgx_script::Value::Nil);
+            let json = value.with_untracked(|v| v.to_json());
+            let _ = std::fs::write(arg, json);
+        }
+        "js" => {
+            tabs::with(|t| t.eval(arg));
+        }
+        "views" => {
+            let mtm = objc2::MainThreadMarker::new().unwrap();
+            let mut out = String::new();
+            for window in objc2_app_kit::NSApp(mtm).windows().iter() {
+                if let Some(view) = window.contentView() {
+                    describe(&view, 0, &mut out);
+                }
+            }
+            let _ = std::fs::write(if arg.is_empty() { "/tmp/kite-views.txt" } else { arg }, out);
+        }
+        _ => eprintln!("kite debug: unknown command {line:?}"),
+    }
+}
+
+fn describe(view: &objc2_app_kit::NSView, depth: usize, out: &mut String) {
+    let f = view.frame();
+    out.push_str(&format!(
+        "{}{} frame=({:.0},{:.0} {:.0}x{:.0}) hidden={} flipped={} layer={}\n",
+        "  ".repeat(depth),
+        view.class().name().to_str().unwrap_or("?"),
+        f.origin.x,
+        f.origin.y,
+        f.size.width,
+        f.size.height,
+        view.isHidden(),
+        view.isFlipped(),
+        view.wantsLayer(),
+    ));
+    for child in view.subviews().iter() {
+        describe(&child, depth + 1, out);
+    }
+}
+
+// --- Capturing the app's own window (CoreGraphics + ImageIO). ---
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+type CFTypeRef = *const c_void;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGWindowListCreateImage(bounds: CGRect, option: u32, window: u32, image_option: u32) -> CFTypeRef;
+}
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    fn CGImageDestinationCreateWithURL(url: CFTypeRef, kind: CFTypeRef, count: usize, options: CFTypeRef) -> CFTypeRef;
+    fn CGImageDestinationAddImage(dest: CFTypeRef, image: CFTypeRef, properties: CFTypeRef);
+    fn CGImageDestinationFinalize(dest: CFTypeRef) -> bool;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFURLCreateFromFileSystemRepresentation(alloc: CFTypeRef, path: *const u8, len: isize, dir: bool) -> CFTypeRef;
+    fn CFStringCreateWithCString(alloc: CFTypeRef, s: *const u8, encoding: u32) -> CFTypeRef;
+    fn CFRelease(value: CFTypeRef);
+}
+
+fn snapshot(path: &str) {
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let windows = objc2_app_kit::NSApp(mtm).windows();
+    let Some(window) = windows.iter().find(|w| w.isVisible()) else {
+        eprintln!("kite debug: no window to snap");
+        return;
+    };
+    let number = window.windowNumber() as u32;
+    // CGRectNull: the window's own bounds. Including window, bounds ignore framing.
+    let null = CGRect { x: f64::INFINITY, y: f64::INFINITY, w: 0., h: 0. };
+    unsafe {
+        let image = CGWindowListCreateImage(null, 1 << 3, number, 1 << 0);
+        if image.is_null() {
+            eprintln!("kite debug: window capture failed");
+            return;
+        }
+        let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), path.as_ptr(), path.len() as isize, false);
+        let kind = CFStringCreateWithCString(std::ptr::null(), c"public.png".as_ptr().cast(), 0x0800_0100);
+        let dest = CGImageDestinationCreateWithURL(url, kind, 1, std::ptr::null());
+        CGImageDestinationAddImage(dest, image, std::ptr::null());
+        if !CGImageDestinationFinalize(dest) {
+            eprintln!("kite debug: could not write {path}");
+        }
+        for value in [dest, kind, url, image] {
+            CFRelease(value);
+        }
+    }
+}

@@ -36,7 +36,8 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 pub type TabId = u64;
 
-pub const NEW_TAB_URL: &str = "https://www.google.com/";
+/// A new tab: a blank page Kite hides, drawing its own new-tab view where the page is (ui/features/newtab.luau).
+pub const NEW_TAB_URL: &str = "about:blank";
 const SEARCH_URL: &str = "https://www.google.com/search?q=";
 /// The background of a page that sets none (Chromium's white: dark text on Kite's dark color was unreadable).
 const PAGE_BACKGROUND: u32 = 0xFF_FF_FF_FF;
@@ -234,6 +235,8 @@ pub struct Tabs {
     switcher: Option<(Vec<TabId>, usize)>,
     /// tidy_tabs is asking the agent.
     pub tidying: bool,
+    /// Recently closed tabs, newest first (closed.rs).
+    pub closed: Vec<crate::closed::Closed>,
 }
 
 impl Tabs {
@@ -252,6 +255,7 @@ impl Tabs {
             peek: None,
             switcher: None,
             tidying: false,
+            closed: Vec::new(),
         }
     }
 
@@ -363,7 +367,7 @@ impl Tabs {
                 let place = self.model.place(t.id);
                 json!({
                     "id": t.id,
-                    "title": if t.title.is_empty() { t.url.clone() } else { t.title.clone() },
+                    "title": if t.url == NEW_TAB_URL { "New Tab".to_string() } else if t.title.is_empty() { t.url.clone() } else { t.title.clone() },
                     "url": t.url,
                     "favicon": t.favicon,
                     "loading": t.loading,
@@ -403,7 +407,7 @@ impl Tabs {
         if !self.quitting {
             // Private tabs are never saved.
             let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": crate::profiles::of_tab(t.id)})).collect();
-            *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active});
+            *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active, "closed": self.closed});
         }
         crate::activity::changed();
     }
@@ -437,6 +441,7 @@ impl Tabs {
         let switcher = self.switcher.as_ref().map(|(tabs, index)| json!({"tabs": tabs, "index": index}));
         set("kite.switcher", json!(switcher));
         set("kite.tidying", json!(self.tidying));
+        set("kite.closed", json!(self.closed));
     }
 
     /// After the model changed: views, `kite.tabs` and the other keys.
@@ -459,6 +464,7 @@ impl Tabs {
         if let Ok(model) = serde_json::from_value::<TabModel>(saved["model"].clone()) {
             self.model = model;
         }
+        self.closed = serde_json::from_value(saved["closed"].clone()).unwrap_or_default();
         let mut ids = Vec::new();
         for t in saved["tabs"].as_array().into_iter().flatten() {
             let (Some(id), Some(url)) = (t["id"].as_u64(), t["url"].as_str()) else { continue };
@@ -595,7 +601,8 @@ impl Tabs {
                 Some(i) => NSRect::new(NSPoint::new(rects[i].0, 0.0), NSSize::new(rects[i].1, h)),
                 None => bounds,
             };
-            let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active);
+            // A new tab's blank page stays hidden: Kite draws the new-tab view there.
+            let shown = !covered && self.peek.is_none() && tab.url != NEW_TAB_URL && (pane.is_some() || Some(tab.id) == self.active);
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
@@ -647,7 +654,25 @@ impl Tabs {
         self.publish();
     }
 
+    /// Close a tab, remembering it in the recently closed list (private tabs never).
     pub fn close(&mut self, id: TabId) {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == id && !crate::private::is_private(t.id)) {
+            let c = crate::closed::Closed { url: t.url.clone(), title: t.title.clone(), profile: crate::profiles::of_tab(id), closed: now() };
+            crate::closed::push(&mut self.closed, c);
+        }
+        self.drop_tab(id);
+    }
+
+    /// Reopen a recently closed tab (`index` in `kite.closed`; None: the newest) in its profile.
+    pub fn reopen_closed(&mut self, index: Option<usize>) {
+        let Some(c) = crate::closed::take(&mut self.closed, index) else { return };
+        let id = next_id();
+        crate::profiles::set_tab(id, &c.profile);
+        self.open(id, &c.url);
+    }
+
+    /// Close a tab without remembering it.
+    fn drop_tab(&mut self, id: TabId) {
         let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t)).collect();
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
@@ -714,7 +739,7 @@ impl Tabs {
             let Some(t) = self.tabs.iter().find(|t| t.id == id) else { continue };
             let (url, title) = (t.url.clone(), t.title.clone());
             self.model.archived(url, title, now());
-            self.close(id);
+            self.drop_tab(id);
         }
     }
 
@@ -1220,6 +1245,8 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
         return match event.windows_key_code {
             0x4E => Some("new_private_tab"), // N
+            0x41 => Some("open_palette"),    // A
+            0x54 => Some("reopen_closed"),   // T
             0xBB => Some("zoom_in"),         // + (shift =)
             _ => None,
         };
@@ -1233,6 +1260,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
+        0x4B => Some("open_palette"),  // K
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0

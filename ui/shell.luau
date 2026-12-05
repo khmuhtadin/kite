@@ -13,6 +13,8 @@ local Sh = require("./kit/shaders")
 local Tabtools = require("./features/tabtools")
 local Activity = require("./features/activity")
 local Computer = require("./features/computer")
+local Newtab = require("./features/newtab")
+local Palette = require("./features/palette")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -21,7 +23,7 @@ local Shell = {}
 function Shell.commands()
 	ui.command { id = "new_tab", title = "New Tab", menu = "File", key = "cmd+t", reserved = true, run = function()
 		H.act("new_tab")
-		Sidebar.focusOmnibox()
+		Newtab.focus()
 	end }
 	ui.command { id = "close_tab", title = "Close Tab", menu = "File", key = "cmd+w", reserved = true, run = function()
 		H.act("close_tab")
@@ -41,6 +43,7 @@ function Shell.commands()
 	Pages.commands()
 	Tabtools.commands()
 	Activity.commands()
+	Palette.commands()
 end
 
 -- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
@@ -178,6 +181,7 @@ function Shell.page(): any
 		progressBar(),
 		ui.host_view { name = "web", grow = 1 },
 		if H.live then nil else standIn(),
+		Newtab.view(),
 		Activity.overlay(),
 		Tabtools.overlay(),
 		Pages.overlay(),
@@ -229,6 +233,7 @@ function Shell.root(build: () -> { any }): any
 			Sh.fill(props, Sh.recipe.grain, C.text, if T.dark then 0.05 else 0.07)
 		end
 		table.insert(props, Settings.dialog())
+		table.insert(props, Palette.view())
 		table.insert(props, Toast.host())
 		return ui.row(props)
 	end, {

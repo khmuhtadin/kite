@@ -26,7 +26,7 @@ return function(H: any): { [string]: any }
 				t.active = false
 			end
 			table.insert(tabs, {
-				id = nextTab, title = title or url or "New Tab", url = url or "https://www.google.com/", favicon = nil,
+				id = nextTab, title = title or url or "New Tab", url = url or "about:blank", favicon = nil,
 				loading = false, progress = 1, active = true, can_back = false, can_forward = false,
 				sleeping = false, screenshot = nil,
 				space = H.space:peek(), pinned = false, folder = nil, visible = true, folded = false, used = os.time(), preview = nil,
@@ -2111,6 +2111,85 @@ return function(H: any): { [string]: any }
 			} } })
 		elseif name == "savelogin" then
 			H.save_login:set({ tab = active.id, origin = origin, username = "maya.kite@gmail.com", update = false })
+		end
+	end
+	-- ── New tab and the search palette (fx/newtab) ─────────────────────────────────────────────────────────────
+	H.closed:set({
+		{ url = "https://www.figma.com/files/recent", title = "Recent files – Figma", profile = "default", closed = now - 300 },
+		{ url = "https://platform.claude.com/", title = "Sign in successful | Claude Platform", profile = "default", closed = now - 1800 },
+		{ url = "https://lobste.rs/", title = "Lobsters", profile = "default", closed = now - 7200 },
+	})
+	local closeBefore = mock.close_tab
+	mock.close_tab = function(id: number?)
+		for _, t in H.tabs:peek() do
+			if (t.id == id or (id == nil and t.active)) and t.url ~= "about:blank" then
+				H.closed:update(function(list)
+					table.insert(list, 1, { url = t.url, title = t.title, profile = "default", closed = os.time() })
+				end)
+			end
+		end
+		closeBefore(id)
+	end
+	mock.reopen_closed = function(index: number?)
+		local c = H.closed:peek()[(index or 0) + 1]
+		if c then
+			H.closed:update(function(list)
+				table.remove(list, (index or 0) + 1)
+			end)
+			openTab(c.url, c.title)
+		end
+	end
+	mock.open_palette = function()
+		H.open_palette:set(H.open_palette:peek() + 1)
+	end
+	local function matches(q: string, text: string): boolean
+		for word in string.gmatch(string.lower(q), "%S+") do
+			if not string.find(string.lower(text), word, 1, true) then
+				return false
+			end
+		end
+		return true
+	end
+	mock.palette_search = function(arg: { q: string })
+		local q = arg.q
+		local empty = string.match(q, "^%s*$") ~= nil
+		local r = { q = q, tabs = {}, closed = {}, chats = {}, bookmarks = {}, history = {} }
+		for _, t in H.tabs:peek() do
+			if not t.active and t.url ~= "about:blank" and #r.tabs < (if empty then 4 else 6) and matches(q, t.title .. " " .. t.url) then
+				table.insert(r.tabs, { id = t.id, title = t.title, url = t.url })
+			end
+		end
+		for i, c in H.closed:peek() do
+			if #r.closed < 4 and matches(q, c.title .. " " .. c.url) then
+				table.insert(r.closed, { index = i - 1, title = c.title, url = c.url, closed = c.closed })
+			end
+		end
+		for _, c in H.chats:peek() do
+			if #r.chats < (if empty then 3 else 5) and matches(q, c.title) then
+				table.insert(r.chats, { id = c.id, title = c.title, agent = c.agent, updated = c.updated })
+			end
+		end
+		if not empty then
+			for _, s in LIBRARY do
+				if matches(q, s.title .. " " .. s.url) then
+					table.insert(if s.kind == "bookmark" then r.bookmarks else r.history, { title = s.title, url = s.url })
+				end
+			end
+		end
+		H.palette:set(r)
+	end
+	-- Gallery: "newtab" puts a new tab in front.
+	local browserNewtab = mock.browser
+	function mock.browser(name: string)
+		browserNewtab(name)
+		if name == "newtab" then
+			for _, t in H.tabs:peek() do
+				if t.url == "about:blank" then
+					mock.select_tab(t.id)
+					return
+				end
+			end
+			openTab()
 		end
 	end
 	require("./mock_computer")(H, mock)

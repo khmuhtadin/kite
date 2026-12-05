@@ -75,6 +75,12 @@ for _, e in { "settings:passwords", "page:autofill", "page:savelogin" } do
 	table.insert(ENTRIES, e)
 end
 local Passwords = require("./features/passwords")
+-- The new-tab page (Search and Agent modes) and the search palette (empty, and with a query).
+for _, e in { "newtab", "newtab:agent", "palette", "palette:query" } do
+	table.insert(ENTRIES, e)
+end
+local Newtab = require("./features/newtab")
+local Palette = require("./features/palette")
 -- Context awareness: Settings › Memory › Awareness, on (desktop apps waiting for Accessibility) and off.
 for _, e in { "settings:awareness", "settings:awareness-off" } do
 	table.insert(ENTRIES, e)
@@ -136,7 +142,16 @@ ui.effect(function()
 	Sidebar.peek:set(e == "shell:peek")
 	-- Browser scenarios and appearance.
 	local page = string.match(e, "^page:(.+)$") or string.match(e, "^sidebar:(.+)$")
-	H.mock.browser(page or "plain")
+	H.mock.browser(page or (if string.sub(e, 1, 6) == "newtab" then "newtab" else "plain"))
+	Newtab.mode:set(if e == "newtab:agent" then "agent" else "search")
+	Newtab.text:set(if e == "newtab:agent" then "Plan a weekend in Lisbon under €600" else "")
+	Palette.open:set(false)
+	if string.sub(e, 1, 7) == "palette" then
+		ui.after(500, function()
+			Palette.show()
+			Palette.query:set(if e == "palette:query" then "git" else "")
+		end)
+	end
 	local light = e == "shell:light" or e == "sidebar:light"
 	local compact = e == "shell:compact"
 	H.appearance:set({ theme = if light then "light" else "dark", density = if compact then "compact" else "comfortable",
@@ -156,7 +171,8 @@ ui.effect(function()
 		ui.after(500, function()
 			POPS[pop]:set(true)
 		end)
-	elseif e == "browser" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 8) == "activity" then
+	elseif e == "browser" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab"
+		or string.sub(e, 1, 7) == "palette" then
 		H.panel:set(false)
 	else
 		H.panel:set(true)
@@ -309,7 +325,7 @@ end
 
 local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
-		or string.sub(e, 1, 8) == "activity" then
+		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

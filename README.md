@@ -5,6 +5,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 ## Features
 
 - Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload.
+- New tab page: one field with a mic and a Search | Agent toggle (Tab switches, ⌘↵ asks the agent). Search palette (⇧⌘A or ⌘K) over open tabs, recently closed tabs (⇧⌘T reopens the last), chats, bookmarks, history and commands.
 - Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
 - Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
 - Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.

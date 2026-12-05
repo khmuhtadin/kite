@@ -1242,6 +1242,16 @@ return function(H: any): { [string]: any }
 		{ id = 2, chat = 10, agent = "claude-code", to = 11, text = "Which station does it arrive at? I'm picking hotels near it.", at = now - 120 },
 		{ id = 3, chat = 11, agent = "codex", to = 10, text = "Santa Apolónia, 10 minutes' walk from Alfama.", at = now - 60 },
 	} })
+	mock.take_tab = function(arg: { tab: number })
+		H.tabs:update(function(tabs)
+			for _, t in tabs do
+				if t.id == arg.tab then
+					t.agent_chat = nil
+					t.agent_done = nil
+				end
+			end
+		end)
+	end
 	mock.cancel_subagent = function(arg: { chat: number })
 		local function mark(list: { any }, under: boolean)
 			for _, c in list do

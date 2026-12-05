@@ -583,16 +583,8 @@ local function tabRow(id: number)
 		end, function()
 			return ui.show(hovered, function()
 				return B.button { "Take", size = "sm", h = 22, px = 8, tone = "secondary", on_click = function()
-					local t = tab() :: any
-					if not t then
-						return
-					end
-					if t.agent_done then
-						H.act("select_tab", id)
-					else
-						H.act("open_chat", t.agent_chat)
-						H.act("take_over")
-					end
+					H.act("take_tab", { tab = id })
+					H.act("select_tab", id)
 				end }
 			end, function()
 				return ui.text {

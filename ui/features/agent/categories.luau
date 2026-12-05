@@ -25,19 +25,26 @@ Cat.list = {
 	kite_settings = { label = "Kite settings", icon = "kite", tint = "warning", title = "Changing Kite", note = "Providers, imports and Kite's own settings." },
 } :: { [string]: Info }
 
-Cat.tints = {
-	danger = { ink = C.danger_text, wash = C.danger_wash, line = C.danger_line, surface = C.danger_surface },
-	warning = { ink = C.warning, wash = C.warning_wash, line = C.warning_line, surface = C.warning_surface },
-	info = { ink = C.question, wash = T.oklch(0.74, 0.12, 240, 0.12), line = T.oklch(0.74, 0.12, 240, 0.36), surface = T.oklch(0.225, 0.025, 240) },
-	none = { ink = C.accent_text, wash = C.accent_wash, line = C.line, surface = C.elevated },
-}
-
 function Cat.info(category: string): Info
 	return Cat.list[category] or { label = category, icon = "shield", title = category, note = "" }
 end
 
+-- Read from the tokens at each call, so a theme switch recolours the card.
 function Cat.tint(category: string): { ink: string, wash: string, line: string, surface: string }
-	return Cat.tints[Cat.info(category).tint or "none"]
+	local tint = Cat.info(category).tint
+	if tint == "danger" then
+		return { ink = C.danger_text, wash = C.danger_wash, line = C.danger_line, surface = C.danger_surface }
+	elseif tint == "warning" then
+		return { ink = C.warning, wash = C.warning_wash, line = C.warning_line, surface = C.warning_surface }
+	elseif tint == "info" then
+		return {
+			ink = C.question,
+			wash = T.oklch(0.74, 0.12, 240, 0.12),
+			line = T.oklch(0.74, 0.12, 240, 0.36),
+			surface = if T.dark then T.oklch(0.225, 0.025, 240) else T.oklch(0.965, 0.02, 240),
+		}
+	end
+	return { ink = C.accent_text, wash = C.accent_wash, line = C.line, surface = C.elevated }
 end
 
 return Cat

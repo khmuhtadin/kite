@@ -436,5 +436,7 @@ export type BoardPost = {
 }
 -- Actions:
 --   cancel_subagent  arg: { chat: number } stops that subagent and its subagents; their approvals are refused
+--   take_tab         arg: { tab: number } an agent's tab becomes the user's (agent_chat cleared; the agent stops using it)
 table.insert(M.actions, "cancel_subagent")
+table.insert(M.actions, "take_tab")
 return M

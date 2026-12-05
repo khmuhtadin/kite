@@ -105,6 +105,12 @@ fn publish_tabs() {
     });
 }
 
+/// Agent tab `tab` becomes the user's (`take_tab`, `tabs_handoff`): the agent stops using it.
+pub fn take_tab(tab: tabs::TabId) {
+    TAB_OWNERS.lock().unwrap().remove(&tab);
+    publish_tabs();
+}
+
 /// Chat `chat` finished: its tabs stay open, marked done.
 pub fn chat_done(chat: i64) {
     let mut changed = false;
@@ -317,13 +323,10 @@ impl kite_mcp::agents::Orchestra for AppOrchestra {
             "project_note_add" => projects::add_note(chat, text("text")?)?,
             "tabs_handoff" => {
                 let tab = args["tab"].as_u64().context("missing `tab`")?;
-                let mut owners = TAB_OWNERS.lock().unwrap();
-                if owners.get(&tab).map(|o| o.0) != Some(chat) {
+                if tab_owner(tab).0 != Some(chat) {
                     bail!("tab {tab} is not one of yours");
                 }
-                owners.remove(&tab);
-                drop(owners);
-                publish_tabs();
+                take_tab(tab);
                 format!("tab {tab} is the user's now")
             }
             _ => bail!("unknown tool {tool}"),

@@ -82,6 +82,7 @@ H.closed = ui.shared("kite.closed", {} :: { contract.ClosedTab })
 H.palette = ui.shared("kite.palette", { q = "", tabs = {}, closed = {}, chats = {}, bookmarks = {}, history = {} } :: contract.PaletteResults)
 H.open_palette = ui.shared("kite.open_palette", 0)
 H.fullscreen = ui.shared("kite.fullscreen", {} :: { number })
+H.loadouts = ui.shared("kite.loadouts", {} :: { contract.Loadout })
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

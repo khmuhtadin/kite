@@ -203,6 +203,20 @@ fn session_save_load() {
 }
 
 #[test]
+fn chat_preview_and_agent() {
+    let (_d, s) = store();
+    let a = s.create_chat("Trip", "claude-code", "/tmp/a").unwrap();
+    assert_eq!(s.chat_preview(a).unwrap(), None);
+    s.add_message(a, "user", &json!({"text": "plan it"})).unwrap();
+    s.add_message(a, "assistant", &json!({"text": "", "blocks": []})).unwrap();
+    s.add_message(a, "tool", &json!({"text": "open"})).unwrap();
+    s.add_message(a, "assistant", &json!({"text": "  Here is the plan.\nDay 1  "})).unwrap();
+    assert_eq!(s.chat_preview(a).unwrap().as_deref(), Some("Here is the plan.\nDay 1"));
+    s.set_chat_agent(a, "codex").unwrap();
+    assert_eq!(s.chat(a).unwrap().agent, "codex");
+}
+
+#[test]
 fn chats_and_messages() {
     let (_d, s) = store();
     let a = s.create_chat("First", "claude", "/tmp/a").unwrap();

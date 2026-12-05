@@ -9,7 +9,7 @@
 //! (main_thread::run), are saved to kite.db when a turn ends, and are
 //! published when their chat is open. Opening or closing a chat never stops
 //! an agent; Stop stops the open chat and its subagents.
-use crate::{agentux, ai, approvals, composer, external, library, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
+use crate::{agentux, ai, approvals, composer, external, library, loadouts, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,8 @@ struct State {
     codex_models: Vec<String>,
     /// Chat id -> the model picked for it (none: the agent's default). Kept while Kite runs.
     chat_models: HashMap<i64, String>,
+    /// Chat id -> the reasoning effort picked for it (a loadout or the slider). Kept while Kite runs.
+    chat_efforts: HashMap<i64, String>,
     notices: u64,
     /// kite-agents' detection of the installed agents has finished.
     detected: bool,
@@ -164,6 +166,10 @@ pub const ACTIONS: &[&str] = &[
     "unqueue_message",
     "install_cli",
     "set_cli_full_access",
+    "set_chat_model",
+    "set_effort",
+    "set_chat_full_access",
+    "save_loadouts",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -179,6 +185,7 @@ pub fn install(host: &ScriptHost) {
                 next_msg: 1,
                 codex_models: Vec::new(),
                 chat_models: HashMap::new(),
+                chat_efforts: HashMap::new(),
                 notices: 0,
                 detected: false,
             })
@@ -252,8 +259,13 @@ pub fn invoke(name: &str, arg: &Value) {
     let s = |v: &Json| v.as_str().map(String::from);
     match name {
         "toggle_panel" => {
+            let reopen = with(|st| !st.panel && st.open.is_none()) == Some(true) && ai::enabled();
             with(|st| st.panel = !st.panel && ai::enabled());
-            publish();
+            // The panel opens on the chat that was open last (also after a restart), with its whole history.
+            match crate::prefs::get("last_chat").as_i64().filter(|_| reopen) {
+                Some(id) => open_chat(id),
+                None => publish(),
+            }
         }
         "new_chat" => new_chat(s(&arg["agent"]).unwrap_or("claude-code".into()), s(&arg["cwd"]).map(PathBuf::from)),
         "open_chat" => {
@@ -318,6 +330,22 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "set_model" => set_model(s(&arg)),
+        "set_chat_model" => {
+            if let Some(agent) = s(&arg["agent"]) {
+                set_chat_model(agent, s(&arg["model"]), s(&arg["effort"]));
+            }
+        }
+        "set_effort" => set_effort(s(&arg)),
+        "set_chat_full_access" => {
+            if let Some(Some(id)) = with(|st| st.open) {
+                approvals::set_chat_full_access(id, arg.as_bool().unwrap_or(false));
+                publish();
+            }
+        }
+        "save_loadouts" => {
+            loadouts::save(&arg);
+            publish_settings();
+        }
         "import_browser" => {
             if let Some(from) = s(&arg["from"]) {
                 library::import(from);
@@ -374,6 +402,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
         st.panel = true;
         st.tidy();
     });
+    crate::prefs::set("last_chat", json!(id));
     publish();
     publish_chats();
     projects::publish_board();
@@ -397,6 +426,9 @@ pub fn open_chat(id: i64) {
         }
         st.tidy();
     });
+    if open_id() == Some(id) {
+        crate::prefs::set("last_chat", json!(id));
+    }
     publish();
     projects::publish_board();
 }
@@ -418,17 +450,24 @@ fn load_chat(id: i64) {
     let Some((row, rows)) = store_glue::with(|s| Ok((s.chat(id)?, s.messages(id)?))) else { return };
     with(|st| {
         let mut chat = Chat::new(row.id, row.title, row.agent, PathBuf::from(row.cwd));
-        for r in rows {
-            let mut m: Msg = serde_json::from_value(r.json).unwrap_or_default();
-            m.id = st.next_msg;
-            m.streaming = None;
-            st.next_msg += 1;
-            chat.messages.push(m);
-        }
+        chat.messages = saved_messages(rows.into_iter().map(|r| r.json), &mut st.next_msg);
         chat.saved = chat.messages.len();
         st.chats.insert(id, chat);
     });
     publish();
+}
+
+/// A chat's saved messages (kite.db, oldest first) as the panel shows them: every user, assistant, tool and error
+/// message, numbered on from `next_msg`, none streaming.
+fn saved_messages(rows: impl Iterator<Item = Json>, next_msg: &mut u64) -> Vec<Msg> {
+    rows.map(|json| {
+        let mut m: Msg = serde_json::from_value(json).unwrap_or_default();
+        m.id = *next_msg;
+        m.streaming = None;
+        *next_msg += 1;
+        m
+    })
+    .collect()
 }
 
 impl Chat {
@@ -503,6 +542,65 @@ fn set_model(model: Option<String>) {
             None => st.chat_models.remove(&id),
         };
     });
+    publish();
+}
+
+/// A loadout or a model from the picker: the open chat's agent, model and effort (no chat open: a new chat with
+/// that agent). Another agent takes over the conversation from its transcript; the agent restarts with them at the
+/// next message.
+fn set_chat_model(agent: String, model: Option<String>, effort: Option<String>) {
+    if open_id().is_none() {
+        new_chat(agent.clone(), None);
+    }
+    let busy = with(|st| {
+        let id = st.open?;
+        if SESSIONS.working(id) {
+            return Some(true);
+        }
+        let c = st.chats.get_mut(&id)?;
+        if c.agent != agent {
+            SESSIONS.forget(id);
+            c.agent = agent.clone();
+            store_glue::with(|s| s.set_chat_agent(id, &agent));
+        } else {
+            SESSIONS.stop(id);
+        }
+        match model.filter(|m| !m.is_empty()) {
+            Some(m) => st.chat_models.insert(id, m),
+            None => st.chat_models.remove(&id),
+        };
+        match effort.filter(|e| loadouts::EFFORTS.contains(&e.as_str())) {
+            Some(e) => st.chat_efforts.insert(id, e),
+            None => st.chat_efforts.remove(&id),
+        };
+        Some(false)
+    })
+    .flatten();
+    if busy == Some(true) {
+        notice(json!({"text": "The agent is working: switch the model after this turn", "kind": "info"}));
+    }
+    publish();
+    publish_chats();
+}
+
+/// The open chat's reasoning effort (None: the agent's default), from the slider.
+fn set_effort(effort: Option<String>) {
+    let busy = with(|st| {
+        let id = st.open?;
+        if SESSIONS.working(id) {
+            return Some(true);
+        }
+        SESSIONS.stop(id);
+        match effort.filter(|e| loadouts::EFFORTS.contains(&e.as_str())) {
+            Some(e) => st.chat_efforts.insert(id, e),
+            None => st.chat_efforts.remove(&id),
+        };
+        Some(false)
+    })
+    .flatten();
+    if busy == Some(true) {
+        notice(json!({"text": "The agent is working: change the reasoning after this turn", "kind": "info"}));
+    }
     publish();
 }
 
@@ -631,6 +729,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
     let turn = with(|st| {
         let agents = st.agents.clone();
         let model = st.chat_models.get(&id).cloned();
+        let effort = st.chat_efforts.get(&id).cloned();
         let c = st.chats.get_mut(&id)?;
         let earlier = c.messages.clone();
         let context = (!chips.is_empty()).then(|| chips.clone());
@@ -671,6 +770,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             mcp_url,
             mcp_token,
             model,
+            effort,
             api_key,
             resume: None,
             plugin_dir: Some(library::plugin_dir()),
@@ -1032,7 +1132,7 @@ fn transcript(messages: &[Msg]) -> String {
     if said.is_empty() {
         return String::new();
     }
-    let lines: Vec<String> = said[said.len().saturating_sub(20)..].iter().map(|m| format!("{}: {}", m.role, clip(&m.text, 600))).collect();
+    let lines: Vec<String> = said[said.len().saturating_sub(40)..].iter().map(|m| format!("{}: {}", m.role, clip(&m.text, 1500))).collect();
     format!("<earlier_conversation>\nThis chat continues an earlier conversation. What was said:\n{}\n</earlier_conversation>\n\n", lines.join("\n"))
 }
 
@@ -1155,6 +1255,7 @@ pub fn publish() {
                     "agent": c.agent,
                     "cwd": c.cwd.to_string_lossy(),
                     "model": st.chat_models.get(&c.id),
+                    "effort": st.chat_efforts.get(&c.id),
                     "status": if pending.is_some() { "waiting" } else { orchestra::status(c.id).unwrap_or(c.status) },
                     "messages": c.messages,
                     "pending": pending,
@@ -1166,6 +1267,7 @@ pub fn publish() {
                     "remember": memory::remembers(c.id),
                     "origin": row.as_ref().and_then(|r| r.origin.clone()),
                     "full_access": approvals::full_access(c.id),
+                    "chat_full_access": approvals::chat_full_access(c.id),
                     "queue": SESSIONS.queued(c.id).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(),
                 })
             }
@@ -1224,9 +1326,15 @@ fn running() -> Json {
 /// `kite.chats`, newest first.
 pub fn publish_chats() {
     let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
+    // The newest chats carry the first lines of the agent's answer (the history's hover card).
     let list: Vec<Json> = list
         .iter()
-        .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id, "origin": c.origin}))
+        .enumerate()
+        .map(|(i, c)| {
+            let preview = if i < 60 { store_glue::with(|s| s.chat_preview(c.id)).flatten().map(|t| clip(&t, 240)) } else { None };
+            json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id,
+                   "origin": c.origin, "preview": preview})
+        })
         .collect();
     set_shared("kite.chats", Json::Array(list));
 }
@@ -1250,14 +1358,16 @@ pub fn publish_settings() {
                     AgentKind::Codex => st.codex_models.clone(),
                     _ => Vec::new(),
                 };
-                json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models})
+                json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models,
+                       "efforts": kite_agents::efforts(&i.kind)})
             })
             .collect::<Vec<Json>>()
     });
     let mut agents = agents.unwrap_or_default();
     agents.extend(providers.iter().map(|p| {
-        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model]})
+        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model], "efforts": []})
     }));
+    let ids: Vec<String> = agents.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
     let list: Vec<Json> = providers
         .iter()
         .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some()}))
@@ -1269,6 +1379,7 @@ pub fn publish_settings() {
         ("kite.permission_mode", json!(approvals::permission_mode())),
         ("kite.cli_full_access", json!(cli_full_access())),
         ("kite.cli_installed", json!(external::cli_installed())),
+        ("kite.loadouts", json!(loadouts::load(&ids))),
     ]);
 }
 
@@ -1291,4 +1402,30 @@ fn choose_folder() -> Option<PathBuf> {
     }
     let path = panel.URL()?.path()?;
     Some(PathBuf::from(path.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopened_chat_has_its_whole_history() {
+        let rows = vec![
+            json!({"role": "user", "text": "Find flights", "context": [{"kind": "tab", "title": "Google"}]}),
+            json!({"role": "tool", "text": "open", "tool": "mcp__kite__open", "detail": "url: x"}),
+            json!({"role": "assistant", "text": "TAP, €182", "streaming": true}),
+            json!({"role": "error", "text": "rate limit"}),
+            json!({"role": "user", "text": "and hotels", "steer": true}),
+        ];
+        let mut next = 40;
+        let msgs = saved_messages(rows.into_iter(), &mut next);
+        let roles: Vec<&str> = msgs.iter().map(|m| m.role.as_str()).collect();
+        assert_eq!(roles, ["user", "tool", "assistant", "error", "user"]);
+        assert_eq!(msgs.iter().map(|m| m.id).collect::<Vec<_>>(), [40, 41, 42, 43, 44]);
+        assert_eq!(next, 45);
+        assert!(msgs.iter().all(|m| m.streaming.is_none()), "nothing streams after a reopen");
+        assert_eq!(msgs[1].tool.as_deref(), Some("mcp__kite__open"));
+        assert_eq!(msgs[4].steer, Some(true));
+        assert!(msgs[0].context.is_some());
+    }
 }

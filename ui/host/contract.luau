@@ -752,4 +752,36 @@ end
 -- Commands: agent_fullscreen (⌘⇧F); Esc leaves full-screen.
 table.insert(M.actions, "agent_fullscreen")
 table.insert(M.commands, "agent_fullscreen")
+
+-- ── Agent panel: loadouts, effort, per-chat confirmation, history (fx/panel) ────────────────────────────────────
+-- A loadout: a named preset of an agent, a model and a reasoning effort, picked from the composer's model pill
+-- (⌥1..⌥9, ⌥⇥ cycles) and edited in Settings › Models. Saved in prefs.json; until saved, Kite offers a few from the
+-- agents it found (Opus High, Sonnet Medium, Codex High).
+export type Loadout = {
+	name: string,
+	agent: string,     -- AgentInfo.id
+	model: string?,    -- nil = the agent's default
+	effort: string?,   -- "low" | "medium" | "high" | "max"; nil = the agent's default
+}
+-- `kite.loadouts`: { Loadout } in the user's order.
+-- `kite.agents[]` also has `efforts: { string }`: the efforts it takes (Claude Code `--effort`, Codex
+--   `model_reasoning_effort`, "max" being its "xhigh"); empty: no reasoning slider.
+-- `kite.chat` also has `effort: string?` and `chat_full_access: boolean` (the composer's confirmation toggle is on
+--   for this chat; `full_access` is also true in the global Full Access mode).
+-- `kite.chats[]` also has `preview: string?`: the first thing the agent said (the history's hover card; the newest
+--   60 chats).
+-- The panel opens on the chat open last (also after a restart), with every saved message.
+-- Actions:
+--   set_chat_model        arg: { agent: string, model: string?, effort: string? } the open chat's agent, model and
+--                         effort (no chat: a new one). Another agent continues from the transcript. Refused (a
+--                         notice) while the agent works.
+--   set_effort            arg: string? the open chat's effort (nil = default)
+--   set_chat_full_access  arg: boolean  skip confirmations in the open chat only (until Kite quits)
+--   save_loadouts         arg: { Loadout } the whole list, in order
+--   agent_fullscreen      no arg; the full-screen agent view (fx/fullagent implements it)
+-- `kite.dictation` also has `target: string` ("composer" | "newtab"): who started it; only that one takes the words.
+--   `dictation_start` takes arg `{ target: string }` (nil = "composer").
+for _, name in { "set_chat_model", "set_effort", "set_chat_full_access", "save_loadouts" } do
+	table.insert(M.actions, name)
+end
 return M

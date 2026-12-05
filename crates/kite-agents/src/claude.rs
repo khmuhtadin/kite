@@ -76,6 +76,9 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);
     }
+    if let Some(e) = &cfg.effort {
+        a.extend(["--effort".into(), e.clone()]);
+    }
     if let Some(id) = &cfg.resume {
         a.extend(["--resume".into(), id.clone()]);
     }
@@ -342,5 +345,12 @@ mod tests {
         let a = args(&cfg).join(" ");
         assert!(a.contains("--permission-mode default"), "{a}");
         assert!(a.contains("--model haiku") && a.contains("--resume abc") && a.contains("--plugin-dir /k"), "{a}");
+        assert!(!a.contains("--effort"));
+    }
+
+    #[test]
+    fn effort_is_passed() {
+        let cfg = SessionConfig { cwd: "/p".into(), effort: Some("max".into()), ..Default::default() };
+        assert!(args(&cfg).join(" ").contains("--effort max"));
     }
 }

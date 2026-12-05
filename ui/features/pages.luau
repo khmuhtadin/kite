@@ -4,7 +4,7 @@
 --   Pages.commands()   zoom and the private tab (menu bar + shortcuts)
 --   Pages.chips()      the chips at the omnibox's right end: zoom (≠ 100%), Boosts, the shield with its count
 --   Pages.downloads()  the downloads button (a ring while any runs) and its popover
---   Pages.overlay()    over the page card: the dialog sheet and the lock
+--   Pages.overlay()    over the page card: the dialog sheet, a site's permission prompt and the lock
 --   Pages.private(id)  whether a tab is private (tracked)
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -815,6 +815,110 @@ local function sheet(): any
 	end)
 end
 
+-- What each permission lets the site do, as the prompt says it, and its icon.
+local PERMISSION = {
+	camera = { "Use your camera", "eye" },
+	microphone = { "Use your microphone", "mic" },
+	screen = { "See your screen", "columns" },
+	location = { "Know your location", "compass" },
+	notifications = { "Show notifications", "bolt" },
+	clipboard = { "See what you copy", "copy" },
+}
+
+local function activePermission(): any
+	local t = H.active()
+	if not t then
+		return nil
+	end
+	for _, q in H.permission_prompt:get() do
+		if q.tab == t.id then
+			return q
+		end
+	end
+	return nil
+end
+
+-- A site asks for the camera, microphone, location, ...: a card at the page's top left, under the omnibox, as
+-- browsers place it. Allow and Block are kept for the site (Settings shows them in its site info); Escape blocks
+-- this time only.
+local function permission(): any
+	return ui.show(function()
+		return activePermission() ~= nil
+	end, function()
+		local q = activePermission()
+		local card = ui.ref()
+		local function answer(allow: boolean, remember: boolean)
+			H.act("answer_permission", { id = q.id, allow = allow, remember = remember })
+		end
+		local lines = {}
+		for _, kind in q.kinds do
+			local p = PERMISSION[kind] or { kind, "info" }
+			table.insert(lines, ui.row {
+				gap = 8,
+				items = "center",
+				color = C.text_secondary,
+				Icons.icon(p[2], 14),
+				ui.text { p[1] },
+			})
+		end
+		return ui.column {
+			ref = card,
+			absolute = true,
+			top = 12,
+			left = 12,
+			w = 336,
+			p = 16,
+			gap = 14,
+			bg = C.elevated,
+			rounded = T.radius.xl,
+			border = 1,
+			border_color = C.line,
+			shadow = T.shadow.overlay,
+			pointer_events = true,
+			role = "dialog",
+			label = (function()
+				local words = {}
+				for _, kind in q.kinds do
+					table.insert(words, string.lower((PERMISSION[kind] or { kind })[1]))
+				end
+				return q.site .. " wants to " .. table.concat(words, ", ")
+			end)(),
+			on_mount = function()
+				if not M.reduced then
+					anime.animate(card, { y = { -10, 0 }, opacity = { 0, 1 }, duration = M.medium, ease = M.ease.enter })
+				end
+			end,
+			on_key = function(e)
+				if e.key == "Escape" then
+					answer(false, false)
+					return true
+				end
+				return false
+			end,
+			ui.column {
+				gap = 10,
+				ui.text { q.site .. " wants to", weight = 600, wrap = true, line_height = 20 },
+				ui.column { gap = 6, table.unpack(lines) },
+			},
+			ui.row {
+				gap = 6,
+				items = "center",
+				B.button { "Allow this time", tone = "ghost", size = "sm", on_click = function()
+					answer(true, false)
+				end },
+				ui.div { grow = 1 },
+				B.button { "Block", size = "sm", on_click = function()
+					answer(false, true)
+				end },
+				-- No autofocus: a key the user meant for the page must never allow the camera.
+				B.button { "Allow", tone = "primary", size = "sm", on_click = function()
+					answer(true, true)
+				end },
+			},
+		}
+	end)
+end
+
 -- While private tabs are locked (Kite was in the background a while) Rust hides their pages; this covers the card
 -- until Touch ID (or the login password) unlocks them.
 local function lock(): any
@@ -897,6 +1001,7 @@ function Pages.overlay(): any
 		pointer_events = false,
 		lock(),
 		Passwords.offer(),
+		permission(),
 		sheet(),
 	}
 end

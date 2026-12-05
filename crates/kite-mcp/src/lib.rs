@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub mod agents;
+pub mod capabilities;
 pub mod cli;
 pub mod computer;
 mod net;
@@ -120,9 +121,12 @@ pub struct McpConfig {
     pub token: String,
 }
 
-/// `~/Library/Application Support/Kite/mcp.json`
+/// `~/Library/Application Support/Kite/mcp.json` (`$KITE_DATA_DIR/mcp.json` when that is set).
 pub fn config_path() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Kite/mcp.json")
+    match std::env::var_os("KITE_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir).join("mcp.json"),
+        None => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Kite/mcp.json"),
+    }
 }
 
 const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot` for the current tab). \
@@ -187,10 +191,14 @@ impl Server {
                 let tasks = if chat.is_none() { tasks::list() } else { Vec::new() };
                 // Driving other apps is for Kite's own chats, whose Stop and cards are in Kite.
                 let computer = if chat.is_some() { computer::list() } else { Vec::new() };
-                Ok(json!({"tools": ([tools::list().as_array().unwrap().clone(), net::list(), tasks, computer].concat())}))
+                let all = [tools::list().as_array().unwrap().clone(), net::list(), tasks, computer].concat();
+                Ok(json!({"tools": capabilities::filter(all)}))
             }
             "tools/call" => match params["name"].as_str() {
                 None => Err((-32602, "missing tool name".to_string())),
+                Some(name) if capabilities::hidden(name) => {
+                    Ok(json!({"content": [{"type": "text", "text": format!("error: {name} is off in Kite's Settings › Capabilities")}], "isError": true}))
+                }
                 Some(name) => {
                     let args = if params["arguments"].is_object() { params["arguments"].clone() } else { json!({}) };
                     Ok(match self.call_tool(name, args, chat) {

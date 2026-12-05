@@ -472,23 +472,31 @@ fn import_csv() {
 fn import_browser(from: &str) {
     let Some(&(id, name, _)) = crate::library::BROWSERS.iter().find(|b| b.0 == from) else { return };
     std::thread::spawn(move || {
-        let result = (|| -> anyhow::Result<(usize, usize)> {
-            let password = crate::cookies_import::keychain_password(&crate::cookies_import::service(id, name))?;
-            let mut all = Vec::new();
-            for dir in crate::library::profiles(id) {
-                let file = dir.join("Login Data");
-                if file.exists() {
-                    all.extend(vault::read_chrome_logins(&file, &password)?);
-                }
-            }
-            let key = key()?;
-            store_glue::with_mut(|s| s.vault_import(&key, &all)).ok_or_else(|| anyhow::anyhow!("could not save them"))
-        })();
+        let result = crate::cookies_import::keychain_password(id, name).and_then(|password| import_logins(id, &password));
         main_thread::run(move || match result {
             Ok((a, u)) => imported(a, u, name),
             Err(e) => agent_runner::notice(json!({"text": format!("Could not import passwords from {name}: {e:#}"), "kind": "error"})),
         });
     });
+}
+
+/// Every profile's `Login Data` of browser `id` into the vault (a worker thread). Returns (added, updated); the
+/// lists are published again on the main thread.
+pub(crate) fn import_logins(id: &str, password: &str) -> anyhow::Result<(usize, usize)> {
+    let mut all = Vec::new();
+    for dir in crate::library::profiles(id) {
+        let file = dir.join("Login Data");
+        if file.exists() {
+            all.extend(vault::read_chrome_logins(&file, password)?);
+        }
+    }
+    let key = key()?;
+    let done = store_glue::with_mut(|s| s.vault_import(&key, &all)).ok_or_else(|| anyhow::anyhow!("could not save them"))?;
+    main_thread::run(|| {
+        publish_list();
+        publish_autofill();
+    });
+    Ok(done)
 }
 
 /// `passwords_export` (the UI confirmed): Touch ID, then a save panel; the CSV is written owner-only.

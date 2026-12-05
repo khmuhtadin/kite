@@ -216,7 +216,8 @@ end
 
 function Header.newChat()
 	local chat = H.chat:peek()
-	local agent = if chat then chat.agent else nil
+	local default = H.assistant:peek().default_agent
+	local agent = if default ~= "" then default elseif chat then chat.agent else nil
 	if agent == nil then
 		local first = H.agents:peek()[1]
 		agent = if first then first.id else "claude-code"

@@ -78,6 +78,14 @@ H.save_login = ui.shared("kite.save_login", nil :: { tab: number, origin: string
 H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true } :: { entries: { contract.SavedLogin }, never: { string }, touch_id: boolean })
 H.password_revealed = ui.shared("kite.password_revealed", nil :: { id: number, secret: string }?)
 H.computer = ui.shared("kite.computer", { enabled = false, accessibility = false, screen_recording = false, deny = {}, active = {} } :: contract.Computer)
+H.permission_prompt = ui.shared("kite.permission_prompt", {} :: { contract.PermissionPrompt })
+H.site_permissions = ui.shared("kite.site_permissions", {} :: { contract.SitePermission })
+H.import = ui.shared("kite.import", nil :: contract.ImportProgress?)
+H.assistant = ui.shared("kite.assistant", {
+	name = "Kite", language = "system", system_language = "English", tone = "balanced", instructions = "",
+	default_agent = "", default_folder = "", languages = {},
+} :: contract.Assistant)
+H.capabilities = ui.shared("kite.capabilities", { browser = true, web = true, subagents = true, outside_files = true } :: contract.Capabilities)
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

@@ -208,6 +208,16 @@ impl Tab {
     }
 }
 
+/// A tab an agent controls: its chat, whether that chat finished, and whether the tab has a page (is awake)
+/// and is on screen.
+pub struct AgentTab {
+    pub id: TabId,
+    pub chat: i64,
+    pub done: bool,
+    pub awake: bool,
+    pub shown: bool,
+}
+
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
@@ -395,6 +405,16 @@ impl Tabs {
             let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": crate::profiles::of_tab(t.id)})).collect();
             *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active});
         }
+        crate::activity::changed();
+    }
+
+    /// The tabs agents control (activity.rs).
+    pub fn agent_tabs(&self) -> Vec<AgentTab> {
+        let tab = |t: &Tab| {
+            let (chat, done) = crate::orchestra::tab_owner(t.id);
+            Some(AgentTab { id: t.id, chat: chat?, done, awake: t.live.is_some(), shown: self.shown(t.id) })
+        };
+        self.tabs.iter().filter_map(tab).collect()
     }
 
     /// Push everything but the tabs: spaces, folders, archive, split, peek, switcher.
@@ -535,6 +555,7 @@ impl Tabs {
         if !self.wake(id) {
             return;
         }
+        crate::activity::close();
         if self.model.split.contains(&id) {
             for pane in self.model.split.clone() {
                 self.wake(pane);
@@ -574,7 +595,8 @@ impl Tabs {
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
         let rects = split_rects(w, &self.model.ratios, SPLIT_GAP);
-        let covered = self.switcher.is_some();
+        // The switcher and the Activity view are drawn where the pages are.
+        let covered = self.switcher.is_some() || crate::activity::open();
         for tab in &self.tabs {
             let Some(live) = &tab.live else { continue };
             let pane = if split { self.model.split.iter().position(|&t| t == tab.id) } else { None };

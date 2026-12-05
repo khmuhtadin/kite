@@ -1,7 +1,8 @@
 //! CDP over CEF: DevTools messages go straight to a tab's browser host
 //! (`send_dev_tools_message`), replies come back through an observer. No
 //! remote debugging port. `send` blocks its (worker) thread; the CEF calls
-//! run on the main thread, which is CEF's UI thread.
+//! run on the main thread, which is CEF's UI thread. Events reach `subscribe`d
+//! listeners on the main thread; `post` sends from it without waiting.
 use crate::{main_thread, tabs, tabs::TabId};
 use cef::*;
 use serde_json::{json, Value};
@@ -10,7 +11,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicI32, Ordering},
-        mpsc, LazyLock, Mutex,
+        mpsc, Arc, LazyLock, Mutex,
     },
     time::Duration,
 };
@@ -19,6 +20,8 @@ type Reply = Result<Value, String>;
 
 static NEXT_ID: AtomicI32 = AtomicI32::new(1);
 static PENDING: LazyLock<Mutex<HashMap<i32, mpsc::Sender<Reply>>>> = LazyLock::new(Default::default);
+/// (tab, event name) -> who hears it (`subscribe`).
+static LISTENERS: LazyLock<Mutex<HashMap<(TabId, String), Arc<kite_automation::Listener>>>> = LazyLock::new(Default::default);
 
 thread_local! {
     /// One observer per tab, added on first use (main thread).
@@ -33,6 +36,29 @@ impl kite_automation::Cdp for TabCdp {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         self.call(method, params, true)
     }
+
+    /// The listener runs on the main thread, under a CEF callback: it must not block, nor touch zgx or the tabs.
+    fn subscribe(&self, event: &str, listener: kite_automation::Listener) {
+        LISTENERS.lock().unwrap().insert((self.tab, event.to_string()), Arc::new(listener));
+    }
+}
+
+/// The tab's observer, added on first use (main thread).
+fn observe(tab: TabId, host: &BrowserHost) {
+    OBSERVERS.with(|o| {
+        o.borrow_mut().entry(tab).or_insert_with(|| {
+            host.add_dev_tools_message_observer(Some(&mut Observer::new(tab))).expect("devtools observer")
+        });
+    });
+}
+
+/// Send a DevTools message without waiting for its reply (main thread). Nothing for a sleeping or closed tab.
+pub fn post(tab: TabId, method: &str, params: Value) {
+    let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
+    let host = browser.host().unwrap();
+    observe(tab, &host);
+    let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params}).to_string();
+    host.send_dev_tools_message(Some(message.as_bytes()));
 }
 
 impl TabCdp {
@@ -58,11 +84,7 @@ impl TabCdp {
                 return;
             };
             let host = browser.host().unwrap();
-            OBSERVERS.with(|o| {
-                o.borrow_mut().entry(tab).or_insert_with(|| {
-                    host.add_dev_tools_message_observer(Some(&mut Observer::new(tab))).expect("devtools observer")
-                });
-            });
+            observe(tab, &host);
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                 reply(id, Err("CEF refused the DevTools message".into()));
             }
@@ -101,6 +123,7 @@ fn reply(id: i32, r: Reply) {
 /// A closed tab's observer goes with it (main thread).
 pub fn forget(tab: TabId) {
     OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
+    LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
 }
 
 wrap_dev_tools_message_observer! {
@@ -109,8 +132,8 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
-        // Every message (replies and events). Replies carry our id; the only
-        // event used is the selection popup's binding call (kite-automation polls).
+        // Every message (replies and events). Replies carry our id; events go to
+        // the selection popup (its binding call) and to `subscribe`d listeners.
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
             let Some(msg) = message.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 0 };
             if let Some(id) = msg["id"].as_i64() {
@@ -121,6 +144,11 @@ wrap_dev_tools_message_observer! {
                 reply(id as i32, r);
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
+            } else if let Some(method) = msg["method"].as_str() {
+                let listener = LISTENERS.lock().unwrap().get(&(self.tab, method.to_string())).cloned();
+                if let Some(listener) = listener {
+                    listener(&msg["params"]);
+                }
             }
             1
         }

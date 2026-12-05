@@ -108,16 +108,18 @@ fn publish_tabs() {
 /// Agent tab `tab` becomes the user's (`take_tab`, `tabs_handoff`): the agent stops using it.
 pub fn take_tab(tab: tabs::TabId) {
     TAB_OWNERS.lock().unwrap().remove(&tab);
+    crate::activity::drop_cursor(tab);
     publish_tabs();
 }
 
 /// Chat `chat` finished: its tabs stay open, marked done.
 pub fn chat_done(chat: i64) {
     let mut changed = false;
-    for (c, done) in TAB_OWNERS.lock().unwrap().values_mut() {
+    for (tab, (c, done)) in TAB_OWNERS.lock().unwrap().iter_mut() {
         if *c == chat && !*done {
             *done = true;
             changed = true;
+            crate::activity::drop_cursor(*tab);
         }
     }
     if changed {
@@ -157,6 +159,7 @@ impl Hooks for AppHooks {
                 return;
             }
             Update::Event(Event::ToolCall { name, input, .. }) => {
+                crate::timeline::record(chat, name, &agent_runner::summary(name, input));
                 flush();
                 let detail = serde_json::to_string_pretty(input).unwrap_or_default();
                 save("tool", json!({"role": "tool", "text": agent_runner::summary(name, input), "tool": name, "detail": detail}));

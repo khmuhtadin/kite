@@ -199,6 +199,7 @@ impl Server {
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
             let changed = page.navigate(s(&args, "url")?)?;
+            self.browser.acted(chat, tab, name);
             return Ok(text(format!("opened tab {tab} (profile {profile})\n{changed}\n\n{}", page.snapshot()?)));
         }
 
@@ -269,6 +270,9 @@ impl Server {
             }
             _ => unreachable!(),
         };
+        if matches!(name, "navigate" | "click" | "type" | "fill" | "select" | "press" | "scroll" | "hover" | "upload" | "back" | "forward") {
+            self.browser.acted(chat, tab, name);
+        }
         Ok(text(out))
     }
 

@@ -22,6 +22,7 @@ local Sidebar = require("./features/sidebar")
 local Projects = require("./features/agent/projects")
 local Composer = require("./features/agent/composer")
 local Running = require("./features/agent/running")
+local Timeline = require("./features/agent/timeline")
 
 local C, M = T.color, T.motion
 
@@ -59,6 +60,10 @@ end
 for _, e in { "settings:profiles", "panel:profile", "sidebar:profiles" } do
 	table.insert(ENTRIES, e)
 end
+-- Agent activity: the view over the page (three agent tabs; none), and the panel's timeline.
+for _, e in { "activity", "activity:empty", "panel:timeline" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -78,6 +83,8 @@ ui.effect(function()
 	Projects.page:set(if e == "panel:project" then 1 else 0)
 	Projects.creating:set(e == "panel:newproject")
 	Running.expanded:set(e == "panel:running")
+	Timeline.expanded:set(e == "panel:timeline")
+	H.mock.activity(if e == "activity" then "live" elseif e == "activity:empty" then "empty" else "closed")
 	-- Risky checks turned off: their warnings.
 	H.mock.set_check({ category = "pay", check = if e == "settings:risky" then "never" else "always" })
 	H.mock.set_check({ category = "shell_destructive", check = if e == "settings:risky" then "never" else "always" })
@@ -113,7 +120,7 @@ ui.effect(function()
 		ui.after(500, function()
 			POPS[pop]:set(true)
 		end)
-	elseif e == "browser" or string.sub(e, 1, 5) == "page:" then
+	elseif e == "browser" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 8) == "activity" then
 		H.panel:set(false)
 	else
 		H.panel:set(true)
@@ -265,7 +272,8 @@ local function kitPage(): any
 end
 
 local function stage(e: string): any
-	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser" then
+	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
+		or string.sub(e, 1, 8) == "activity" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

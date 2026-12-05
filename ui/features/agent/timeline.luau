@@ -25,7 +25,7 @@ end)
 
 -- "mcp__kite__click" → "click".
 local function tool(name: string): string
-	return string.match(name, ".*__(.+)$") or name
+	return string.match(name, "^mcp__.-__(.+)$") or name
 end
 
 -- A step's picture at `w` x `h`; the mock has none to show: a stand-in.
@@ -68,7 +68,7 @@ local function row(s: any): any
 		ui.text { os.date("%H:%M:%S", s.at) :: string, shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
 		ui.text { tool(s.tool), shrink = 0, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
 		ui.text {
-			if s.summary == s.tool then "" else s.summary,
+			if s.summary == s.tool or s.summary == tool(s.tool) then "" else s.summary,
 			grow = 1,
 			truncate = true,
 			color = C.text_muted,

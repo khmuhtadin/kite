@@ -727,7 +727,10 @@ pub fn task_session(id: i64) -> anyhow::Result<kite_mcp::tasks::Session> {
     let row = store_glue::with(|s| s.chat(id)).ok_or_else(|| anyhow::anyhow!("no session {id}"))?;
     let Some(origin) = row.origin else { anyhow::bail!("chat {id} was not started from outside Kite") };
     // A message sent mid-turn (a steer) starts no turn of its own.
-    let pair = |m: &Msg| (if m.steer == Some(true) { "steer".to_string() } else { m.role.clone() }, m.text.clone());
+    let pair = |m: &Msg| match &m.tool {
+        Some(tool) if m.role == "tool" => ("tool".to_string(), step_line(tool, &m.text)),
+        _ => (if m.steer == Some(true) { "steer".to_string() } else { m.role.clone() }, m.text.clone()),
+    };
     let live = with(|st| st.chats.get(&id).map(|c| c.messages.iter().map(pair).collect::<Vec<_>>())).flatten();
     let messages = live.unwrap_or_else(|| {
         let rows = store_glue::with(|s| s.messages(id)).unwrap_or_default();
@@ -765,7 +768,7 @@ pub fn task_message(id: i64, message: String, queue: bool) -> anyhow::Result<()>
 fn deliver(chat: i64, event: Option<Event>) {
     // Here, not on the main thread: the step is there before kite-mcp pictures it.
     if let Some(Event::ToolCall { name, input, .. }) = &event {
-        crate::timeline::record(chat, name, &summary(name, input));
+        crate::timeline::record(chat, name, &summary(input));
     }
     main_thread::run(move || {
         // More after a Done (a steer started another turn) for a chat that was put away.
@@ -789,9 +792,10 @@ fn deliver(chat: i64, event: Option<Event>) {
                 Some(Event::Thinking(_)) | Some(Event::Permission { .. }) => {}
                 Some(Event::ToolCall { id, name, input }) => {
                     c.agent_tab = steer::agent_tab(&input).or(c.agent_tab);
-                    let text = summary(&name, &input);
+                    let text = summary(&input);
                     let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
-                    let i = c.push(next, Msg { role: "tool".into(), text, tool: Some(name), detail: Some(detail), ..Default::default() });
+                    let tool = Some(short_tool(&name).to_string());
+                    let i = c.push(next, Msg { role: "tool".into(), text, tool, detail: Some(detail), ..Default::default() });
                     c.calls.insert(id, i);
                 }
                 Some(Event::ToolResult { id, output, is_error }) => {
@@ -1037,15 +1041,27 @@ pub(crate) fn agent_id(kind: &AgentKind) -> String {
     }
 }
 
-/// One line for a tool row: the command, path or URL it acts on.
-pub(crate) fn summary(name: &str, input: &Json) -> String {
+/// One line for a tool row: the command, path or URL it acts on; "" when it names none (the row shows the tool).
+pub(crate) fn summary(input: &Json) -> String {
     let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref", "skill", "text"]
         .iter()
         .find_map(|k| input[*k].as_str())
         .or(input["changes"][0]["path"].as_str());
-    match value {
-        Some(v) => clip(v.lines().next().unwrap_or(""), 120),
-        None => name.to_string(),
+    value.map(|v| clip(v.lines().next().unwrap_or(""), 120)).unwrap_or_default()
+}
+
+/// A tool's name as people read it: "mcp__kite__scroll" (Claude, Codex) is "scroll".
+pub(crate) fn short_tool(name: &str) -> &str {
+    name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).map_or(name, |(_, tool)| tool)
+}
+
+/// A step as one line: "click e12", "scroll".
+pub(crate) fn step_line(name: &str, summary: &str) -> String {
+    let tool = short_tool(name);
+    if summary.is_empty() || summary == tool || summary == name {
+        tool.to_string()
+    } else {
+        format!("{tool} {summary}")
     }
 }
 

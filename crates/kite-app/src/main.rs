@@ -41,13 +41,16 @@ fn main() {
     std::fs::create_dir_all(data.join("logs")).unwrap();
     let settings = Settings {
         external_message_pump: 1,
-        no_sandbox: 1,
-        browser_subprocess_path: CefString::from(
-            exe.parent().unwrap().join("../Frameworks/Kite Helper.app/Contents/MacOS/Kite Helper").canonicalize().unwrap().to_str().unwrap(),
-        ),
+        // No browser_subprocess_path: CEF then finds `Kite Helper.app` and
+        // Chromium picks its (GPU)/(Renderer)/(Plugin) variants by role (an
+        // explicit path would run every child as the plain helper).
         root_cache_path: CefString::from(data.join("Web").to_str().unwrap()),
         cache_path: CefString::from(data.join("Web/Default").to_str().unwrap()),
         persist_session_cookies: 1,
+        // Cookies and saved logins are encrypted with a key kept in the
+        // login keychain under Kite's own name (not "Chromium Safe Storage").
+        keychain_service_name: CefString::from("Kite Safe Storage"),
+        keychain_account_name: CefString::from("Kite"),
         log_severity: LogSeverity::ERROR,
         log_file: CefString::from(data.join("logs/cef.log").to_str().unwrap()),
         ..Default::default()
@@ -94,6 +97,7 @@ fn main() {
                 eprintln!("kite: ui: {error}");
             }
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
+            tabs::start_sleep_timer();
             let menus = zgx_run::serve_commands(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
@@ -112,8 +116,9 @@ fn main() {
             // CEF takes about a second to start: after the window's first
             // frame, so the shell shows at once. The first tab opens when its
             // context is ready (tabs::context_ready).
-            cx.tasks.spawn(async move {
-                zgx::timer::sleep(Duration::from_millis(16)).await;
+            // A main-queue timer, not a zgx one: zgx timers wait for frames,
+            // and a Mac with its display asleep draws none.
+            engine::run_after(Duration::from_millis(16), move || {
                 assert_eq!(
                     initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()),
                     1,
@@ -130,6 +135,7 @@ fn main() {
         do_message_loop_work();
         std::thread::sleep(Duration::from_millis(10));
     }
+    engine::stop_pump();
     shutdown();
     drop(loader);
 }

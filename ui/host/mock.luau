@@ -1326,6 +1326,10 @@ return function(H: any): { [string]: any }
 		elseif name == "newproject" then
 			baseScenario("conversation")
 			return
+		elseif name == "profile" then
+			baseScenario("conversation")
+			mock.set_chat_profile("ig-us")
+			return
 		elseif name == "rich" then
 			baseScenario("rich")
 			edit(function(chat)
@@ -1408,6 +1412,7 @@ return function(H: any): { [string]: any }
 		sampleTab { title = "Trains Porto → Lisbon · CP", url = "https://www.cp.pt/", agent_chat = 11, agent_done = true }
 		sampleTab { title = "Read later: The Kite Runner", url = "https://example.com/later", folder = 14 }
 		privateTab = sampleTab { title = "Private search", url = "https://duckduckgo.com/?q=gift+ideas" }
+		sampleTab { title = "Instagram", url = "https://www.instagram.com/", profile = "ig-us", folder = 11 }
 
 	end
 	H.private:set({ tabs = { privateTab }, locked = false })
@@ -1417,6 +1422,92 @@ return function(H: any): { [string]: any }
 			table.insert(a.blocked, { tab = t.id, count = 23 })
 		end
 	end)
+
+	-- ── Profiles (contract: Profiles) ───────────────────────────────────────────────────────────────────────────
+	H.profiles:set({
+		{ id = "default", name = "Default", color = "gray" },
+		{ id = "ig-us", name = "IG US", color = "pink" },
+		{ id = "work", name = "Work", color = "green" },
+	})
+	H.tabs:update(function(tabs)
+		for _, t in tabs :: { any } do
+			if t.title == "Linear" or t.title == "Figma" then
+				t.profile = "work"
+			end
+			t.profile = t.profile or "default"
+		end
+	end)
+	chats["6"].profile = "ig-us"
+	H.chat:update(function(c)
+		if c then
+			(c :: any).profile = (c :: any).profile or "default"
+		end
+	end)
+	mock.new_profile = function(a: { name: string, color: string?, open: boolean? })
+		local base = string.gsub(string.gsub(string.lower(a.name), "[^%w]+", "-"), "^%-*(.-)%-*$", "%1")
+		base = if base == "" then "profile" else base
+		local id, n = base, 2
+		while H.profile(id) do
+			id = base .. "-" .. n
+			n += 1
+		end
+		H.profiles:update(function(list)
+			table.insert(list, { id = id, name = if a.name == "" then id else a.name, color = a.color or "blue" })
+		end)
+		if a.open then
+			mock.new_tab_in_profile(id)
+		end
+	end
+	mock.edit_profile = function(a: { id: string, name: string?, color: string? })
+		H.profiles:update(function(list)
+			for _, p in list do
+				if p.id == a.id then
+					p.name = if a.name and a.name ~= "" then a.name else p.name
+					p.color = a.color or p.color
+				end
+			end
+		end)
+	end
+	mock.delete_profile = function(id: string)
+		if id == "default" then
+			return
+		end
+		H.profiles:update(function(list)
+			for i, p in list do
+				if p.id == id then
+					table.remove(list, i)
+					return
+				end
+			end
+		end)
+		for _, t in H.tabs:peek() do
+			if (t :: any).profile == id then
+				mock.close_tab(t.id)
+			end
+		end
+		H.chat:update(function(c)
+			if c and (c :: any).profile == id then
+				(c :: any).profile = "default"
+			end
+		end)
+	end
+	mock.new_tab_in_profile = function(a: any)
+		local profile = if type(a) == "string" then a else a.profile
+		openTab(if type(a) == "table" then a.url else nil, "New Tab")
+		H.tabs:update(function(tabs)
+			(tabs[#tabs] :: any).profile = profile
+		end)
+	end
+	mock.set_chat_profile = function(id: string)
+		if not H.chat:peek() then
+			mock.new_chat({ agent = "claude-code" })
+		end
+		H.chat:update(function(c)
+			if c then
+				(c :: any).profile = id
+			end
+		end)
+	end
 
 	mock.move_tab = function(a: { tab: number, index: number })
 		H.tabs:update(function(tabs)
@@ -1564,6 +1655,12 @@ return function(H: any): { [string]: any }
 			}
 			H.dialogs:set({ { tab = active.id, kind = kind, message = messages[kind] or "", url = active.url,
 				default = if kind == "prompt" then "Lisbon trip" else "" } })
+		elseif name == "profiles" then
+			for _, t in H.tabs:peek() do
+				if t.title == "Instagram" then
+					mock.select_tab(t.id)
+				end
+			end
 		elseif name == "tidying" then
 			H.tidying:set(true)
 		elseif name == "zoom" and active then

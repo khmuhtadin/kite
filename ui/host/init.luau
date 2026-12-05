@@ -60,6 +60,7 @@ H.running = ui.shared("kite.running", {} :: { contract.RunningChat })
 H.pending_count = ui.shared("kite.pending_count", 0)
 H.external = ui.shared("kite.external", { ["claude-code"] = false, codex = false } :: { [string]: boolean })
 H.open_settings = ui.shared("kite.open_settings", nil :: { id: number, section: string, provider: string? }?)
+H.profiles = ui.shared("kite.profiles", {} :: { contract.Profile })
 H.board = ui.shared("kite.board", { project = nil, posts = {} } :: { project: number?, posts: { contract.BoardPost } })
 
 -- The project with id `id` (tracked), or nil.
@@ -125,6 +126,16 @@ function H.tab(id: number): Tab?
 	for _, tab in H.tabs:get() do
 		if tab.id == id then
 			return tab
+		end
+	end
+	return nil
+end
+
+-- The profile with id `id` (tracked), or nil.
+function H.profile(id: string?): contract.Profile?
+	for _, p in H.profiles:get() do
+		if p.id == id then
+			return p
 		end
 	end
 	return nil

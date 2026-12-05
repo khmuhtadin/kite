@@ -1,6 +1,7 @@
 --!strict
 -- The composer: a multiline field (Enter sends, Shift+Enter breaks the line) that grows to eight lines. Sent while the
--- agent works, a message steers the running turn. Under it: the project folder chip, the model, the red Full Access
+-- agent works, a message steers the running turn. Under it: the project folder chip, the profile (with more than
+-- one), the model, the red Full Access
 -- pill while that mode is on; take over (while it works), the mic (hold to dictate, the words appear live), and send,
 -- which turns into stop while the agent works and nothing is typed. While you've taken over, a banner stands in
 -- for it: hand back, with what you did.
@@ -12,6 +13,7 @@ local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
 local Page = require("./pagecard")
+local Profiles = require("../profiles")
 
 local C, M = T.color, T.motion
 local Composer = {}
@@ -407,6 +409,17 @@ local function composer(): any
 			ml = -4,
 			min_w = 0,
 			folderChip(),
+			Profiles.picker {
+				open = ui.state("profile_picker_open", false),
+				current = function()
+					local chat = H.chat:get() :: any
+					return if chat and chat.profile then chat.profile else "default"
+				end,
+				pick = function(id: string)
+					H.act("set_chat_profile", id)
+				end,
+				tooltip = "Profile: whose sign-ins the agent browses with",
+			},
 			modelPicker(),
 			fullAccessPill(),
 			ui.div { grow = 1 },

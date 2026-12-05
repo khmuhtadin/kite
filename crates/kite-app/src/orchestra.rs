@@ -41,7 +41,7 @@ pub fn stop(chat: i64) -> Vec<i64> {
 }
 
 /// `chat` and every chat under it.
-fn tree(chat: i64) -> Vec<i64> {
+pub fn tree(chat: i64) -> Vec<i64> {
     let mut ids = vec![chat];
     let mut i = 0;
     while i < ids.len() {
@@ -77,16 +77,33 @@ pub fn status(chat: i64) -> Option<&'static str> {
     ORCHESTRA.info(chat).map(|i| i.status.as_str())
 }
 
-/// `kite.chat.children`: the subagents a chat started, each with its own children (the tree).
+/// `kite.chat.children`: the subagents a chat started, each with its own children (the tree), the step it is on
+/// and its tabs.
 pub fn children(chat: i64) -> Json {
     let rows = store_glue::with(|s| s.child_chats(chat)).unwrap_or_default();
     let list: Vec<Json> = rows
         .iter()
         .map(|c| {
-            json!({"id": c.id, "title": c.title, "agent": c.agent, "status": status(c.id).unwrap_or("done"), "children": children(c.id)})
+            let step = crate::timeline::with(|t| t.steps(c.id).last().map(crate::timeline::line));
+            json!({"id": c.id, "title": c.title, "agent": c.agent, "status": status(c.id).unwrap_or("done"),
+                   "step": step, "tabs": tabs_of(c.id), "children": children(c.id)})
         })
         .collect();
     Json::Array(list)
+}
+
+/// The tabs chat `chat`'s agent opened (and still has), oldest first.
+pub fn tabs_of(chat: i64) -> Vec<tabs::TabId> {
+    let mut list: Vec<tabs::TabId> = TAB_OWNERS.lock().unwrap().iter().filter(|(_, (c, _))| *c == chat).map(|(t, _)| *t).collect();
+    list.sort();
+    list
+}
+
+/// What a finished subagent shows in its parent's chat (a `subagent` block, contract.luau): its task, how it
+/// ended and its result.
+pub fn result_block(id: i64, title: &str, agent: &str, status: Status, result: &str) -> Json {
+    json!({"kind": "subagent", "data": {"id": id, "title": title, "agent": agent, "status": status.as_str(),
+           "result": agent_runner::clip(result.trim(), 6000)}})
 }
 
 // --- Agent tabs ---
@@ -178,6 +195,10 @@ impl Hooks for AppHooks {
                 }
                 if matches!(s, Status::Done | Status::Error) {
                     let title = store_glue::with(|st| st.chat(chat)).map(|r| r.title).unwrap_or_default();
+                    if let Some(info) = ORCHESTRA.info(chat) {
+                        let block = result_block(chat, &title, &info.agent, s, &info.result);
+                        main_thread::run(move || agent_runner::add_block(info.parent, block));
+                    }
                     let head = if s == Status::Done { "Subagent finished" } else { "Subagent failed" };
                     main_thread::run(move || crate::notify::post(head, &title, Some(chat)));
                 }
@@ -257,7 +278,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
         }
         preface.push_str(&format!(
             "<kite_subagent>\nYou are subagent {id}, started by the agent of chat {caller} for one task. Work on your own: \
-             nobody answers questions. Share findings other agents need with `board_post`. Your last message is your \
+             nobody answers questions. Browse with Kite's tools in tabs you open yourself (`open`); the user watches them. Share findings other agents need with `board_post`. Your last message is your \
              result for chat {caller}: make it complete and self-contained.\n</kite_subagent>\n\n"
         ));
         ORCHESTRA.start(Spec { id, parent: caller, agent, kind, cfg, task: task.to_string(), preface });
@@ -351,5 +372,22 @@ impl kite_mcp::agents::Orchestra for AppOrchestra {
 
     fn owns(&self, chat: i64, tab: tabs::TabId) -> bool {
         tab_owner(tab).0 == Some(chat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_block_for_the_parent_chat() {
+        let b = result_block(12, "Research n8n pricing", "claude-code", Status::Done, "  n8n has three plans.\n");
+        assert_eq!(b["kind"], "subagent");
+        assert_eq!(b["data"], json!({"id": 12, "title": "Research n8n pricing", "agent": "claude-code", "status": "done",
+                                     "result": "n8n has three plans."}));
+        let long = "x".repeat(7000);
+        let b = result_block(3, "t", "codex", Status::Error, &long);
+        assert_eq!(b["data"]["status"], "error");
+        assert_eq!(b["data"]["result"].as_str().unwrap().chars().count(), 6001, "clipped, with an ellipsis");
     }
 }

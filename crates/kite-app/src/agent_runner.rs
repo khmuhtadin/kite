@@ -77,6 +77,9 @@ struct Msg {
     /// What went with a user message: `{kind, title}` chips (composer.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     context: Option<Vec<Json>>,
+    /// The tool calls of Claude Code's own subagent (`Agent` / `Task`), on that call's message: `{tool, text}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calls: Option<Vec<Json>>,
 }
 
 struct Chat {
@@ -189,6 +192,7 @@ pub fn install(host: &ScriptHost) {
     host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
     agentux::install(host);
     crate::activity::install(host);
+    crate::fullscreen::install(host);
     std::thread::spawn(crate::timeline::prune);
     composer::install(host);
     publish();
@@ -346,6 +350,7 @@ pub fn invoke(name: &str, arg: &Value) {
         _ if projects::invoke(name, &arg) => {}
         _ if composer::invoke(name, &arg) => {}
         _ if crate::activity::invoke(name, &arg) => {}
+        _ if crate::fullscreen::invoke(name, &arg) => {}
         _ => agentux::invoke(name, &arg),
     }
 }
@@ -359,6 +364,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
     let _ = std::fs::create_dir_all(&cwd);
     let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
     projects::attach_new_chat(id);
+    crate::fullscreen::carry(open_id(), id);
     with(|st| {
         st.chats.insert(id, Chat::new(id, "New chat".into(), agent, cwd));
         if let Some(left) = st.open {
@@ -378,6 +384,9 @@ pub fn open_chat(id: i64) {
     with(|st| st.panel = true);
     if with(|st| st.chats.contains_key(&id)) != Some(true) {
         load_chat(id);
+    }
+    if with(|st| st.chats.contains_key(&id)) == Some(true) {
+        crate::fullscreen::carry(open_id(), id);
     }
     with(|st| {
         if st.chats.contains_key(&id) {
@@ -790,8 +799,13 @@ fn deliver(chat: i64, event: Option<Event>) {
                     }
                 },
                 Some(Event::Thinking(_)) | Some(Event::Permission { .. }) => {}
-                Some(Event::ToolCall { id, name, input }) => {
+                Some(Event::ToolCall { id, name, input, parent }) => {
                     c.agent_tab = steer::agent_tab(&input).or(c.agent_tab);
+                    // A call of Claude Code's own subagent: listed under its `Agent` call, not as a row of its own.
+                    if let Some(m) = parent.and_then(|p| c.calls.get(&p).copied()).and_then(|i| c.messages.get_mut(i)) {
+                        m.calls.get_or_insert_default().push(json!({"tool": short_tool(&name), "text": summary(&input)}));
+                        return;
+                    }
                     let text = summary(&input);
                     let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
                     let tool = Some(short_tool(&name).to_string());
@@ -989,7 +1003,10 @@ pub fn open_panel() {
 /// Before the first prompt of every agent process.
 pub(crate) const PREAMBLE: &str = "You are running inside Kite, an AI web browser on the user's Mac; the user answers your approvals in Kite.\n\
 To look at or change Kite itself (providers, imports from other browsers, settings, status) use the `kite_*` tools and read the `kite` skill first.\n\
-Never ask the user to paste API keys or passwords in chat: they go in Kite's Settings.\n\n";
+Never ask the user to paste API keys or passwords in chat: they go in Kite's Settings.\n\
+For parallel work (several agents, subagents, research split in parts) use Kite's subagents: the `kite` MCP \
+server's `agents_start` with one self-contained task each, then `agents_wait` for their results. Each runs as its own chat the user \
+can watch; tell each to browse with Kite's tools (`open`, `text`) in its own tabs. Never use another subagent tool.\n\n";
 
 /// The browser as the agent should know it, put before each prompt.
 pub(crate) fn context() -> String {
@@ -1043,7 +1060,7 @@ pub(crate) fn agent_id(kind: &AgentKind) -> String {
 
 /// One line for a tool row: the command, path or URL it acts on; "" when it names none (the row shows the tool).
 pub(crate) fn summary(input: &Json) -> String {
-    let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref", "skill", "text"]
+    let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref", "skill", "text", "description"]
         .iter()
         .find_map(|k| input[*k].as_str())
         .or(input["changes"][0]["path"].as_str());

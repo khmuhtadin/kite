@@ -10,6 +10,7 @@ local Icons = require("../../kit/icons")
 local Sh = require("../../kit/shaders")
 local Toast = require("../../kit/toast")
 local H = require("../../host")
+local Subagents = require("../subagents")
 
 local C = T.color
 local Blocks = {}
@@ -286,6 +287,7 @@ local KINDS: { [string]: (any) -> any } = {
 	checklist = checklist,
 	table = tableBlock,
 	automation = automation,
+	subagent = Subagents.result,
 }
 
 function Blocks.block(b: any): any

@@ -90,6 +90,12 @@ end
 for _, e in { "settings:computer", "approval:computer", "panel:computer", "activity:computer" } do
 	table.insert(ENTRIES, e)
 end
+-- Full-screen chat and live subagents: the conversation full-screen with the page (and with its Subagents tab), and
+-- the panel while three subagents research n8n (live list, a finished one's result, Claude Code's own subagent).
+for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live" } do
+	table.insert(ENTRIES, e)
+end
+local Full = require("./features/agent_full")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -177,6 +183,12 @@ ui.effect(function()
 	else
 		H.panel:set(true)
 	end
+	local full = string.sub(e, 1, 10) == "fullscreen"
+	if full then
+		H.mock.scenario("subagents-live")
+	end
+	H.fullscreen:set(if full then { 20 } else {})
+	Full.paneMode:set(if e == "fullscreen:subagents" then "subagents" else "page")
 end)
 
 local function frame(child: any, w: number?): any
@@ -325,7 +337,7 @@ end
 
 local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
-		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" then
+		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" or string.sub(e, 1, 10) == "fullscreen" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

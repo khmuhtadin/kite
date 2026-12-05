@@ -287,3 +287,16 @@ fn prune_dir_deletes_oldest_first() {
     assert!(dir.path().join("mid.log").exists());
     assert!(dir.path().join("new.log").exists());
 }
+
+#[test]
+fn memory_list_and_update() {
+    let (_d, s) = store();
+    let a = s.memory_write("Window seats", "travel").unwrap();
+    let b = s.memory_write("Reports go to ~/Reports", "files").unwrap();
+    let all = s.memory_list(10).unwrap();
+    assert_eq!(all.iter().map(|m| m.id).collect::<Vec<_>>(), [b, a]);
+    s.memory_update(a, "Aisle seats", "travel flights").unwrap();
+    assert_eq!(s.memory_search("aisle", 10).unwrap()[0].id, a);
+    assert!(s.memory_search("window", 10).unwrap().is_empty());
+    assert_eq!(s.memory_search("flights", 10).unwrap()[0].text, "Aisle seats");
+}

@@ -22,6 +22,12 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
 }
 
 pub fn list() -> Value {
+    let mut all = builtin();
+    all.as_array_mut().unwrap().extend(crate::panel::list());
+    all
+}
+
+fn builtin() -> Value {
     let r = json!({"type": "string", "description": REF});
     json!([
         tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.", json!({}), &[], true),
@@ -89,6 +95,9 @@ impl Server {
     pub(crate) fn call_tool(&self, name: &str, mut args: Value, chat: Option<&str>) -> anyhow::Result<Value> {
         if name == "approve" {
             return Ok(text(self.approve(&args, chat).to_string()));
+        }
+        if let Some(r) = crate::panel::call(name, &args, chat) {
+            return r;
         }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");

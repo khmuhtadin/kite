@@ -8,7 +8,10 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+mod panel;
 mod tools;
+
+pub use panel::{set_panel, Panel};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 

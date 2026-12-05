@@ -120,4 +120,44 @@ M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
 	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest" }
 M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
+
+-- ── Projects, subagents, agent tabs (added before implementation) ────────────────────────────────────────────────
+-- `kite.projects`: { Project }, newest first. The `open` project's folder is the default folder of new chats, and
+--   new chats join it. Its instructions, folder, notes and recent board posts go before every prompt of its chats.
+export type Project = {
+	id: number,
+	name: string,
+	folder: string,       -- default cwd of its chats
+	instructions: string,
+	created: number,
+	open: boolean,        -- the open project (at most one)
+	chats: { number },    -- ids of its chats (subagent chats included)
+	notes: { { id: number, text: string, created: number } }, -- the newest 20, oldest first (agents add them)
+}
+-- `kite.chat` also has:
+--   project   number? the chat's project id
+--   parent    number? the chat whose agent started this one as a subagent
+--   children  { ChildChat } the subagents it started, as a tree (subagents nest at most 2 deep)
+-- A subagent's own chat shows its status in `status` ("working" | "done" | "error" | "cancelled") and its saved
+-- messages; approvals from subagents name them in the card's "Agent" row ("claude · subagent 12: <task>").
+export type ChildChat = {
+	id: number,
+	title: string,        -- its task, first line
+	agent: string,        -- AgentInfo.id
+	status: string,       -- "working" | "done" | "error" | "cancelled"
+	children: { ChildChat },
+}
+-- `kite.chats[]` also has `project: number?` and `parent: number?` (subagent chats have a parent).
+-- `kite.tabs[]` also has (not in `Tab` above, which stays as is):
+--   agent_chat  number? the chat whose agent opened the tab (group these tabs under it); nil = the user's tab
+--   agent_done  boolean that chat finished its turn: the tab stays open, shown as done
+export type TabAgent = { agent_chat: number?, agent_done: boolean? }
+-- Actions:
+--   new_project              arg: { name: string, folder: string? } (folder nil = ~/Kite/Projects/<name>); opens it
+--   open_project             arg: number? (project id; nil = no open project)
+--   set_project_instructions arg: { id: number, instructions: string }
+--   move_chat_to_project     arg: { chat: number, project: number? } (nil = out of any project)
+for _, name in { "new_project", "open_project", "set_project_instructions", "move_chat_to_project" } do
+	table.insert(M.actions, name)
+end
 return M

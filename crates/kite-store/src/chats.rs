@@ -10,6 +10,10 @@ pub struct Chat {
     pub agent: String,
     pub cwd: String,
     pub created_at: i64,
+    /// The project the chat belongs to (projects.rs).
+    pub project_id: Option<i64>,
+    /// The chat that started this one as a subagent.
+    pub parent_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +23,20 @@ pub struct Message {
     pub role: String,
     pub json: Value,
     pub created_at: i64,
+}
+
+pub(crate) const CHAT_COLUMNS: &str = "id, title, agent, cwd, created_at, project_id, parent_id";
+
+pub(crate) fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
+    Ok(Chat {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        agent: r.get(2)?,
+        cwd: r.get(3)?,
+        created_at: r.get(4)?,
+        project_id: r.get(5)?,
+        parent_id: r.get(6)?,
+    })
 }
 
 impl Store {
@@ -46,25 +64,13 @@ impl Store {
     }
 
     pub fn chat(&self, chat_id: i64) -> anyhow::Result<Chat> {
-        Ok(self.conn.query_row("SELECT id, title, agent, cwd, created_at FROM chats WHERE id = ?1", params![chat_id], |r| {
-            Ok(Chat { id: r.get(0)?, title: r.get(1)?, agent: r.get(2)?, cwd: r.get(3)?, created_at: r.get(4)? })
-        })?)
+        Ok(self.conn.query_row(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"), params![chat_id], chat_row)?)
     }
 
     /// All chats, newest first.
     pub fn list_chats(&self) -> anyhow::Result<Vec<Chat>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, agent, cwd, created_at FROM chats ORDER BY created_at DESC, id DESC",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(Chat {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                agent: r.get(2)?,
-                cwd: r.get(3)?,
-                created_at: r.get(4)?,
-            })
-        })?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {CHAT_COLUMNS} FROM chats ORDER BY created_at DESC, id DESC"))?;
+        let rows = stmt.query_map([], chat_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

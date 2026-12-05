@@ -1,0 +1,310 @@
+//! Agents working together: subagents (kite-agents' Orchestra, each a child chat in kite.db), agent tabs
+//! (tabs an agent opened belong to its chat), the board, and kite-mcp's agent tools (`agents_*`, `board_*`,
+//! `project_*`, `tabs_handoff`). The tools run on MCP server threads; what the UI shows is published on the
+//! main thread.
+use crate::{agent_runner, approvals, library, main_thread, mcp_host, projects, providers, store_glue, tabs};
+use anyhow::{bail, Context};
+use kite_agents::orchestra::{Hooks, Info, Orchestra, Spec, Status, Update};
+use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
+use serde_json::{json, Value as Json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
+
+static ORCHESTRA: LazyLock<Orchestra> = LazyLock::new(|| Orchestra::new(Arc::new(AppHooks), agent_runner::idle_limit()));
+/// What kite-agents `detect()` found (agent_runner sets it).
+static INSTALLED: Mutex<Vec<Installed>> = Mutex::new(Vec::new());
+/// Tab -> (the chat whose agent opened it, that chat finished).
+static TAB_OWNERS: LazyLock<Mutex<HashMap<tabs::TabId, (i64, bool)>>> = LazyLock::new(Default::default);
+/// Subagent chat -> assistant text of the running turn, saved as one message when the turn ends.
+static TEXT: LazyLock<Mutex<HashMap<i64, String>>> = LazyLock::new(Default::default);
+
+/// Before the MCP server starts.
+pub fn install() {
+    kite_mcp::agents::set_orchestra(Arc::new(AppOrchestra));
+}
+
+pub fn set_installed(found: Vec<Installed>) {
+    *INSTALLED.lock().unwrap() = found;
+}
+
+/// The user stopped chat `chat`: its subagents stop too.
+pub fn stop_children(chat: i64) {
+    ORCHESTRA.cancel_children(chat);
+}
+
+/// The approval card's agent: a subagent says which one it is.
+pub fn label(chat: Option<i64>, agent: &str) -> String {
+    let row = chat.and_then(|id| store_glue::with(|s| s.chat(id)));
+    match row {
+        Some(c) if c.parent_id.is_some() => format!("{agent} · subagent {}: {}", c.id, c.title),
+        _ => agent.to_string(),
+    }
+}
+
+/// A subagent's live status ("working" | "done" | "error" | "cancelled"), None for other chats.
+pub fn status(chat: i64) -> Option<&'static str> {
+    ORCHESTRA.info(chat).map(|i| i.status.as_str())
+}
+
+/// `kite.chat.children`: the subagents a chat started, each with its own children (the tree).
+pub fn children(chat: i64) -> Json {
+    let rows = store_glue::with(|s| s.child_chats(chat)).unwrap_or_default();
+    let list: Vec<Json> = rows
+        .iter()
+        .map(|c| {
+            json!({"id": c.id, "title": c.title, "agent": c.agent, "status": status(c.id).unwrap_or("done"), "children": children(c.id)})
+        })
+        .collect();
+    Json::Array(list)
+}
+
+// --- Agent tabs ---
+
+/// `kite.tabs[].agent_chat` / `agent_done` for tab `id`.
+pub fn tab_owner(id: tabs::TabId) -> (Option<i64>, bool) {
+    match TAB_OWNERS.lock().unwrap().get(&id) {
+        Some(&(chat, done)) => (Some(chat), done),
+        None => (None, false),
+    }
+}
+
+fn publish_tabs() {
+    main_thread::run(|| {
+        tabs::with(|t| t.publish());
+    });
+}
+
+/// Chat `chat` finished: its tabs stay open, marked done.
+pub fn chat_done(chat: i64) {
+    let mut changed = false;
+    for (c, done) in TAB_OWNERS.lock().unwrap().values_mut() {
+        if *c == chat && !*done {
+            *done = true;
+            changed = true;
+        }
+    }
+    if changed {
+        publish_tabs();
+    }
+}
+
+// --- Subagents ---
+
+struct AppHooks;
+
+impl Hooks for AppHooks {
+    fn start(&self, kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {
+        kite_agents::start(kind, cfg)
+    }
+
+    fn approve(&self, chat: i64, mut action: kite_perm::Action) -> bool {
+        action.agent = label(Some(chat), &action.agent);
+        approvals::check(action)
+    }
+
+    /// Saved as the chat's messages (contract.luau `Message`), so opening the chat shows what it did.
+    fn update(&self, chat: i64, update: Update) {
+        let save = |role: &str, m: Json| {
+            store_glue::with(|s| s.add_message(chat, role, &m));
+        };
+        let flush = || {
+            let text = TEXT.lock().unwrap().remove(&chat).unwrap_or_default();
+            if !text.is_empty() {
+                save("assistant", json!({"role": "assistant", "text": text}));
+            }
+        };
+        match update {
+            Update::Prompt(p) => save("user", json!({"role": "user", "text": p})),
+            Update::Event(Event::Text(t)) => {
+                TEXT.lock().unwrap().entry(chat).or_default().push_str(t);
+                return;
+            }
+            Update::Event(Event::ToolCall { name, input, .. }) => {
+                flush();
+                let detail = serde_json::to_string_pretty(input).unwrap_or_default();
+                save("tool", json!({"role": "tool", "text": agent_runner::summary(name, input), "tool": name, "detail": detail}));
+            }
+            Update::Event(Event::Error(e)) => {
+                flush();
+                save("error", json!({"role": "error", "text": e}));
+            }
+            Update::Event(Event::Done { .. }) => flush(),
+            Update::Event(_) => return,
+            Update::Status(s) => {
+                flush();
+                if s != Status::Working {
+                    chat_done(chat);
+                }
+            }
+        }
+        main_thread::run(move || {
+            agent_runner::refresh(chat);
+            agent_runner::publish();
+        });
+    }
+}
+
+/// "project:<id>", else "chat:<the top chat of its tree>": where a chat's board posts go.
+fn scope(chat: i64) -> anyhow::Result<String> {
+    let mut row = store_glue::with(|s| s.chat(chat)).context("no such chat")?;
+    if let Some(p) = row.project_id {
+        return Ok(format!("project:{p}"));
+    }
+    while let Some(parent) = row.parent_id {
+        row = store_glue::with(|s| s.chat(parent)).context("no such chat")?;
+    }
+    Ok(format!("chat:{}", row.id))
+}
+
+/// Ids `agents_start` accepts: installed agents, then OpenAI-compatible providers.
+fn available() -> Vec<String> {
+    let mut ids: Vec<String> = INSTALLED.lock().unwrap().iter().map(|i| agent_runner::agent_id(&i.kind)).collect();
+    ids.extend(providers::load().into_iter().map(|p| format!("openai:{}", p.name)));
+    ids
+}
+
+fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
+    if tasks.is_empty() {
+        bail!("no tasks");
+    }
+    ORCHESTRA.check(caller, tasks.len())?;
+    let parent = store_glue::with(|s| s.chat(caller)).context("no such chat")?;
+    let installed = INSTALLED.lock().unwrap().clone();
+    let mut ids = Vec::new();
+    for t in tasks {
+        let task = t["task"].as_str().filter(|t| !t.trim().is_empty()).context("every task needs `task`")?;
+        let agent = t["agent"].as_str().unwrap_or(&parent.agent).to_string();
+        let (kind, api_key) = agent_runner::agent_kind(&agent, &installed)?;
+        let cwd = match t["cwd"].as_str() {
+            Some(dir) => PathBuf::from(dir),
+            None => parent.project_id.and_then(projects::folder).unwrap_or_else(|| PathBuf::from(&parent.cwd)),
+        };
+        let _ = std::fs::create_dir_all(&cwd);
+        let title = agent_runner::clip(task.lines().next().unwrap_or(""), 60);
+        let id = store_glue::with(|s| {
+            let id = s.create_chat(&title, &agent, &cwd.to_string_lossy())?;
+            s.set_chat_parent(id, caller)?;
+            s.set_chat_project(id, parent.project_id)?;
+            Ok(id)
+        })
+        .context("cannot save the subagent's chat")?;
+        let (url, token) = mcp_host::endpoint();
+        let cfg = SessionConfig {
+            cwd,
+            mcp_url: format!("{url}?chat={id}"),
+            mcp_token: token,
+            model: t["model"].as_str().map(String::from),
+            api_key,
+            resume: None,
+            plugin_dir: Some(library::plugin_dir()),
+            session_dir: crate::data_dir().join("sessions").join(id.to_string()),
+        };
+        let mut preface = agent_runner::context();
+        preface.push_str(&projects::context(id));
+        if kind != AgentKind::ClaudeCode {
+            preface.push_str(&library::skills_index());
+        }
+        preface.push_str(&format!(
+            "<kite_subagent>\nYou are subagent {id}, started by the agent of chat {caller} for one task. Work on your own: \
+             nobody answers questions. Share findings other agents need with `board_post`. Your last message is your \
+             result for chat {caller}: make it complete and self-contained.\n</kite_subagent>\n\n"
+        ));
+        ORCHESTRA.start(Spec { id, parent: caller, agent, kind, cfg, task: task.to_string(), preface });
+        ids.push(id);
+    }
+    main_thread::run(|| {
+        agent_runner::publish_chats();
+        agent_runner::publish();
+    });
+    Ok(ids)
+}
+
+/// A subagent of `caller`, or an error.
+fn child(caller: i64, args: &Json) -> anyhow::Result<Info> {
+    let id = args["id"].as_i64().context("missing `id`")?;
+    ORCHESTRA.info(id).filter(|i| i.parent == caller).with_context(|| format!("no subagent {id} of this chat"))
+}
+
+fn infos(list: Vec<Info>) -> String {
+    serde_json::to_string_pretty(&list.iter().map(Info::to_json).collect::<Vec<_>>()).unwrap()
+}
+
+struct AppOrchestra;
+
+impl kite_mcp::agents::Orchestra for AppOrchestra {
+    fn call(&self, chat: i64, tool: &str, args: &Json) -> anyhow::Result<String> {
+        let text = |key: &str| args[key].as_str().filter(|t| !t.trim().is_empty()).with_context(|| format!("missing `{key}`"));
+        Ok(match tool {
+            "agents_available" => available().join("\n"),
+            "agents_start" => {
+                let ids = start(chat, args["tasks"].as_array().map(Vec::as_slice).unwrap_or(&[]))?;
+                format!("started subagents {ids:?}; collect results with agents_wait")
+            }
+            "agents_wait" => {
+                let ids: Vec<i64> = args["ids"].as_array().into_iter().flatten().filter_map(Json::as_i64).collect();
+                let secs = args["timeout_s"].as_u64().unwrap_or(30).min(600);
+                infos(ORCHESTRA.wait(chat, &ids, Duration::from_secs(secs)))
+            }
+            "agents_list" => infos(ORCHESTRA.list(chat)),
+            "agents_result" => infos(vec![child(chat, args)?]),
+            "agents_send" => {
+                let id = child(chat, args)?.id;
+                ORCHESTRA.send(chat, id, text("message")?)?;
+                format!("sent to subagent {id}")
+            }
+            "agents_cancel" => {
+                let id = child(chat, args)?.id;
+                ORCHESTRA.cancel(id);
+                format!("cancelled subagent {id}")
+            }
+            "board_post" => {
+                let scope = scope(chat)?;
+                let id = store_glue::with(|s| s.board_post(&scope, chat, args["to"].as_i64(), text("text")?)).context("cannot post")?;
+                format!("posted #{id}")
+            }
+            "board_read" => {
+                let scope = scope(chat)?;
+                let since = args["since"].as_i64().unwrap_or(0);
+                let posts = store_glue::with(|s| s.board_read(&scope, chat, since, 100)).context("cannot read the board")?;
+                if posts.is_empty() {
+                    return Ok("No new posts.".into());
+                }
+                let lines: Vec<String> = posts
+                    .iter()
+                    .map(|p| match p.to_chat {
+                        Some(to) => format!("#{} chat {} to chat {to}: {}", p.id, p.chat_id, p.text),
+                        None => format!("#{} chat {}: {}", p.id, p.chat_id, p.text),
+                    })
+                    .collect();
+                format!("You are chat {chat}.\n{}", lines.join("\n"))
+            }
+            "project_info" => projects::info(chat),
+            "project_note_add" => projects::add_note(chat, text("text")?)?,
+            "tabs_handoff" => {
+                let tab = args["tab"].as_u64().context("missing `tab`")?;
+                let mut owners = TAB_OWNERS.lock().unwrap();
+                if owners.get(&tab).map(|o| o.0) != Some(chat) {
+                    bail!("tab {tab} is not one of yours");
+                }
+                owners.remove(&tab);
+                drop(owners);
+                publish_tabs();
+                format!("tab {tab} is the user's now")
+            }
+            _ => bail!("unknown tool {tool}"),
+        })
+    }
+
+    fn tab_opened(&self, chat: i64, tab: tabs::TabId) {
+        TAB_OWNERS.lock().unwrap().insert(tab, (chat, false));
+        publish_tabs();
+    }
+
+    fn owns(&self, chat: i64, tab: tabs::TabId) -> bool {
+        tab_owner(tab).0 == Some(chat)
+    }
+}

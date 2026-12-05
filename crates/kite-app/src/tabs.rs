@@ -266,11 +266,12 @@ impl Tabs {
     }
 
     /// Push the model to Luau (`kite.tabs`) and the cross-thread snapshot.
-    fn publish(&self) {
+    pub fn publish(&self) {
         let list: Vec<_> = self
             .tabs
             .iter()
             .map(|t| {
+                let (agent_chat, agent_done) = crate::orchestra::tab_owner(t.id);
                 json!({
                     "id": t.id,
                     "title": if t.title.is_empty() { t.url.clone() } else { t.title.clone() },
@@ -283,6 +284,8 @@ impl Tabs {
                     "can_forward": t.can_forward,
                     "sleeping": t.live.is_none(),
                     "screenshot": t.shot_shown.then(|| format!("host:shot{}", t.id)),
+                    "agent_chat": agent_chat,
+                    "agent_done": agent_done,
                 })
             })
             .collect();

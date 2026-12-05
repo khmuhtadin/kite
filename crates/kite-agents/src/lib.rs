@@ -13,6 +13,7 @@ mod codex;
 mod detect;
 mod mcp;
 mod openai;
+pub mod orchestra;
 mod proc;
 
 pub use codex::models as codex_models;

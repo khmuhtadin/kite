@@ -130,8 +130,10 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
         "model": cfg.model,
     });
     if !cfg.mcp_url.is_empty() {
+        // Kite's server checks every browser tool through kite-perm itself: Codex must not ask again.
         p["config"] = json!({"mcp_servers": {"kite": {
             "url": cfg.mcp_url,
+            "default_tools_approval_mode": "approve",
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }

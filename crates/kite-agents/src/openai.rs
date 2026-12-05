@@ -350,7 +350,9 @@ pub fn builtin(cwd: &Path, name: &str, a: &Value) -> Result<String, String> {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         }
         "bash" => {
-            let out = Command::new("/bin/sh").arg("-c").arg(a["command"].as_str().unwrap_or("")).current_dir(cwd).output().map_err(e)?;
+            let mut c = Command::new("/bin/sh");
+            c.arg("-c").arg(a["command"].as_str().unwrap_or("")).current_dir(cwd);
+            let out = crate::proc::only_std_fds(&mut c).output().map_err(e)?;
             let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
             s.push_str(&String::from_utf8_lossy(&out.stderr));
             if !out.status.success() {

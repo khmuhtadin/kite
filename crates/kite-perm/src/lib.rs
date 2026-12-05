@@ -221,17 +221,31 @@ fn str_field(args: &Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| field(args, k).and_then(Value::as_str)).map(str::to_string)
 }
 
-/// The shell command. Codex may send `["bash", "-lc", "cmd"]`.
+/// The shell command. Codex may send `["bash", "-lc", "cmd"]` or `/bin/zsh -lc 'cmd'`.
 fn command(args: &Value) -> Option<String> {
     let v = field(args, "command").or_else(|| field(args, "cmd"))?;
     if let Some(s) = v.as_str() {
-        return Some(s.to_string());
+        return Some(unwrap_shell(s).to_string());
     }
     let parts: Vec<&str> = v.as_array()?.iter().filter_map(Value::as_str).collect();
     if parts.len() == 3 && (parts[1] == "-c" || parts[1] == "-lc") {
         return Some(parts[2].to_string());
     }
     Some(parts.join(" "))
+}
+
+/// `/bin/zsh -lc 'cmd'` -> `cmd` (single quoted, no quote inside); anything else as is.
+fn unwrap_shell(s: &str) -> &str {
+    let Some((shell, rest)) = s.split_once(' ') else { return s };
+    let shell_name = shell.rsplit('/').next().unwrap_or(shell);
+    if !matches!(shell_name, "sh" | "bash" | "zsh") {
+        return s;
+    }
+    let Some(quoted) = rest.strip_prefix("-lc ").or_else(|| rest.strip_prefix("-c ")) else { return s };
+    match quoted.strip_prefix('\'').and_then(|q| q.strip_suffix('\'')) {
+        Some(inner) if !inner.contains('\'') => inner,
+        _ => s,
+    }
 }
 
 /// All file paths an action touches.

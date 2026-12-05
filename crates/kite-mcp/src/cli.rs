@@ -265,7 +265,8 @@ pub fn run(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write)
         if !r.json {
             let _ = writeln!(err, "kite: trying {next} instead");
         }
-        let again = Run { agent: Some(next.clone()), ..r.clone() };
+        // --model names a model of the first agent: the next one runs with its own default.
+        let again = Run { agent: Some(next.clone()), model: None, ..r.clone() };
         first = follow(cfg, &again, out, err);
         if let (Ok((0, _)), false) = (&first, r.json) {
             let _ = writeln!(err, "kite: answered by {next}");

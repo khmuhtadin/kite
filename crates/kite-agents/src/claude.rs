@@ -37,6 +37,8 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
         }}});
         a.extend(["--mcp-config".into(), mcp.to_string()]);
         a.extend(["--permission-prompt-tool".into(), "mcp__kite__approve".into()]);
+        // Kite's MCP server already checks every browser tool through kite-perm; don't ask twice.
+        a.extend(["--allowedTools".into(), "mcp__kite__*".into()]);
     }
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);

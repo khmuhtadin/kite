@@ -317,7 +317,7 @@ local function permissions(): any
 	end)
 	return page(
 		"Permissions",
-		"Reads are never asked. Writes outside the project, shell commands, sending and paying ask you first, on one card.",
+		"Reading and writing in the project folder just happen. Reading or writing elsewhere, shell commands, scripts in pages, sending and paying ask you first, on one card. Secrets like ~/.ssh always ask.",
 		card({
 			row {
 				lead = iconTile("pencil"),

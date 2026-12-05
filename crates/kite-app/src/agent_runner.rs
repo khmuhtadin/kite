@@ -91,6 +91,7 @@ pub const ACTIONS: &[&str] = &[
     "save_provider",
     "remove_provider",
     "set_write_in_project",
+    "set_permission_mode",
     "set_model",
     "import_browser",
     "suggest",
@@ -219,6 +220,13 @@ pub fn invoke(name: &str, arg: &Value) {
             if let Some(v) = s(&arg) {
                 approvals::set_write_in_project(&v);
                 publish_settings();
+            }
+        }
+        "set_permission_mode" => {
+            if let Some(v) = s(&arg) {
+                approvals::set_permission_mode(&v);
+                publish_settings();
+                publish();
             }
         }
         "set_model" => set_model(s(&arg)),
@@ -420,6 +428,7 @@ fn send_message(prompt: String) {
             resume,
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(c.id.to_string()),
+            full_access: approvals::permission_mode() == "full",
         };
         Some((c.id, c.session.clone(), kind, cfg, preface))
     })
@@ -686,7 +695,7 @@ fn publish_chats() {
     with(|st| set(&st.host, "kite.chats", Json::Array(list)));
 }
 
-/// `kite.agents`, `kite.providers`, `kite.write_in_project`.
+/// `kite.agents`, `kite.providers`, `kite.write_in_project`, `kite.permission_mode`.
 fn publish_settings() {
     let providers = providers::load();
     with(|st| {
@@ -718,6 +727,7 @@ fn publish_settings() {
             .collect();
         set(&st.host, "kite.providers", Json::Array(list));
         set(&st.host, "kite.write_in_project", json!(approvals::write_in_project()));
+        set(&st.host, "kite.permission_mode", json!(approvals::permission_mode()));
     });
 }
 

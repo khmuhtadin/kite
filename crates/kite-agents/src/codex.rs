@@ -160,11 +160,16 @@ pub fn models() -> anyhow::Result<Vec<String>> {
 }
 
 /// Ask for everything that is not a known-safe read; sandbox writes to the project.
+/// Full Access: approvals still go to Kite (which allows them at once, so Kite stays the one
+/// place that decides), but Codex's own workspace-write sandbox would still block writes outside
+/// the project, so the sandbox is widened to danger-full-access. Read once at thread start: a
+/// mode change reaches Codex at its next session.
 pub fn thread_params(cfg: &SessionConfig) -> Value {
+    let sandbox = if cfg.full_access { "danger-full-access" } else { "workspace-write" };
     let mut p = json!({
         "cwd": cfg.cwd,
         "approvalPolicy": "untrusted",
-        "sandbox": "workspace-write",
+        "sandbox": sandbox,
         "model": cfg.model,
     });
     if !cfg.mcp_url.is_empty() {
@@ -318,5 +323,12 @@ mod tests {
         assert_eq!(p["sandbox"], "workspace-write");
         assert_eq!(p["approvalPolicy"], "untrusted");
         assert_eq!(p["config"]["mcp_servers"]["kite"]["url"], "http://x/mcp");
+    }
+
+    #[test]
+    fn full_access_widens_only_the_sandbox() {
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), full_access: true, ..Default::default() });
+        assert_eq!(p["sandbox"], "danger-full-access");
+        assert_eq!(p["approvalPolicy"], "untrusted", "approvals still go to Kite");
     }
 }

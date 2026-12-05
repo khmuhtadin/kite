@@ -35,6 +35,15 @@ pub struct Action {
 #[serde(rename_all = "snake_case")]
 pub enum Decision { Allow, Ask, Deny }
 
+/// Guard: the rules below decide. Full (Full Access, for testing): every action is allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Guard,
+    Full,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope { Once, Session, Project }
@@ -57,6 +66,7 @@ pub struct Rule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Policy {
+    pub mode: Mode,
     /// Default for writes inside the project: Allow, or Ask if the user wants to be asked.
     pub write_in_project: Decision,
     /// Project-scoped rules, saved to rules.json.
@@ -68,7 +78,7 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new() }
+        Policy { mode: Mode::Guard, write_in_project: Decision::Allow, rules: Vec::new(), session: Vec::new() }
     }
 }
 
@@ -92,7 +102,7 @@ impl Policy {
 
     pub fn decide(&self, a: &Action) -> (Category, Decision) {
         let c = classify(a);
-        if c == Category::Read {
+        if c == Category::Read || self.mode == Mode::Full {
             return (c, Decision::Allow);
         }
         if Policy::rememberable(a) {

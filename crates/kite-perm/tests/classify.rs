@@ -194,8 +194,14 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         // Kite's memory
         ("memory_search", json!({"query": "favorite airline"}), Read),
         ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
-        ("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}), WriteInProject),
+        ("memory_write", json!({"text": "The user prefers window seats.", "file": "people/me.md"}), WriteInProject),
         ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
+        // The memory files themselves, with an agent's own file tools: the normal rules (a read of ~/Kite,
+        // a write outside the project).
+        ("Read", json!({"file_path": "~/Kite/memory/preferences.md"}), Read),
+        ("Write", json!({"file_path": "~/Kite/memory/preferences.md", "content": "x"}), WriteOutside),
+        ("Edit", json!({"file_path": "~/Kite/memory/MEMORY.md", "old_string": "a", "new_string": "b"}), WriteOutside),
+        ("fileChange", json!({"changes": [{"path": "~/Kite/memory/people/ana.md"}]}), WriteOutside),
         // Kite's self-control tools
         ("kite_status", json!({}), Read),
         ("mcp__kite__kite_list_providers", json!({}), Read),

@@ -9,7 +9,7 @@
 //! (main_thread::run), are saved to kite.db when a turn ends, and are
 //! published when their chat is open. Opening or closing a chat never stops
 //! an agent; Stop stops the open chat and its subagents.
-use crate::{agentux, ai, approvals, composer, external, library, main_thread, mcp_host, mcp_servers, orchestra, projects, providers, rich, steer, store_glue, tabs};
+use crate::{agentux, ai, approvals, composer, external, library, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
@@ -345,6 +345,9 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
     projects::attach_new_chat(id);
     with(|st| {
         st.chats.insert(id, Chat::new(id, "New chat".into(), agent, cwd));
+        if let Some(left) = st.open {
+            memory::chat_left(left);
+        }
         st.open = Some(id);
         st.panel = true;
         st.tidy();
@@ -362,6 +365,9 @@ pub fn open_chat(id: i64) {
     }
     with(|st| {
         if st.chats.contains_key(&id) {
+            if let Some(left) = st.open.filter(|open| *open != id) {
+                memory::chat_left(left);
+            }
             st.open = Some(id);
         }
         st.tidy();
@@ -609,6 +615,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             }
         };
         c.status = "working";
+        memory::turn_started(id);
         let (mcp_url, mcp_token) = mcp_host::endpoint();
         // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
         let mcp_url = format!("{mcp_url}?chat={id}");
@@ -617,6 +624,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         let mut preface = String::new();
         if fresh {
             preface.push_str(PREAMBLE);
+            preface.push_str(&memory::preamble());
         }
         if fresh && kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());
@@ -705,6 +713,7 @@ fn deliver(chat: i64, event: Option<Event>) {
                     c.status = "idle";
                 }
                 c.persist();
+                memory::turn_ended(chat);
                 st.tidy();
             }
         });
@@ -968,6 +977,7 @@ pub fn publish() {
                     "children": orchestra::children(c.id),
                     "taken_over": c.taken_over,
                     "profile": crate::profiles::of_chat(c.id),
+                    "remember": memory::remembers(c.id),
                     "queue": SESSIONS.queued(c.id).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(),
                 })
             }

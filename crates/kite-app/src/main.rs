@@ -30,7 +30,7 @@ mod mac_app;
 mod main_thread;
 mod mcp_host;
 mod mcp_servers;
-mod memory_ui;
+mod memory;
 mod orchestra;
 mod page_summary;
 mod pages;

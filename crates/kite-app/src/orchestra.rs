@@ -246,6 +246,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
         };
         let mut preface = agent_runner::context();
         preface.push_str(agent_runner::PREAMBLE);
+        preface.push_str(&crate::memory::preamble());
         preface.push_str(&projects::context(id));
         if kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());

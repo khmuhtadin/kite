@@ -84,19 +84,20 @@ pub fn fixture(name: &str) -> String {
     format!("file://{}/../kite-automation/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Notes in a Vec; search matches any word.
+/// Notes in a Vec as (file, text); search matches any word.
 #[derive(Default)]
 pub struct Notes(pub Mutex<Vec<(String, String)>>);
 
 impl Memory for Notes {
-    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String)>> {
+    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String, String)>> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let notes = self.0.lock().unwrap();
-        Ok(notes.iter().filter(|(t, _)| words.iter().any(|w| t.to_lowercase().contains(w))).cloned().collect())
+        let found = notes.iter().filter(|(_, t)| words.iter().any(|w| t.to_lowercase().contains(w)));
+        Ok(found.map(|(file, t)| (file.clone(), String::new(), t.clone())).collect())
     }
 
-    fn write(&self, text: &str, tags: &str) -> anyhow::Result<()> {
-        self.0.lock().unwrap().push((text.into(), tags.into()));
+    fn write(&self, text: &str, file: Option<&str>, _chat: Option<&str>) -> anyhow::Result<()> {
+        self.0.lock().unwrap().push((file.unwrap_or("preferences.md").into(), text.into()));
         Ok(())
     }
 }

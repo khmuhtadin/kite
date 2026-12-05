@@ -176,10 +176,11 @@ fn mentions(q: &str, cwd: &Path, live: &dyn Fn() -> bool) -> Vec<Json> {
             items.push(json!({"kind": "history", "ref": v.url, "title": title, "detail": host(&v.url)}));
         }
     }
-    let memory = if q.is_empty() { store_glue::with(|s| s.memory_list(2)) } else { store_glue::with(|s| s.memory_search(q, 3)) };
-    for m in memory.unwrap_or_default() {
-        let title = agent_runner::clip(m.text.lines().next().unwrap_or(""), 80);
-        items.push(json!({"kind": "memory", "ref": m.text, "title": title, "detail": m.tags}));
+    if crate::memory::enabled() {
+        for m in store_glue::with(|s| s.memory_search(&crate::memory::dir(), q, 3)).unwrap_or_default() {
+            let detail = if m.heading.is_empty() { m.file } else { format!("{} › {}", m.file, m.heading) };
+            items.push(json!({"kind": "memory", "ref": m.snippet, "title": agent_runner::clip(&m.snippet, 80), "detail": detail}));
+        }
     }
     if !q.is_empty() {
         for path in find_files(cwd, q, 6, live) {

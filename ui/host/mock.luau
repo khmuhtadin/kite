@@ -942,11 +942,44 @@ return function(H: any): { [string]: any }
 		{ name = "site-gmail", description = "Site knowledge for Gmail (mail.google.com).", enabled = true, builtin = true },
 		{ name = "site-amazon", description = "Site knowledge for Amazon.", enabled = false, builtin = true },
 	})
-	local memories = {
-		{ id = 2, text = "Reports go in ~/Reports.", tags = "files", created = now - DAY },
-		{ id = 1, text = "The user prefers window seats.", tags = "travel", created = now - 9 * DAY },
+	-- Memory: Markdown files (path → text), newest change first.
+	local memoryFiles: { [string]: string } = {
+		["MEMORY.md"] = "# Memory\n\n## About\n- Lives in Lisbon, works on Kite (projects/kite.md).\n\n## Preferences\n- Aisle seats, direct flights (preferences.md).\n- Reports go in ~/Reports.\n\n## People\n- Ana: designer, reviews the weekly report (people/ana.md).\n",
+		["preferences.md"] = "- Prefers aisle seats on short flights.\n- Reports go in ~/Reports.\n- Writes in British English.\n",
+		["people/ana.md"] = "# Ana\n\n## Work\nDesigner at Acme. Reviews the weekly report on Fridays.\n",
+		["projects/kite.md"] = "# Kite\n\nAn AI browser in Rust and Luau.\n\n## Decisions\n- Memory is Markdown files, SQLite only indexes them.\n",
+		["sites/github.com.md"] = "- Signs in with SSO.\n- Work repositories live under the acme organisation.\n",
+		["episodic/2026-12-04.md"] = "- Compared three flights to Berlin; booked none.\n",
+		["episodic/2026-12-05.md"] = "- Summarised the Q3 report into ~/Reports/q3.md.\n- Booked seat 12C to Berlin for 14 Dec.\n",
 	}
-	H.memory:set({ query = "", entries = table.clone(memories) })
+	local memoryState = { enabled = true, retention = 0, open = nil :: string? }
+	local memoryChanges: { any } = {
+		{ id = 4, file = "episodic/2026-12-05.md", kind = "edited", at = now - 180, chat = 1, chat_title = "Flights to Berlin",
+			removed = {}, added = { "- Booked seat 12C to Berlin for 14 Dec." }, more = 0 },
+		{ id = 3, file = "preferences.md", kind = "edited", at = now - 180, chat = 1, chat_title = "Flights to Berlin",
+			removed = { "- Prefers window seats." }, added = { "- Prefers aisle seats on short flights." }, more = 0 },
+		{ id = 2, file = "people/ana.md", kind = "created", at = now - DAY, chat = 2, chat_title = "Summarise the Q3 report",
+			removed = {}, added = { "# Ana", "## Work", "Designer at Acme. Reviews the weekly report on Fridays." }, more = 0 },
+		{ id = 1, file = "sites/amazon.de.md", kind = "deleted", at = now - 3 * DAY, removed = { "- Ships to the office address." }, added = {}, more = 0 },
+	}
+	local function showMemory()
+		local files = {}
+		for file, text in memoryFiles do
+			table.insert(files, { file = file, size = #text, modified = now - (#text % 7) * DAY - 600 })
+		end
+		table.sort(files, function(x: any, y: any)
+			return x.file < y.file
+		end)
+		local open = memoryState.open
+		H.memory:set({
+			enabled = memoryState.enabled,
+			retention = memoryState.retention,
+			files = files,
+			open = if open and memoryFiles[open] then { file = open, text = memoryFiles[open] } else nil,
+			changes = table.clone(memoryChanges),
+		})
+	end
+	showMemory()
 
 	mock.take_over = function()
 		mock.stop_agent()
@@ -1088,38 +1121,52 @@ return function(H: any): { [string]: any }
 			end
 		end)
 	end
-	local function showMemory(q: string)
-		local found = {}
-		for _, m in memories do
-			if q == "" or string.find(string.lower(m.text .. " " .. m.tags), string.lower(q), 1, true) then
-				table.insert(found, table.clone(m))
+	local function logMemory(file: string, kind: string, removed: { string }, added: { string })
+		table.insert(memoryChanges, 1, { id = #memoryChanges + 1, file = file, kind = kind, at = os.time(), removed = removed, added = added, more = 0 })
+	end
+	mock.memory_open = function(file: string)
+		memoryState.open = file
+		showMemory()
+	end
+	mock.memory_save = function(arg: { file: string, text: string })
+		logMemory(arg.file, if memoryFiles[arg.file] then "edited" else "created", {}, string.split(arg.text, "\n"))
+		memoryFiles[arg.file] = arg.text
+		memoryState.open = arg.file
+		showMemory()
+	end
+	mock.memory_delete = function(file: string)
+		logMemory(file, "deleted", string.split(memoryFiles[file] or "", "\n"), {})
+		memoryFiles[file] = nil
+		showMemory()
+	end
+	mock.memory_revert = function(id: number)
+		for _, c in memoryChanges do
+			if c.id == id then
+				logMemory(c.file, "edited", c.added, c.removed)
 			end
 		end
-		H.memory:set({ query = q, entries = found })
+		showMemory()
 	end
-	mock.memory_list = function(q: string?)
-		showMemory(q or "")
+	mock.memory_forget_all = function()
+		table.clear(memoryFiles)
+		table.clear(memoryChanges)
+		memoryState.open = nil
+		showMemory()
 	end
-	mock.memory_add = function(arg: { text: string, tags: string? })
-		table.insert(memories, 1, { id = #memories + 10, text = arg.text, tags = arg.tags or "", created = os.time() })
-		showMemory(H.memory:peek().query)
+	mock.set_memory_enabled = function(on: boolean)
+		memoryState.enabled = on
+		showMemory()
 	end
-	mock.memory_edit = function(arg: { id: number, text: string, tags: string })
-		for _, m in memories do
-			if m.id == arg.id then
-				m.text, m.tags = arg.text, arg.tags
+	mock.set_memory_retention = function(days: number)
+		memoryState.retention = days
+		showMemory()
+	end
+	mock.set_chat_memory = function(remember: boolean)
+		H.chat:update(function(c: any)
+			if c then
+				c.remember = remember
 			end
-		end
-		showMemory(H.memory:peek().query)
-	end
-	mock.memory_delete = function(id: number)
-		for i, m in memories do
-			if m.id == id then
-				table.remove(memories, i)
-				break
-			end
-		end
-		showMemory(H.memory:peek().query)
+		end)
 	end
 	-- The `@` picker: open tabs, a few history pages, memory and project files matching the text.
 	local HISTORY = {
@@ -1143,9 +1190,11 @@ return function(H: any): { [string]: any }
 				table.insert(items, { kind = "history", ref = h[2], title = h[1], detail = string.match(h[2], "^%a+://([^/?#]+)") })
 			end
 		end
-		for _, m in memories do
-			if #items < 9 and hit(m.text .. " " .. m.tags) then
-				table.insert(items, { kind = "memory", ref = m.text, title = m.text, detail = m.tags })
+		for file, text in memoryFiles do
+			for line in string.gmatch(text, "[^\n]+") do
+				if q ~= "" and #items < 9 and hit(line) then
+					table.insert(items, { kind = "memory", ref = line, title = line, detail = file })
+				end
 			end
 		end
 		if q ~= "" then
@@ -1429,6 +1478,10 @@ return function(H: any): { [string]: any }
 		elseif name == "profile" then
 			baseScenario("conversation")
 			mock.set_chat_profile("ig-us")
+			return
+		elseif name == "forgetful" then
+			baseScenario("conversation")
+			mock.set_chat_memory(false)
 			return
 		elseif name == "rich" then
 			baseScenario("rich")

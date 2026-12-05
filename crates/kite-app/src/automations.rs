@@ -519,6 +519,7 @@ pub fn run_now(id: u64) {
     if kind != AgentKind::ClaudeCode {
         prompt.push_str(&library::skills_index());
     }
+    prompt.push_str(&crate::memory::preamble());
     prompt.push_str(&a.prompt);
     let name = a.name.clone();
     std::thread::spawn(move || {

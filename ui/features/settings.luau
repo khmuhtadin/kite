@@ -12,6 +12,7 @@ local Agents = require("./settings_agents")
 local Safety = require("./settings_safety")
 local AI = require("./settings_ai")
 local Tools = require("./settings_tools")
+local Memory = require("./settings_memory")
 local Profiles = require("./profiles")
 
 local C, M = T.color, T.motion
@@ -35,7 +36,7 @@ local GROUPS = {
 		{ id = "automations", label = "Automations", icon = "clock", build = AI.automations },
 		{ id = "mcp", label = "MCP servers", icon = "plug", build = Tools.mcp },
 		{ id = "skills", label = "Skills", icon = "book", build = AI.skills },
-		{ id = "memory", label = "Memory", icon = "brain", build = AI.memory },
+		{ id = "memory", label = "Memory", icon = "brain", build = Memory.page },
 	} },
 	{ label = "Data", pages = {
 		{ id = "bin", label = "Bin", icon = "trash", build = Safety.bin },

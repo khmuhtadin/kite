@@ -21,7 +21,7 @@ pub use bookmarks::Bookmark;
 pub use chats::{Chat, Message};
 pub use history::Visit;
 pub use maintenance::prune_dir;
-pub use memory::Memory;
+pub use memory::{drop_secret_lines, memory_files, memory_path, MemoryChange, MemoryEdit, MemoryFile, MemoryHit, INDEX_FILE};
 pub use projects::{Post, Project, ProjectNote};
 
 pub struct Store {
@@ -70,13 +70,22 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat_id);
 
-CREATE TABLE IF NOT EXISTS memory (
+-- Memory: the Markdown files under ~/Kite/memory are the truth (memory.rs); these index and log them.
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_index USING fts5(file UNINDEXED, heading, text);
+CREATE TABLE IF NOT EXISTS memory_files (file TEXT PRIMARY KEY, mtime INTEGER NOT NULL, hash INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS memory_changes (
     id INTEGER PRIMARY KEY,
-    text TEXT NOT NULL,
-    tags TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    file TEXT NOT NULL,
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    chat INTEGER
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, tags);
+CREATE TABLE IF NOT EXISTS memory_chats (
+    chat INTEGER PRIMARY KEY,
+    upto INTEGER NOT NULL DEFAULT 0,
+    skip INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 impl Store {

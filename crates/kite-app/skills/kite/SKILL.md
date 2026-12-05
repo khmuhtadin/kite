@@ -14,7 +14,7 @@ Kite is a lightweight AI web browser for macOS (Rust + Chromium Embedded Framewo
 - Shortcuts: ⌘T new tab, ⌘W close tab, ⌘L omnibox, ⌘R reload, ⌘[ / ⌘] back / forward, ⌘E agent panel, ⌘⇧E new chat, ⌘S tab sidebar, ⌘, settings.
 
 ## Where data lives
-- `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats, memory), `rules.json` (remembered approvals), `providers.json` (provider names, URLs, models), `mcp.json`, `Web/` (browser profile).
+- `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats), `rules.json` (remembered approvals), `providers.json` (provider names, URLs, models), `mcp.json`, `Web/` (browser profile).
 - Provider API keys: macOS Keychain, service "Kite". Never in files.
 - `~/Kite/`: default project folder for chats, and `skills/<name>/SKILL.md` (this skill, `kite-browser`, and the user's own skills).
 - Logs: `~/Library/Logs/Kite/`.

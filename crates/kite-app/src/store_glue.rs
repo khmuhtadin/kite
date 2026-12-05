@@ -62,18 +62,3 @@ pub fn save_session() {
 pub fn saved_session() -> Value {
     with(|s| s.load_session()).flatten().unwrap_or(Value::Null)
 }
-
-/// kite-mcp's `memory_search` / `memory_write` on kite.db.
-pub struct KiteMemory;
-
-impl kite_mcp::Memory for KiteMemory {
-    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String)>> {
-        let found = with(|s| s.memory_search(query, 20)).ok_or_else(|| anyhow::anyhow!("memory search failed"))?;
-        Ok(found.into_iter().map(|m| (m.text, m.tags)).collect())
-    }
-
-    fn write(&self, text: &str, tags: &str) -> anyhow::Result<()> {
-        with(|s| s.memory_write(text, tags)).ok_or_else(|| anyhow::anyhow!("memory write failed"))?;
-        Ok(())
-    }
-}

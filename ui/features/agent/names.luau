@@ -1,8 +1,10 @@
 --!strict
 -- How an agent reads in the interface: a display name ("Claude Code", "Kimi"), a short version ("2.1.337") out of
--- what `--version` printed, and a lettered chip in the agent's own tint, with its sign-in dot.
+-- what `--version` printed, and a chip with the agent's logo (kit/logos; a letter in its own tint when Kite has no
+-- logo for it), with its sign-in dot. `Names.model` makes a model id readable ("opus" → "Opus").
 --   Names.name(agent)  Names.version(agent)  Names.chip(agent, size?, ground?)   ground: the colour around it
 local T = require("../../kit/tokens")
+local Logos = require("../../kit/logos")
 local contract = require("../../host/contract")
 type AgentInfo = contract.AgentInfo
 
@@ -54,12 +56,23 @@ function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 	local hue = if a then HUES[a.id] or 52 else 52
 	local signedIn = a ~= nil and a.signed_in ~= false
 	local name = Names.name(a)
+	local logo = if a then Logos.path(a.id) else nil
 	return ui.div {
 		w = s,
 		h = s,
 		shrink = 0,
 		relative = true,
-		ui.div {
+		if logo then ui.div {
+			w = s,
+			h = s,
+			rounded = math.floor(s * 0.3),
+			items = "center",
+			justify = "center",
+			bg = C.raised,
+			border = 1,
+			border_color = C.line_subtle,
+			Logos.mark(if a then a.id else nil, math.floor(s * 0.6)),
+		} else ui.div {
 			w = s,
 			h = s,
 			rounded = math.floor(s * 0.3),
@@ -89,6 +102,32 @@ function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 			bg = if signedIn then C.done else C.text_faint,
 		},
 	}
+end
+
+-- "opus" → "Opus", "claude-sonnet-4-5" → "Sonnet 4.5", "gpt-5.1-codex-max" → "GPT-5.1 Codex Max",
+-- "anthropic/claude-sonnet-4.5" → "Sonnet 4.5", nil → "Default".
+function Names.model(m: string?): string
+	if m == nil or m == "" then
+		return "Default"
+	end
+	local id = string.match(m, "([^/]+)$") or m
+	local family, version = string.match(id, "^claude%-(%a+)%-([%d%-%.]+)")
+	if family then
+		version = string.gsub(string.gsub(version, "%-%d%d%d%d%d%d%d%d$", ""), "%-", ".")
+		return string.upper(string.sub(family, 1, 1)) .. string.sub(family, 2) .. " " .. version
+	end
+	if string.match(id, "^%l+$") then
+		return string.upper(string.sub(id, 1, 1)) .. string.sub(id, 2)
+	end
+	local gpt, rest = string.match(id, "^gpt%-([%d%.]+)(.*)$")
+	if gpt then
+		local words = { "GPT-" .. gpt }
+		for w in string.gmatch(rest, "[^%-]+") do
+			table.insert(words, string.upper(string.sub(w, 1, 1)) .. string.sub(w, 2))
+		end
+		return table.concat(words, " ")
+	end
+	return id
 end
 
 return Names

@@ -27,6 +27,21 @@ pub fn set_full_access(chat: i64) {
     FULL_CHATS.lock().unwrap().push(chat);
 }
 
+/// The composer's confirmation toggle: Full Access for this chat only (on), or asking again (off). Until Kite quits.
+pub fn set_chat_full_access(chat: i64, on: bool) {
+    let mut list = FULL_CHATS.lock().unwrap();
+    list.retain(|c| *c != chat);
+    if on {
+        eprintln!("kite: chat {chat} runs with FULL ACCESS (the composer's toggle)");
+        list.push(chat);
+    }
+}
+
+/// Whether `chat` itself skips confirmations (the toggle or the CLI), apart from the global mode.
+pub fn chat_full_access(chat: i64) -> bool {
+    FULL_CHATS.lock().unwrap().contains(&chat)
+}
+
 /// Whether nothing `chat` does is asked: the Full Access mode, or a chat the CLI started that way.
 pub fn full_access(chat: i64) -> bool {
     permission_mode() == "full" || FULL_CHATS.lock().unwrap().contains(&chat)

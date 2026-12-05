@@ -23,6 +23,8 @@ local function row(r: any): any
 	local a = H.agent(r.agent)
 	return B.pressable {
 		press_scale = 1,
+		w_full = true,
+		min_w = 0,
 		h = 32,
 		px = 8,
 		gap = 9,
@@ -48,6 +50,15 @@ local function row(r: any): any
 				color = C.text_faint,
 			},
 	}
+end
+
+-- The rows for a list of running chats (the title menu's "Running").
+function Running.rows(list: { any }): { any }
+	local out = {}
+	for _, r in list do
+		table.insert(out, row(r))
+	end
+	return out
 end
 
 function Running.view(): any

@@ -287,3 +287,17 @@ fn prune_dir_deletes_oldest_first() {
     assert!(dir.path().join("mid.log").exists());
     assert!(dir.path().join("new.log").exists());
 }
+
+#[test]
+fn late_title_updates_the_latest_visit() {
+    let (_d, s) = store();
+    s.add_visit_at("https://a.com", "Old A", 100);
+    s.add_visit_at("https://a.com", "Previous page", 200);
+    s.set_visit_title("https://a.com", "Real A").unwrap();
+    s.set_visit_title("https://none.com", "x").unwrap();
+    let recent = s.recent(10).unwrap();
+    assert_eq!(recent[0].title, "Real A");
+    assert_eq!(recent[1].title, "Old A");
+    assert_eq!(s.search_history("real", 10).unwrap().len(), 1);
+    assert!(s.search_history("previous", 10).unwrap().is_empty());
+}

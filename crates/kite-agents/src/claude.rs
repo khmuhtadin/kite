@@ -44,6 +44,9 @@ pub fn mcp_config(cfg: &SessionConfig) -> Value {
     json!({"mcpServers": servers})
 }
 
+/// Claude Code's own subagent tool (`Task` before it was renamed `Agent`).
+pub const NATIVE_SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
+
 pub fn args(cfg: &SessionConfig) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
@@ -66,6 +69,9 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
         a.extend(["--permission-prompt-tool".into(), "mcp__kite__approve".into()]);
         // Kite's MCP server already checks every browser tool through kite-perm; don't ask twice.
         a.extend(["--allowedTools".into(), "mcp__kite__*".into()]);
+        // Parallel work goes through Kite's subagents (`agents_start`): each is a chat with its own tabs the
+        // user sees. Claude Code's own subagent tool runs out of sight.
+        a.extend(["--disallowedTools".into(), NATIVE_SUBAGENT_TOOLS.join(",")]);
     }
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);
@@ -174,7 +180,11 @@ fn user_message(prompt: &str) -> Value {
 /// complete `assistant` messages only contribute tool calls.
 pub fn parse_line(v: &Value) -> Vec<Event> {
     let mut out = Vec::new();
+    // Set on what Claude Code's own subagent (`Agent` / `Task`) does: its tool calls go under that call.
+    let parent = v["parent_tool_use_id"].as_str().map(String::from);
     match v["type"].as_str().unwrap_or("") {
+        // A subagent's text is its own; its result comes back as the tool's result.
+        "stream_event" if parent.is_some() => {}
         "stream_event" => {
             let d = &v["event"]["delta"];
             match d["type"].as_str().unwrap_or("") {
@@ -186,7 +196,12 @@ pub fn parse_line(v: &Value) -> Vec<Event> {
         "assistant" => {
             for b in v["message"]["content"].as_array().into_iter().flatten() {
                 if b["type"] == "tool_use" {
-                    out.push(Event::ToolCall { id: str_of(&b["id"]), name: str_of(&b["name"]), input: b["input"].clone() });
+                    out.push(Event::ToolCall {
+                        id: str_of(&b["id"]),
+                        name: str_of(&b["name"]),
+                        input: b["input"].clone(),
+                        parent: parent.clone(),
+                    });
                 }
             }
         }
@@ -259,7 +274,8 @@ mod tests {
     fn tool_use_and_result() {
         let e = parse(r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Write","input":{"file_path":"/tmp/a.txt","content":"hi"}}]}}"#);
         match &e[..] {
-            [Event::ToolCall { id, name, input }] => {
+            [Event::ToolCall { id, name, input, parent }] => {
+                assert!(parent.is_none());
                 assert_eq!(id, "toolu_01");
                 assert_eq!(name, "Write");
                 assert_eq!(input["file_path"], "/tmp/a.txt");
@@ -270,6 +286,14 @@ mod tests {
         assert!(matches!(&e[..], [Event::ToolResult { id, output, is_error: false }] if id == "toolu_01" && output == "File created successfully"));
         let e = parse(r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_02","type":"tool_result","content":[{"type":"text","text":"denied"}],"is_error":true}]}}"#);
         assert!(matches!(&e[..], [Event::ToolResult { output, is_error: true, .. }] if output == "denied"));
+    }
+
+    #[test]
+    fn native_subagent_calls_name_their_parent() {
+        let e = parse(r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_02","name":"WebSearch","input":{"query":"n8n"}}]},"parent_tool_use_id":"toolu_01"}"#);
+        assert!(matches!(&e[..], [Event::ToolCall { name, parent: Some(p), .. }] if name == "WebSearch" && p == "toolu_01"));
+        let e = parse(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"inner"}},"parent_tool_use_id":"toolu_01"}"#);
+        assert!(e.is_empty(), "a subagent's own text stays out of the reply");
     }
 
     #[test]
@@ -304,6 +328,7 @@ mod tests {
         assert!(a.contains("--add-dir /p"));
         assert!(!a.contains("bypass") && !a.contains("dangerously"));
         assert!(!a.contains("--resume"));
+        assert!(a.contains("--disallowedTools Agent,Task"), "parallel work goes through Kite's subagents: {a}");
         let mut cfg = cfg;
         cfg.mcp_servers = vec![
             crate::McpServer { name: "fs".into(), command: vec!["npx".into(), "fs-mcp".into()], env: vec![("K".into(), "v".into())], ..Default::default() },

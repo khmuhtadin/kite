@@ -82,7 +82,8 @@ pub type Sender = Box<dyn Fn(&str) -> anyhow::Result<()> + Send>;
 pub enum Event {
     Text(String),
     Thinking(String),
-    ToolCall { id: String, name: String, input: Value },
+    /// `parent`: the tool call this one runs under (Claude Code's own `Agent` / `Task` subagent), else None.
+    ToolCall { id: String, name: String, input: Value, parent: Option<String> },
     ToolResult { id: String, output: String, is_error: bool },
     /// The agent waits until [`Session::respond`] is called with this id.
     Permission { id: String, action: kite_perm::Action },

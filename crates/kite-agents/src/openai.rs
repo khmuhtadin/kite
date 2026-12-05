@@ -217,7 +217,7 @@ impl Loop {
             }
             for (id, name, args) in reply.calls {
                 let input: Value = serde_json::from_str(&args).unwrap_or(json!({}));
-                self.emit(Event::ToolCall { id: id.clone(), name: name.clone(), input: input.clone() });
+                self.emit(Event::ToolCall { id: id.clone(), name: name.clone(), input: input.clone(), parent: None });
                 // A user server's tool asks as `mcp__<server>__<tool>` (kite-perm: unknown, remembered per tool).
                 let tool = if name.contains("__") { format!("mcp__{name}") } else { name.clone() };
                 self.emit(Event::Permission { id: id.clone(), action: action("openai", &tool, input.clone(), &self.cfg) });

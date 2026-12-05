@@ -292,7 +292,7 @@ pub fn parse_notification(method: &str, p: &Value, items: &mut HashMap<String, V
                 "webSearch" => ("webSearch".to_string(), json!({"query": it["query"]})),
                 _ => return vec![],
             };
-            vec![Event::ToolCall { id, name, input }]
+            vec![Event::ToolCall { id, name, input, parent: None }]
         }
         "item/completed" => {
             let it = &p["item"];

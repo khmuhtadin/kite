@@ -181,7 +181,7 @@ fn bridge_to_http() {
     let config = std::env::temp_dir().join(format!("kite-mcp-test-{}.json", std::process::id()));
     std::fs::write(&config, json!({"port": port, "token": "tok"}).to_string()).unwrap();
     let cfg = config.clone();
-    let mut c = pipes(move |r, w| kite_mcp::bridge_io(&cfg, r, w).unwrap());
+    let mut c = pipes(move |r, w| kite_mcp::bridge_io(&cfg, false, r, w).unwrap());
     scenario(&mut c, &approver);
     std::fs::remove_file(config).unwrap();
     browser.chrome.kill();

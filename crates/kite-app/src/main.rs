@@ -51,6 +51,7 @@ mod store_glue;
 mod tab_actions;
 mod tab_model;
 mod tabs;
+mod tasks;
 mod zoom;
 
 use cef::{args::Args, *};
@@ -69,14 +70,21 @@ use zgx_desktop::{Application, FontData, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 fn main() {
-    // `Kite mcp`: a stdio bridge to the running Kite's MCP server, for agents
-    // outside Kite (`claude mcp add kite -- /Applications/Kite.app/Contents/MacOS/Kite mcp`).
-    if std::env::args().nth(1).as_deref() == Some("mcp") {
-        if let Err(e) = kite_mcp::bridge(&kite_mcp::config_path()) {
-            eprintln!("kite mcp: {e:#}");
+    // The `kite` command (kite-mcp cli.rs): `kite "task"`, `kite session ...`, `kite mcp` (the stdio bridge
+    // for agents outside Kite), ... They talk to the running Kite; no command starts the browser.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = kite_mcp::cli::main(&args) {
+        std::process::exit(code);
+    }
+    // Started through the `kite` symlink: the browser only runs from its bundle.
+    let exe = std::env::current_exe().unwrap();
+    if std::fs::symlink_metadata(&exe).is_ok_and(|m| m.file_type().is_symlink()) {
+        let Some(app) = kite_mcp::cli::bundle() else {
+            eprintln!("kite: this link does not point into Kite.app");
             std::process::exit(1);
-        }
-        return;
+        };
+        let opened = std::process::Command::new("open").arg("-a").arg(app).args(&args).status();
+        std::process::exit(if opened.is_ok_and(|s| s.success()) { 0 } else { 1 });
     }
     let started = Instant::now();
     // A second launch hands its URLs to the running Kite and quits (CEF
@@ -88,7 +96,6 @@ fn main() {
     if !single::claim(&data) {
         return;
     }
-    let exe = std::env::current_exe().unwrap();
     let loader = library_loader::LibraryLoader::new(&exe, false);
     assert!(loader.load(), "cannot load the Chromium Embedded Framework");
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);

@@ -20,6 +20,38 @@ fn claude_connected() -> bool {
     serde_json::from_str::<Value>(&text).is_ok_and(|v| v["claude-code"] == true)
 }
 
+/// `~/.local/bin/kite`: the `kite` command, a link to this binary (`install_cli`).
+fn cli_link() -> PathBuf {
+    home().join(".local/bin/kite")
+}
+
+/// `kite.cli_installed`: the link points at this Kite.
+pub fn cli_installed() -> bool {
+    let exe = std::env::current_exe().and_then(|e| e.canonicalize()).ok();
+    exe.is_some() && cli_link().canonicalize().ok() == exe
+}
+
+/// `install_cli`: link `~/.local/bin/kite` to this binary. A file there that is no link is left alone.
+pub fn install_cli() {
+    let link = cli_link();
+    let made = (|| -> anyhow::Result<()> {
+        let exe = std::env::current_exe()?.canonicalize()?;
+        std::fs::create_dir_all(link.parent().unwrap())?;
+        match std::fs::symlink_metadata(&link) {
+            Ok(m) if m.file_type().is_symlink() => std::fs::remove_file(&link)?,
+            Ok(_) => anyhow::bail!("{} is another program; remove it first", link.display()),
+            Err(_) => {}
+        }
+        std::os::unix::fs::symlink(exe, &link)?;
+        Ok(())
+    })();
+    agent_runner::notice(match made {
+        Ok(()) => json!({"text": "Installed ~/.local/bin/kite (it must be in your PATH)", "kind": "success"}),
+        Err(e) => json!({"text": format!("kite command: {e:#}"), "kind": "error"}),
+    });
+    agent_runner::publish_settings();
+}
+
 /// `kite.external`: { "claude-code": bool, codex: bool }.
 pub fn state() -> Value {
     json!({"claude-code": claude_connected(), "codex": external::codex_connected(&home())})
@@ -32,7 +64,8 @@ pub fn publish() {
 /// Connect (or disconnect) `agent` ("claude-code" | "codex") on a worker thread; a notice tells how it went.
 pub fn set(agent: String, on: bool) {
     std::thread::spawn(move || {
-        let exe = std::env::current_exe().unwrap();
+        // The `kite` command when it is installed: it stays right when Kite.app moves.
+        let exe = if cli_installed() { cli_link() } else { std::env::current_exe().unwrap() };
         let skill = library::KITE_BROWSER;
         let result = match (agent.as_str(), on) {
             ("claude-code", true) => external::connect_claude(&home(), &exe, skill),

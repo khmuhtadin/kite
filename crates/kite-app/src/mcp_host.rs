@@ -20,6 +20,7 @@ pub fn start() -> u16 {
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let server_token = token.clone();
     kite_mcp::set_panel(Arc::new(crate::rich::KitePanel));
+    kite_mcp::tasks::set_tasks(Arc::new(crate::tasks::KiteTasks));
     std::thread::spawn(move || {
         if let Err(e) = kite_mcp::serve_http(listener, server_token, Arc::new(KiteBrowser), Arc::new(KiteApprover), Arc::new(KiteMemory), Arc::new(KiteControl)) {
             eprintln!("kite: mcp server: {e:#}");

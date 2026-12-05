@@ -322,6 +322,7 @@ fn serve_menus(host: &ScriptHost, cx: &mut zgx_desktop::WindowContext) -> zgx::r
     });
     let run = host.clone();
     cx.on_menu_action(move |action| {
+        tabs::focus_ui_for(&action.0);
         run.run_command(&action.0);
     });
     follow

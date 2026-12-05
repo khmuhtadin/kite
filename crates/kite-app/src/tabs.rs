@@ -123,6 +123,7 @@ fn drain() {
         for ev in batch {
             // A command runs Luau, which may call back into `with`.
             if let Ev::Command(id) = ev {
+                focus_ui_for(id);
                 let host = TABS.with(|tabs| tabs.borrow().as_ref().map(|t| t.host.clone()));
                 if let Some(host) = host {
                     host.run_command(id);
@@ -131,6 +132,20 @@ fn drain() {
             }
             with(|tabs| tabs.apply(ev));
         }
+    }
+}
+
+/// Commands that put the keyboard in one of Kite's own fields (the omnibox, the new tab's field, the palette, the
+/// composer). Run from a page (its shortcut or the menu bar), the page would keep the keys AppKit sends: the
+/// window's own view takes them back first.
+pub fn focus_ui_for(command: &str) {
+    if !["focus_omnibox", "new_tab", "open_palette", "quick_search", "new_chat", "toggle_panel"].contains(&command) {
+        return;
+    }
+    // Kite's window: the one the pages are in.
+    let window = with(|t| t.tabs.iter().find_map(|t| t.live.as_ref().and_then(|l| l.view.window()))).flatten();
+    if let Some((window, view)) = window.and_then(|w| w.contentView().map(|v| (w, v))) {
+        window.makeFirstResponder(Some(&view));
     }
 }
 

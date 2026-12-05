@@ -12,6 +12,8 @@ mod library;
 mod mac_app;
 mod main_thread;
 mod mcp_host;
+mod orchestra;
+mod projects;
 mod providers;
 mod store_glue;
 mod tabs;

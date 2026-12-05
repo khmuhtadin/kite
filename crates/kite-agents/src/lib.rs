@@ -14,6 +14,7 @@ mod detect;
 pub mod external;
 mod mcp;
 mod openai;
+pub mod orchestra;
 mod proc;
 
 pub use codex::models as codex_models;

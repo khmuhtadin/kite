@@ -5,7 +5,7 @@
 //! The chat model lives on the main thread. A turn runs on a worker thread
 //! that owns the agent session while it runs; its events come back to the
 //! main thread (main_thread::run) and are published whole.
-use crate::{approvals, external, library, main_thread, mcp_host, providers, store_glue, tabs};
+use crate::{approvals, external, library, main_thread, mcp_host, orchestra, projects, providers, store_glue, tabs};
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -118,11 +118,13 @@ pub fn install(host: &ScriptHost) {
     for name in ACTIONS {
         host.action(*name, move |arg| invoke(name, &arg));
     }
+    orchestra::install();
     let port = mcp_host::start();
     host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": true}).to_string()).unwrap());
     publish();
     publish_chats();
     publish_settings();
+    projects::install(host);
     library::install_skills();
     library::publish_browsers();
     external::publish();
@@ -130,6 +132,7 @@ pub fn install(host: &ScriptHost) {
     std::thread::spawn(|| {
         let found = kite_agents::detect();
         let codex = found.iter().any(|i| i.kind == AgentKind::Codex);
+        orchestra::set_installed(found.clone());
         main_thread::run(move || {
             with(|st| st.agents = found);
             publish_settings();
@@ -153,7 +156,7 @@ pub fn install(host: &ScriptHost) {
 }
 
 /// Agents idle this long are stopped (5 minutes; `KITE_AGENT_IDLE_SECS` to try it quicker).
-fn idle_limit() -> Duration {
+pub(crate) fn idle_limit() -> Duration {
     let secs = std::env::var("KITE_AGENT_IDLE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     Duration::from_secs(secs)
 }
@@ -192,7 +195,12 @@ pub fn invoke(name: &str, arg: &Value) {
                 send_message(text);
             }
         }
-        "stop_agent" => stop_agent(),
+        "stop_agent" => {
+            if let Some(Some(id)) = with(|st| st.chat.as_ref().map(|c| c.id)) {
+                orchestra::stop_children(id);
+            }
+            stop_agent();
+        }
         "answer_approval" => {
             if let Some(id) = s(&arg["id"]) {
                 approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str());
@@ -244,6 +252,7 @@ pub fn invoke(name: &str, arg: &Value) {
                 external::set(agent, name == "connect_external");
             }
         }
+        _ if projects::invoke(name, &arg) => {}
         _ => eprintln!("kite: unknown action {name}"),
     }
 }
@@ -254,9 +263,10 @@ fn default_cwd() -> PathBuf {
 
 fn new_chat(agent: String, cwd: Option<PathBuf>) {
     stop_agent();
-    let cwd = cwd.or_else(|| with(|st| st.next_cwd.take()).flatten()).unwrap_or_else(default_cwd);
+    let cwd = cwd.or_else(|| with(|st| st.next_cwd.take()).flatten()).or_else(projects::default_cwd).unwrap_or_else(default_cwd);
     let _ = std::fs::create_dir_all(&cwd);
     let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
+    projects::attach_new_chat(id);
     with(|st| {
         st.chat = Some(Chat::new(id, "New chat".into(), agent, cwd));
         st.panel = true;
@@ -267,6 +277,18 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
 
 fn open_chat(id: i64) {
     stop_agent();
+    with(|st| st.panel = true);
+    load_chat(id);
+}
+
+/// A chat run elsewhere (a subagent) saved new messages: show them when it is the open chat.
+pub fn refresh(id: i64) {
+    if with(|st| st.chat.as_ref().is_some_and(|c| c.id == id && c.session.is_none())) == Some(true) {
+        load_chat(id);
+    }
+}
+
+fn load_chat(id: i64) {
     let Some((row, rows)) = store_glue::with(|s| Ok((s.chat(id)?, s.messages(id)?))) else { return };
     with(|st| {
         let mut chat = Chat::new(row.id, row.title, row.agent, PathBuf::from(row.cwd));
@@ -279,7 +301,6 @@ fn open_chat(id: i64) {
         }
         chat.saved = chat.messages.len();
         st.chat = Some(chat);
-        st.panel = true;
     });
     publish();
 }
@@ -447,7 +468,7 @@ fn send_message(prompt: String) {
     publish();
     publish_chats();
     if let Some((chat, session, kind, cfg, preface)) = turn {
-        let prompt = format!("{}{preface}{prompt}", context());
+        let prompt = format!("{}{}{preface}{prompt}", context(), projects::context(chat));
         std::thread::spawn(move || run_turn(chat, session, kind, cfg, prompt));
     }
 }
@@ -555,6 +576,7 @@ fn deliver(chat: i64, event: Option<Event>) {
                     c.status = "error";
                 }
                 Some(Event::Done { .. }) => {
+                    orchestra::chat_done(chat);
                     c.idle = Some(Instant::now());
                     c.end_stream();
                     if c.status == "working" {
@@ -578,12 +600,12 @@ fn deliver(chat: i64, event: Option<Event>) {
 }
 
 /// Before the first prompt of every agent process.
-const PREAMBLE: &str = "You are running inside Kite, an AI web browser on the user's Mac; the user answers your approvals in Kite.\n\
+pub(crate) const PREAMBLE: &str = "You are running inside Kite, an AI web browser on the user's Mac; the user answers your approvals in Kite.\n\
 To look at or change Kite itself (providers, imports from other browsers, settings, status) use the `kite_*` tools and read the `kite` skill first.\n\
 Never ask the user to paste API keys or passwords in chat: they go in Kite's Settings.\n\n";
 
 /// The browser as the agent should know it, put before each prompt.
-fn context() -> String {
+pub(crate) fn context() -> String {
     let tabs = tabs::SNAPSHOT.lock().unwrap().clone();
     let mut s = String::from(
         "<kite_context>\nYou run inside Kite, a web browser. For web pages use the `kite` MCP browser tools \
@@ -610,7 +632,7 @@ fn transcript(messages: &[Msg]) -> String {
     format!("<earlier_conversation>\nThis chat continues an earlier conversation. What was said:\n{}\n</earlier_conversation>\n\n", lines.join("\n"))
 }
 
-fn agent_kind(agent: &str, agents: &[Installed]) -> anyhow::Result<(AgentKind, Option<String>)> {
+pub(crate) fn agent_kind(agent: &str, agents: &[Installed]) -> anyhow::Result<(AgentKind, Option<String>)> {
     if let Some(name) = agent.strip_prefix("openai:") {
         let p = providers::load().into_iter().find(|p| p.name == name);
         let p = p.ok_or_else(|| anyhow::anyhow!("no provider named {name}"))?;
@@ -623,7 +645,7 @@ fn agent_kind(agent: &str, agents: &[Installed]) -> anyhow::Result<(AgentKind, O
     }
 }
 
-fn agent_id(kind: &AgentKind) -> String {
+pub(crate) fn agent_id(kind: &AgentKind) -> String {
     match kind {
         AgentKind::ClaudeCode => "claude-code".into(),
         AgentKind::Codex => "codex".into(),
@@ -633,7 +655,7 @@ fn agent_id(kind: &AgentKind) -> String {
 }
 
 /// One line for a tool row: the command, path or URL it acts on.
-fn summary(name: &str, input: &Json) -> String {
+pub(crate) fn summary(name: &str, input: &Json) -> String {
     let value = ["command", "file_path", "path", "url", "pattern", "query", "expression", "ref", "skill", "text"]
         .iter()
         .find_map(|k| input[*k].as_str())
@@ -644,7 +666,7 @@ fn summary(name: &str, input: &Json) -> String {
     }
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_string(),
@@ -685,16 +707,22 @@ pub fn publish() {
             st.panel = true;
         }
         let chat = match &st.chat {
-            Some(c) => json!({
-                "id": c.id,
-                "title": c.title,
-                "agent": c.agent,
-                "cwd": c.cwd.to_string_lossy(),
-                "model": st.chat_models.get(&c.id),
-                "status": if pending.is_some() { "waiting" } else { c.status },
-                "messages": c.messages,
-                "pending": pending,
-            }),
+            Some(c) => {
+                let row = store_glue::with(|s| s.chat(c.id));
+                json!({
+                    "id": c.id,
+                    "title": c.title,
+                    "agent": c.agent,
+                    "cwd": c.cwd.to_string_lossy(),
+                    "model": st.chat_models.get(&c.id),
+                    "status": if pending.is_some() { "waiting" } else { orchestra::status(c.id).unwrap_or(c.status) },
+                    "messages": c.messages,
+                    "pending": pending,
+                    "project": row.as_ref().and_then(|r| r.project_id),
+                    "parent": row.as_ref().and_then(|r| r.parent_id),
+                    "children": orchestra::children(c.id),
+                })
+            }
             None if pending.is_some() => json!({
                 "id": 0, "title": "Approval", "agent": "external", "cwd": "", "status": "waiting",
                 "messages": [], "pending": pending,
@@ -707,11 +735,11 @@ pub fn publish() {
 }
 
 /// `kite.chats`, newest first.
-fn publish_chats() {
+pub(crate) fn publish_chats() {
     let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
     let list: Vec<Json> = list
         .iter()
-        .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at}))
+        .map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id}))
         .collect();
     with(|st| set(&st.host, "kite.chats", Json::Array(list)));
 }

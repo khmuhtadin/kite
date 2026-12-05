@@ -9,7 +9,7 @@
 //! (main_thread::run), are saved to kite.db when a turn ends, and are
 //! published when their chat is open. Opening or closing a chat never stops
 //! an agent; Stop stops the open chat and its subagents.
-use crate::{approvals, external, library, main_thread, mcp_host, orchestra, projects, providers, store_glue, tabs};
+use crate::{agentux, ai, approvals, external, library, main_thread, mcp_host, mcp_servers, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,15 @@ struct Msg {
     detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     streaming: Option<bool>,
+    /// A user message sent while the agent worked: it steered the running turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steer: Option<bool>,
+    /// Rich answer blocks `{kind, data}` (the `show` tool).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocks: Option<Vec<Json>>,
+    /// TeX spans in `text` (rich::math_spans).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    math: Option<Vec<Json>>,
 }
 
 struct Chat {
@@ -71,6 +80,10 @@ struct Chat {
     saved: usize,
     /// Tool call id -> index of its message.
     calls: HashMap<String, usize>,
+    /// The tab the agent last used (take_over focuses it).
+    agent_tab: Option<u64>,
+    /// The user took over the browser (`take_over`) and has not handed it back yet.
+    taken_over: bool,
 }
 
 struct State {
@@ -127,6 +140,8 @@ pub const ACTIONS: &[&str] = &[
     "suggest",
     "connect_external",
     "disconnect_external",
+    "take_over",
+    "hand_back",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -149,8 +164,10 @@ pub fn install(host: &ScriptHost) {
         host.action(*name, move |arg| invoke(name, &arg));
     }
     orchestra::install();
-    let port = mcp_host::start();
-    host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": true}).to_string()).unwrap());
+    // AI off: no MCP server either (ai.rs starts it when AI is turned on).
+    let port = if ai::enabled() { mcp_host::start() } else { 0 };
+    host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
+    agentux::install(host);
     publish();
     publish_chats();
     publish_settings();
@@ -205,7 +222,7 @@ pub fn invoke(name: &str, arg: &Value) {
     let s = |v: &Json| v.as_str().map(String::from);
     match name {
         "toggle_panel" => {
-            with(|st| st.panel = !st.panel);
+            with(|st| st.panel = !st.panel && ai::enabled());
             publish();
         }
         "new_chat" => new_chat(s(&arg["agent"]).unwrap_or("claude-code".into()), s(&arg["cwd"]).map(PathBuf::from)),
@@ -272,8 +289,10 @@ pub fn invoke(name: &str, arg: &Value) {
                 external::set(agent, name == "connect_external");
             }
         }
+        "take_over" => take_over(),
+        "hand_back" => hand_back(arg.as_str().unwrap_or("")),
         _ if projects::invoke(name, &arg) => {}
-        _ => eprintln!("kite: unknown action {name}"),
+        _ => agentux::invoke(name, &arg),
     }
 }
 
@@ -347,6 +366,8 @@ impl Chat {
             messages: Vec::new(),
             saved: 0,
             calls: HashMap::new(),
+            agent_tab: None,
+            taken_over: false,
         }
     }
 
@@ -359,7 +380,10 @@ impl Chat {
 
     fn end_stream(&mut self) {
         if let Some(last) = self.messages.last_mut() {
-            last.streaming = None;
+            if last.streaming.take().is_some() && last.role == "assistant" {
+                let spans = rich::math_spans(&last.text);
+                last.math = (!spans.is_empty()).then_some(spans);
+            }
         }
     }
 
@@ -407,7 +431,7 @@ fn set_model(model: Option<String>) {
 }
 
 /// Stop the open chat's agent and its subagents; other chats keep running.
-fn stop_agent() {
+pub fn stop_agent() {
     let Some(Some(id)) = with(|st| st.open) else { return };
     let stopped = orchestra::stop(id);
     approvals::deny(&stopped);
@@ -420,6 +444,26 @@ fn stop_agent() {
             }
             c.persist();
         }
+    });
+    publish();
+}
+
+/// Stop every chat's agent and every subagent (AI turned off).
+pub fn stop_all() {
+    approvals::deny_all();
+    for id in orchestra::working() {
+        orchestra::stop(id);
+    }
+    SESSIONS.stop_all();
+    with(|st| {
+        for c in st.chats.values_mut() {
+            c.end_stream();
+            if c.status == "working" {
+                c.status = "idle";
+            }
+            c.persist();
+        }
+        st.tidy();
     });
     publish();
 }
@@ -437,7 +481,11 @@ pub fn shutdown() {
     mcp_host::stop();
 }
 
-fn send_message(prompt: String) {
+pub fn send_message(prompt: String) {
+    if !ai::enabled() {
+        notice(json!({"text": "AI is off (Settings)", "kind": "info"}));
+        return;
+    }
     if with(|st| st.open.is_none()) == Some(true) {
         new_chat("claude-code".into(), None);
     }
@@ -449,8 +497,16 @@ fn send_message(prompt: String) {
         }
         return;
     }
+    // The agent works: the message steers its running turn.
     if SESSIONS.working(id) {
-        eprintln!("kite: the agent is still working");
+        with(|st| {
+            let Some(c) = st.chats.get_mut(&id) else { return };
+            c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), steer: Some(true), ..Default::default() });
+        });
+        if !SESSIONS.steer(id, prompt) {
+            eprintln!("kite: chat {id}: the turn ended before the steer");
+        }
+        publish();
         return;
     }
     let turn = with(|st| {
@@ -498,6 +554,7 @@ fn send_message(prompt: String) {
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::permission_mode() == "full",
+            mcp_servers: mcp_servers::load(),
         };
         Some((kind, cfg, preface))
     })
@@ -515,8 +572,15 @@ fn send_message(prompt: String) {
 /// An agent event of chat `chat` (None: its process ended), on any thread.
 fn deliver(chat: i64, event: Option<Event>) {
     main_thread::run(move || {
+        // More after a Done (a steer started another turn) for a chat that was put away.
+        if event.is_some() && with(|st| st.chats.contains_key(&chat)) == Some(false) && SESSIONS.working(chat) {
+            load_chat(chat);
+        }
         with(|st| {
             let Some(c) = st.chats.get_mut(&chat) else { return };
+            if matches!(event, Some(Event::Text(_) | Event::ToolCall { .. } | Event::ToolResult { .. })) && c.status != "working" {
+                c.status = "working";
+            }
             let next = &mut st.next_msg;
             let mut ended = false;
             match event {
@@ -528,12 +592,14 @@ fn deliver(chat: i64, event: Option<Event>) {
                 },
                 Some(Event::Thinking(_)) | Some(Event::Permission { .. }) => {}
                 Some(Event::ToolCall { id, name, input }) => {
+                    c.agent_tab = steer::agent_tab(&input).or(c.agent_tab);
                     let text = summary(&name, &input);
                     let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
                     let i = c.push(next, Msg { role: "tool".into(), text, tool: Some(name), detail: Some(detail), ..Default::default() });
                     c.calls.insert(id, i);
                 }
                 Some(Event::ToolResult { id, output, is_error }) => {
+                    c.agent_tab = steer::opened_tab(&output).or(c.agent_tab);
                     if let Some(m) = c.calls.get(&id).and_then(|&i| c.messages.get_mut(i)) {
                         let detail = m.detail.get_or_insert_default();
                         detail.push_str(if is_error { "\n\nError:\n" } else { "\n\nResult:\n" });
@@ -564,6 +630,81 @@ fn deliver(chat: i64, event: Option<Event>) {
         });
         publish();
     });
+}
+
+/// `take_over`: stop the open chat's agent (the conversation stays resumable) and give the user its tab.
+fn take_over() {
+    stop_agent();
+    let tab = with(|st| {
+        let c = st.open_chat()?;
+        c.taken_over = true;
+        c.agent_tab
+    })
+    .flatten();
+    if let Some(tab) = tab {
+        tabs::with(|t| {
+            t.select(tab);
+            t.focus_page();
+        });
+    }
+    publish();
+}
+
+/// `hand_back`: the agent continues, told what the user did meanwhile.
+fn hand_back(note: &str) {
+    with(|st| st.open_chat().map(|c| c.taken_over = false));
+    send_message(steer::hand_back_prompt(note));
+}
+
+/// A `show` block (or an automation proposal) into a chat: in memory when loaded, else straight to kite.db.
+pub fn add_block(chat: i64, block: Json) {
+    let added = with(|st| {
+        let c = st.chats.get_mut(&chat)?;
+        c.push(&mut st.next_msg, Msg { role: "assistant".into(), blocks: Some(vec![block.clone()]), ..Default::default() });
+        if !SESSIONS.working(chat) {
+            c.persist();
+        }
+        Some(())
+    })
+    .flatten();
+    match added {
+        Some(()) => publish(),
+        None => {
+            let m = Msg { role: "assistant".into(), blocks: Some(vec![block]), ..Default::default() };
+            store_glue::with(|s| s.add_message(chat, "assistant", &serde_json::to_value(&m)?));
+        }
+    }
+}
+
+/// An agent id to what kite-agents starts (main thread: the detected agents live here).
+pub fn resolve_agent(agent: &str) -> anyhow::Result<(AgentKind, Option<String>)> {
+    let agents = with(|st| st.agents.clone()).unwrap_or_default();
+    agent_kind(agent, &agents)
+}
+
+/// The cheapest agent for one-shot jobs (page summaries): (kind, api key, model).
+pub fn cheapest_agent() -> Option<(AgentKind, Option<String>, Option<String>)> {
+    with(|st| {
+        let has = |id: &str| st.agents.iter().any(|i| agent_id(&i.kind) == id);
+        if has("claude-code") {
+            return Some((AgentKind::ClaudeCode, None, Some("haiku".to_string())));
+        }
+        if has("codex") {
+            let mini = st.codex_models.iter().find(|m| m.contains("mini")).cloned();
+            return Some((AgentKind::Codex, None, mini));
+        }
+        if let Some(p) = providers::load().into_iter().next() {
+            let key = providers::key(&p.name);
+            return Some((AgentKind::OpenAi { base_url: p.base_url, model: p.model }, key, None));
+        }
+        st.agents.iter().find(|i| matches!(i.kind, AgentKind::Acp { .. })).map(|i| (i.kind.clone(), None, None))
+    })
+    .flatten()
+}
+
+pub fn open_panel() {
+    with(|st| st.panel = ai::enabled());
+    publish();
 }
 
 /// Before the first prompt of every agent process.
@@ -695,6 +836,7 @@ pub fn publish() {
                     "project": row.as_ref().and_then(|r| r.project_id),
                     "parent": row.as_ref().and_then(|r| r.parent_id),
                     "children": orchestra::children(c.id),
+                    "taken_over": c.taken_over,
                 })
             }
             None if pending.is_some() => json!({
@@ -704,7 +846,7 @@ pub fn publish() {
             None => Json::Null,
         };
         set(&st.host, "kite.chat", chat);
-        set(&st.host, "kite.panel", json!(st.panel));
+        set(&st.host, "kite.panel", json!(st.panel && ai::enabled()));
         set(&st.host, "kite.running", running);
         set(&st.host, "kite.pending_count", json!(approvals::count()));
     });
@@ -732,7 +874,7 @@ fn running() -> Json {
 }
 
 /// `kite.chats`, newest first.
-pub(crate) fn publish_chats() {
+pub fn publish_chats() {
     let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
     let list: Vec<Json> = list
         .iter()

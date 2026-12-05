@@ -103,6 +103,21 @@ impl kite_mcp::Approver for Editor {
     }
 }
 
+#[derive(Default)]
+struct FakePanel {
+    shown: std::sync::Mutex<Vec<(Option<String>, String, Value)>>,
+}
+
+impl kite_mcp::Panel for FakePanel {
+    fn show(&self, chat: Option<&str>, kind: &str, data: Value) -> anyhow::Result<()> {
+        self.shown.lock().unwrap().push((chat.map(String::from), kind.into(), data));
+        Ok(())
+    }
+    fn propose_automation(&self, _: Option<&str>, spec: Value) -> anyhow::Result<String> {
+        Ok(format!("auto-{}", spec["name"].as_str().unwrap_or("")))
+    }
+}
+
 #[test]
 fn approve_returns_the_edited_input() {
     let server = Server::new(Arc::new(NoBrowser), Arc::new(Editor), Arc::new(Notes::default()), Arc::new(Kite::default()));
@@ -111,4 +126,23 @@ fn approve_returns_the_edited_input() {
     let resp = server.handle(&msg, None).unwrap();
     let v: Value = serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(v, json!({"behavior": "allow", "updatedInput": {"file_path": "a.txt", "content": "edited"}}));
+}
+
+#[test]
+fn show_and_propose_reach_the_panel() {
+    let panel = Arc::new(FakePanel::default());
+    kite_mcp::set_panel(panel.clone());
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    let call = |name: &str, args: Value| {
+        server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}), Some("3")).unwrap()
+    };
+    let r = call("show", json!({"kind": "checklist", "data": {"items": [{"text": "a"}]}}));
+    assert_eq!(r["result"]["isError"], Value::Null, "{r}");
+    assert_eq!(panel.shown.lock().unwrap()[0].1, "checklist");
+    assert_eq!(panel.shown.lock().unwrap()[0].0.as_deref(), Some("3"));
+    assert_eq!(call("show", json!({"kind": "poem", "data": {}}))["result"]["isError"], true);
+    let r = call("automation_propose", json!({"name": "news", "prompt": "p", "schedule": "daily 08:00"}));
+    assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("auto-news"));
+    let list = server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), None).unwrap();
+    assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "show"));
 }

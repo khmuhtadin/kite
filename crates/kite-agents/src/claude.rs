@@ -26,11 +26,22 @@ pub fn mcp_file(cfg: &SessionConfig) -> PathBuf {
 }
 
 pub fn mcp_config(cfg: &SessionConfig) -> Value {
-    json!({"mcpServers": {"kite": {
+    let mut servers = json!({"kite": {
         "type": "http",
         "url": cfg.mcp_url,
         "headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
-    }}})
+    }});
+    for m in &cfg.mcp_servers {
+        if m.name == "kite" {
+            continue;
+        }
+        let env: serde_json::Map<String, Value> = m.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        servers[&m.name] = match m.command.split_first() {
+            Some((cmd, args)) => json!({"type": "stdio", "command": cmd, "args": args, "env": env}),
+            None => json!({"type": "http", "url": m.url}),
+        };
+    }
+    json!({"mcpServers": servers})
 }
 
 pub fn args(cfg: &SessionConfig) -> Vec<String> {
@@ -113,7 +124,13 @@ impl ClaudeSession {
 
 impl Session for ClaudeSession {
     fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
-        proc::write_json(&self.stdin, &json!({"type": "user", "message": {"role": "user", "content": prompt}}))
+        proc::write_json(&self.stdin, &user_message(prompt))
+    }
+
+    /// Mid-turn, Claude Code takes the message into the running turn or runs it right after.
+    fn sender(&self) -> crate::Sender {
+        let stdin = self.stdin.clone();
+        Box::new(move |prompt| proc::write_json(&stdin, &user_message(prompt)))
     }
 
     fn next_event(&mut self) -> Option<Event> {
@@ -147,6 +164,10 @@ impl Drop for ClaudeSession {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+fn user_message(prompt: &str) -> Value {
+    json!({"type": "user", "message": {"role": "user", "content": prompt}})
 }
 
 /// One stream-json line to events. Text and thinking come from the partial deltas;
@@ -283,6 +304,15 @@ mod tests {
         assert!(a.contains("--add-dir /p"));
         assert!(!a.contains("bypass") && !a.contains("dangerously"));
         assert!(!a.contains("--resume"));
+        let mut cfg = cfg;
+        cfg.mcp_servers = vec![
+            crate::McpServer { name: "fs".into(), command: vec!["npx".into(), "fs-mcp".into()], env: vec![("K".into(), "v".into())], ..Default::default() },
+            crate::McpServer { name: "web".into(), url: "https://x/mcp".into(), ..Default::default() },
+        ];
+        let m = mcp_config(&cfg);
+        assert_eq!(m["mcpServers"]["fs"], json!({"type": "stdio", "command": "npx", "args": ["fs-mcp"], "env": {"K": "v"}}));
+        assert_eq!(m["mcpServers"]["web"]["url"], "https://x/mcp");
+        assert_eq!(m["mcpServers"]["kite"]["url"], "http://127.0.0.1:1/mcp");
         let cfg = SessionConfig { cwd: "/p".into(), model: Some("haiku".into()), resume: Some("abc".into()), plugin_dir: Some("/k".into()), ..Default::default() };
         let a = args(&cfg).join(" ");
         assert!(a.contains("--permission-mode default"), "{a}");

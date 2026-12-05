@@ -48,6 +48,22 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Newest first.
+    pub fn memory_list(&self, limit: usize) -> anyhow::Result<Vec<Memory>> {
+        let mut stmt = self.conn.prepare("SELECT id, text, tags, created_at FROM memory ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok(Memory { id: r.get(0)?, text: r.get(1)?, tags: r.get(2)?, created_at: r.get(3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn memory_update(&self, id: i64, text: &str, tags: &str) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE memory SET text = ?1, tags = ?2 WHERE id = ?3", params![text, tags, id])?;
+        self.conn.execute("DELETE FROM memory_fts WHERE rowid = ?1", params![id])?;
+        self.conn.execute("INSERT INTO memory_fts (rowid, text, tags) VALUES (?1, ?2, ?3)", params![id, text, tags])?;
+        Ok(())
+    }
+
     pub fn memory_delete(&self, id: i64) -> anyhow::Result<()> {
         self.conn
             .execute("DELETE FROM memory_fts WHERE rowid = ?1", params![id])?;

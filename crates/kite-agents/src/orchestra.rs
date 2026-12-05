@@ -420,6 +420,9 @@ mod tests {
         fn resume_id(&self) -> Option<String> {
             Some("r1".into())
         }
+        fn sender(&self) -> crate::Sender {
+            Box::new(|_| Ok(()))
+        }
     }
 
     #[derive(Default)]

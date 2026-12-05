@@ -16,6 +16,7 @@ path = "src/bin/helper.rs"
 anyhow.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+libc = "0.2"
 kite-automation = { path = "../kite-automation" }
 kite-mcp = { path = "../kite-mcp" }
 kite-perm = { path = "../kite-perm" }

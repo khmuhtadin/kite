@@ -377,3 +377,15 @@ fn request_remembered_per_site_and_method() {
     assert_eq!(p.decide(&act("network", json!({"url": "https://a.com"}))).1, Decision::Allow);
     assert_eq!(p.decide(&act("web_read", json!({"url": "https://a.com"}))).1, Decision::Allow);
 }
+
+#[test]
+fn user_mcp_tools_ask_and_remember_per_tool() {
+    let mut p = Policy::default();
+    let a = act("mcp__notes__create", json!({"command": "anything", "title": "x"}));
+    assert_eq!(p.decide(&a), (Category::Shell, Decision::Ask));
+    assert!(Policy::rememberable(&a));
+    p.remember(&a, true, Scope::Session);
+    assert_eq!(p.decide(&act("mcp__notes__create", json!({"title": "y"}))).1, Decision::Allow);
+    assert_eq!(p.decide(&act("mcp__notes__delete", json!({}))).1, Decision::Ask);
+    assert_eq!(p.decide(&act("mcp__kite__show", json!({"kind": "table"}))), (Category::Read, Decision::Allow));
+}

@@ -1,10 +1,14 @@
-//! The chats' agent processes, keyed by chat id, so chats run at the same time. A turn runs on a worker
-//! thread that owns the session while it runs; events go to [`Hooks::event`]. An idle process stays alive for
-//! the next message until [`Sessions::reap`]; after that the next turn starts one that resumes.
+//! The chats' agent processes, keyed by chat id, so chats run at the same time. Each process has one pump
+//! thread for its whole life that owns the session; events go to [`Hooks::event`]. Prompts reach a live process
+//! through its [`crate::Sender`]: a new turn when it is idle, a steer when a turn runs ([`Sessions::steer`]).
+//! A steered turn may end in more than one Done (ACP cancels and prompts again; Claude may run the message as
+//! its own turn): events after a Done mark the chat working again. An idle process stays alive for the next
+//! message until [`Sessions::reap`]; after that the next turn starts one that resumes.
 //!
-//! [`Sessions::stop`] ends a chat's process. A stopped process's worker is a past generation: what it still
+//! [`Sessions::stop`] ends a chat's process. A stopped process's pump is a past generation: what it still
 //! sends (late text, its exit) is dropped, so a stopped chat can start a new turn at once.
-use crate::{AgentKind, Event, Session, SessionConfig};
+use crate::{AgentKind, Event, SessionConfig};
+use crate::Session;
 use anyhow::bail;
 use std::{
     collections::HashMap,
@@ -21,20 +25,23 @@ pub trait Hooks: Send + Sync {
     fn approve_edited(&self, chat: i64, action: kite_perm::Action) -> (bool, Option<serde_json::Value>) {
         (self.approve(chat, action), None)
     }
-    /// An event of the chat's turn (never `Permission`). None: the process ended. The turn ends at `Done` or None.
+    /// An event of the chat's agent (never `Permission`). None: the process ended. A turn ends at `Done` or None.
     fn event(&self, chat: i64, event: Option<Event>);
 }
 
-type Shared = Arc<Mutex<Box<dyn Session>>>;
+type SharedSender = Arc<Mutex<crate::Sender>>;
 
 #[derive(Default)]
 struct Entry {
-    session: Option<Shared>,
+    /// The live process's prompt line.
+    sender: Option<SharedSender>,
     stopper: Option<Box<dyn Fn() + Send>>,
     working: bool,
     idle_since: Option<Instant>,
     resume: Option<String>,
-    /// Bumped by every new process and every stop: workers of older ones are ignored.
+    /// Steers sent while the process was still starting.
+    queued: Vec<String>,
+    /// Bumped by every new process and every stop: pumps of older ones are ignored.
     generation: u64,
 }
 
@@ -60,7 +67,7 @@ impl Sessions {
 
     /// The chat's process lives (working or idle): the next turn goes to it.
     pub fn alive(&self, chat: i64) -> bool {
-        self.lock().get(&chat).is_some_and(|e| e.session.is_some() || e.working)
+        self.lock().get(&chat).is_some_and(|e| e.sender.is_some() || e.working)
     }
 
     /// The id a new process resumes the conversation with.
@@ -77,7 +84,7 @@ impl Sessions {
 
     /// Run a turn: in the chat's live process, else a new one started with `cfg` (its `resume` is filled in).
     pub fn send(&self, chat: i64, kind: AgentKind, mut cfg: SessionConfig, prompt: String) -> anyhow::Result<()> {
-        let (session, generation) = {
+        let (sender, generation) = {
             let mut map = self.lock();
             let e = map.entry(chat).or_default();
             if e.working {
@@ -85,15 +92,53 @@ impl Sessions {
             }
             e.working = true;
             e.idle_since = None;
-            if e.session.is_none() {
+            if e.sender.is_none() {
                 e.generation += 1;
+                e.queued.clear();
                 cfg.resume = e.resume.clone();
             }
-            (e.session.clone(), e.generation)
+            (e.sender.clone(), e.generation)
         };
         let me = self.clone();
-        std::thread::spawn(move || me.turn(chat, generation, session, kind, cfg, prompt));
+        match sender {
+            Some(sender) => self.prompt(chat, generation, sender, prompt, true),
+            None => {
+                std::thread::spawn(move || me.pump(chat, generation, kind, cfg, prompt));
+            }
+        }
         Ok(())
+    }
+
+    /// Steer the chat's running turn with `prompt`. False: no turn runs (send a new one instead).
+    pub fn steer(&self, chat: i64, prompt: String) -> bool {
+        let (sender, generation) = {
+            let mut map = self.lock();
+            let Some(e) = map.get_mut(&chat).filter(|e| e.working) else { return false };
+            match e.sender.clone() {
+                Some(s) => (s, e.generation),
+                // Still starting: sent once it has.
+                None => {
+                    e.queued.push(prompt);
+                    return true;
+                }
+            }
+        };
+        self.prompt(chat, generation, sender, prompt, false);
+        true
+    }
+
+    /// A prompt into a live process, off the caller's thread (Codex may wait for its turn id).
+    /// A new `turn` that could not be sent ends there.
+    fn prompt(&self, chat: i64, generation: u64, sender: SharedSender, prompt: String, turn: bool) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = (sender.lock().unwrap())(&prompt) {
+                me.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
+                if turn {
+                    me.emit(chat, generation, Some(Event::Done { cost_usd: None }));
+                }
+            }
+        });
     }
 
     /// End the chat's process (a turn that runs ends without more events).
@@ -103,7 +148,8 @@ impl Sessions {
             let Some(e) = map.get_mut(&chat) else { return };
             e.generation += 1;
             e.working = false;
-            e.session = None;
+            e.sender = None;
+            e.queued.clear();
             e.idle_since = None;
             e.stopper.take()
         };
@@ -132,7 +178,7 @@ impl Sessions {
         let ids: Vec<i64> = self
             .lock()
             .iter()
-            .filter(|(_, e)| e.session.is_some() && !e.working && e.idle_since.is_some_and(|t| t.elapsed() >= limit))
+            .filter(|(_, e)| e.sender.is_some() && !e.working && e.idle_since.is_some_and(|t| t.elapsed() >= limit))
             .map(|(id, _)| *id)
             .collect();
         for id in &ids {
@@ -141,70 +187,75 @@ impl Sessions {
         ids
     }
 
-    fn current(&self, chat: i64, generation: u64) -> bool {
-        self.lock().get(&chat).is_some_and(|e| e.generation == generation)
-    }
-
-    /// From the worker: an event, unless the process was stopped meanwhile.
+    /// From the pump: an event, unless the process was stopped meanwhile. Activity after a Done
+    /// (a steer started another turn) makes the chat work again; a Done makes it idle.
     fn emit(&self, chat: i64, generation: u64, event: Option<Event>) {
-        if self.current(chat, generation) {
-            self.hooks.event(chat, event);
-        }
-    }
-
-    /// The turn ends (process alive: `done`; else it ended).
-    fn end(&self, chat: i64, generation: u64, alive: bool, resume: Option<String>) -> bool {
-        let mut map = self.lock();
-        let Some(e) = map.get_mut(&chat).filter(|e| e.generation == generation) else { return false };
-        e.working = false;
-        e.resume = resume.or(e.resume.take());
-        if alive {
-            e.idle_since = Some(Instant::now());
-        } else {
-            e.session = None;
-            e.stopper = None;
-        }
-        true
-    }
-
-    fn turn(&self, chat: i64, generation: u64, session: Option<Shared>, kind: AgentKind, cfg: SessionConfig, prompt: String) {
-        let session = match session {
-            Some(s) => s,
-            None => match self.hooks.start(&kind, cfg) {
-                Ok(s) => {
-                    let stopper = s.stopper();
-                    let s = Arc::new(Mutex::new(s));
-                    let mut map = self.lock();
-                    match map.get_mut(&chat).filter(|e| e.generation == generation) {
-                        Some(e) => {
-                            e.session = Some(s.clone());
-                            e.stopper = Some(stopper);
-                        }
-                        // Stopped while it started.
-                        None => {
-                            drop(map);
-                            stopper();
-                            return;
-                        }
-                    }
-                    s
+        {
+            let mut map = self.lock();
+            let Some(e) = map.get_mut(&chat).filter(|e| e.generation == generation) else { return };
+            match &event {
+                Some(Event::Done { .. }) => {
+                    e.working = false;
+                    e.idle_since = Some(Instant::now());
                 }
-                Err(e) => {
-                    self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
-                    if self.end(chat, generation, false, None) {
-                        self.hooks.event(chat, None);
-                    }
+                Some(Event::Text(_) | Event::ToolCall { .. } | Event::ToolResult { .. }) if !e.working => {
+                    e.working = true;
+                    e.idle_since = None;
+                }
+                Some(_) => {}
+                None => {
+                    e.working = false;
+                    e.sender = None;
+                    e.stopper = None;
+                    e.queued.clear();
+                }
+            }
+        }
+        self.hooks.event(chat, event);
+    }
+
+    fn set_resume(&self, chat: i64, generation: u64, resume: Option<String>) {
+        if let Some(e) = self.lock().get_mut(&chat).filter(|e| e.generation == generation) {
+            e.resume = resume.or(e.resume.take());
+        }
+    }
+
+    /// Start the process, send the first prompt and pump its events until it ends.
+    fn pump(&self, chat: i64, generation: u64, kind: AgentKind, cfg: SessionConfig, prompt: String) {
+        let mut s = match self.hooks.start(&kind, cfg) {
+            Ok(s) => s,
+            Err(e) => {
+                self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
+                self.emit(chat, generation, None);
+                return;
+            }
+        };
+        // The first prompt before the sender is shared: steers queued meanwhile follow it.
+        if let Err(e) = s.send(&prompt) {
+            s.stop();
+            self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
+            self.emit(chat, generation, None);
+            return;
+        }
+        let sender: SharedSender = Arc::new(Mutex::new(s.sender()));
+        let queued = {
+            let mut map = self.lock();
+            match map.get_mut(&chat).filter(|e| e.generation == generation) {
+                Some(e) => {
+                    e.sender = Some(sender.clone());
+                    e.stopper = Some(s.stopper());
+                    std::mem::take(&mut e.queued)
+                }
+                // Stopped while it started.
+                None => {
+                    drop(map);
+                    s.stop();
                     return;
                 }
-            },
-        };
-        let mut s = session.lock().unwrap();
-        if let Err(e) = s.send(&prompt) {
-            self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
-            if self.end(chat, generation, true, None) {
-                self.hooks.event(chat, Some(Event::Done { cost_usd: None }));
             }
-            return;
+        };
+        for p in queued {
+            self.prompt(chat, generation, sender.clone(), p, false);
         }
         loop {
             match s.next_event() {
@@ -215,16 +266,13 @@ impl Sessions {
                     }
                 }
                 Some(e @ Event::Done { .. }) => {
-                    if self.end(chat, generation, true, s.resume_id()) {
-                        self.hooks.event(chat, Some(e));
-                    }
-                    return;
+                    self.set_resume(chat, generation, s.resume_id());
+                    self.emit(chat, generation, Some(e));
                 }
                 Some(e) => self.emit(chat, generation, Some(e)),
                 None => {
-                    if self.end(chat, generation, false, s.resume_id()) {
-                        self.hooks.event(chat, None);
-                    }
+                    self.set_resume(chat, generation, s.resume_id());
+                    self.emit(chat, generation, None);
                     return;
                 }
             }
@@ -266,6 +314,14 @@ mod tests {
         }
         fn resume_id(&self) -> Option<String> {
             Some("r1".into())
+        }
+        fn sender(&self) -> crate::Sender {
+            let tx = self.tx.clone();
+            Box::new(move |prompt| {
+                tx.send(Some(Event::Text(format!("echo: {prompt}")))).unwrap();
+                tx.send(Some(Event::Done { cost_usd: None })).unwrap();
+                Ok(())
+            })
         }
     }
 
@@ -398,5 +454,22 @@ mod tests {
         until(|| !s.working(1));
         assert_eq!(log(&h, 1), ["ended"]);
         assert!(!s.alive(1));
+    }
+
+    #[test]
+    fn steer_reaches_the_running_turn() {
+        let (s, h) = setup();
+        assert!(!s.steer(1, "nothing runs".into()));
+        send(&s, 1, "hold").unwrap();
+        let p1 = proc(&h, 1);
+        assert!(s.steer(1, "go left".into()));
+        until(|| log(&h, 1) == ["echo: go left", "done"]);
+        assert!(!s.working(1));
+        // More after a Done (the steer ran as its own turn): the chat works again until the next Done.
+        p1.send(Some(Event::Text("more".into()))).unwrap();
+        until(|| s.working(1));
+        p1.send(Some(Event::Done { cost_usd: None })).unwrap();
+        until(|| !s.working(1));
+        assert_eq!(h.procs.lock().unwrap().len(), 1);
     }
 }

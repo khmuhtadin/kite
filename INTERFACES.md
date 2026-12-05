@@ -71,6 +71,8 @@ pub trait Browser: Send + Sync {            // implemented by kite-app on CEF ta
 }
 pub trait Approver: Send + Sync { fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool; } // blocks until user answers; chat from `?chat=<id>`
 pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<(String, String)>>; fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>; }
+pub trait Panel: Send + Sync { fn show(&self, chat: Option<&str>, kind: &str, data: Value) -> anyhow::Result<()>; fn propose_automation(&self, chat: Option<&str>, spec: Value) -> anyhow::Result<String>; }
+pub fn set_panel(p: Arc<dyn Panel>);   // once, by the app; `show` / `automation_propose` fail without it
 pub trait KiteControl: Send + Sync { fn run(&self, tool: &str, args: &Value) -> anyhow::Result<String>; } // the kite_* tools, after approval
 pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>, kite: Arc<dyn KiteControl>) -> anyhow::Result<()>;
 pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: .., kite: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
@@ -78,6 +80,7 @@ pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: .., 
 Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), Kite itself: `kite_status`, `kite_list_providers`, `kite_list_importable`, `kite_open_settings`, `kite_bookmarks`, `kite_history_search` (read) and `kite_add_provider` (no API key argument), `kite_remove_provider`, `kite_import_browser`, `kite_set_write_in_project` (kite_settings). No tool changes the permission mode or rules, or reads API keys.
 payload tools in `net.rs`: `request` {url, method?, headers?, body? (string or JSON), as?: text|json|base64, tab?} runs in `tab`, else a tab already on the url's origin (current first), else a new tab opened on that origin; `network` {seconds? (default 2), reload?, tab?}; `web_read` {url} (ureq GET, no cookies, title + JSON-LD + text from HTML, cut at 50 KB), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Page tools in `src/pages.rs`: `dialog` (kite-perm: browse), `boost_save` (kite-perm: write_config, always asked).
+Panel tools: `show {kind: comparison|products|sources|checklist|table, data}` and `automation_propose {name, prompt, schedule, agent?}` (to the Panel; kite-perm: Read).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
 Agent tools (`agents.rs`; kite-app implements `pub trait Orchestra { fn call(&self, chat: i64, tool: &str, args: &Value) -> Result<String>; fn tab_opened(&self, chat: i64, tab: TabId); fn owns(&self, chat: i64, tab: TabId) -> bool; }`, set once with `kite_mcp::agents::set_orchestra`): `agents_available`, `agents_start {tasks:[{task, agent?, cwd?, model?}]}`, `agents_wait {ids?, timeout_s?}`, `agents_list`, `agents_result {id}`, `agents_send {id, message}`, `agents_cancel {id}`, `board_post {text, to?}`, `board_read {since?}`, `project_info`, `project_note_add {text}`, `tabs_handoff {tab}`. Each goes through the Approver first and needs `?chat=` (outside agents get an error). `open` tells the Orchestra the tab is the chat's; `tabs {mine: true}` lists only the chat's tabs.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
@@ -88,7 +91,10 @@ pub enum AgentKind { ClaudeCode, Codex, Acp { name: String, command: Vec<String>
 pub struct Installed { pub kind: AgentKind, pub path: PathBuf, pub version: String, pub signed_in: Option<bool> }
 pub fn detect() -> Vec<Installed>;
 pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String>,
-                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf, pub full_access: bool }  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
+                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf, pub full_access: bool,
+                          pub mcp_servers: Vec<McpServer> }
+pub struct McpServer { pub name: String, pub command: Vec<String>, pub url: String, pub env: Vec<(String, String)> } // user's; stdio when command non-empty
+pub type Sender = Box<dyn Fn(&str) -> anyhow::Result<()> + Send>;  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
 pub fn codex_models() -> anyhow::Result<Vec<String>>;   // codex app-server model/list, default first
 pub enum Event { Text(String), Thinking(String), ToolCall { id, name, input: Value }, ToolResult { id, output: String, is_error: bool },
                  Permission { id: String, action: kite_perm::Action }, Done { cost_usd: Option<f64> }, Error(String) }
@@ -99,6 +105,8 @@ pub trait Session: Send {
   fn stop(&mut self);
   fn stopper(&self) -> Box<dyn Fn() + Send>;           // stop from another thread while next_event blocks
   fn resume_id(&self) -> Option<String> { None }      // Claude session id, Codex thread id
+  fn sender(&self) -> Sender;   // prompts from any thread; mid-turn they steer: Claude stdin user message, Codex turn/steer
+                                // (expectedTurnId), ACP session/cancel + session/prompt (extra Done), OpenAI loop before its next round
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 
@@ -110,18 +118,21 @@ pub enum Update<'a> { Prompt(&'a str), Event(&'a Event), Status(Status) }   // S
 pub struct Orchestra;  // new(hooks, idle); check(parent, n); start(Spec); send(caller, id, msg); cancel(id) (and its subtree);
                        // cancel_children(parent); wait(caller, ids, timeout) -> Vec<Info>; list(parent); all(); info(id)
 
-// sessions.rs: the chats' agent processes keyed by chat id, so chats run at the same time. One turn at a time per
-// chat on a worker thread; an idle process serves the next turn until reaped; stop() drops what the old process
-// still sends (generations).
-pub trait Hooks: Send + Sync { fn start(..) -> Result<Box<dyn Session>>; fn approve(&self, chat: i64, a: Action) -> bool; fn event(&self, chat: i64, e: Option<Event>); }
-pub struct Sessions;   // new(hooks); send(chat, kind, cfg, prompt); stop(chat); forget(chat); stop_all(); reap(limit) -> Vec<i64>;
-                       // working(chat); alive(chat); resume(chat); running() -> Vec<i64>
+// sessions.rs: the chats' agent processes keyed by chat id, so chats run at the same time. One pump thread per
+// process for its whole life; one turn at a time per chat; later turns and steers go through the process's
+// `Sender`; events after a Done (a steered turn ran on) make the chat work again; an idle process serves the next
+// turn until reaped; stop() drops what the old process still sends (generations).
+pub trait Hooks: Send + Sync { fn start(..) -> Result<Box<dyn Session>>; fn approve(&self, chat: i64, a: Action) -> bool;
+                               fn approve_edited(..) -> (bool, Option<Value>) /* default: approve */; fn event(&self, chat: i64, e: Option<Event>); }
+pub struct Sessions;   // new(hooks); send(chat, kind, cfg, prompt); steer(chat, prompt) -> bool (false: no turn runs);
+                       // stop(chat); forget(chat); stop_all(); reap(limit) -> Vec<i64>; working(chat); alive(chat); resume(chat); running()
 ```
 Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply. Trust assumption: the user's rc files are trusted not to add bypass flags (Kite cannot see the final command line); agent writes to rc files and agent config are `write_config`.
 Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). One exception: in Full Access (`SessionConfig.full_access`) Codex's sandbox is `danger-full-access` so writes outside the project are not blocked; its approvalPolicy stays `untrusted` and approvals still reach Kite, which allows them. Native file/shell tools stay ON; every approval goes through `Event::Permission`.
 - Claude: `claude -p --permission-mode default --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <session_dir>/claude-mcp.json (0600, deleted on stop) --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
 - Codex: `codex app-server` JSON-RPC (initialize, thread/start with cwd + mcp server config, turn/start); approval requests → Event::Permission.
 - ACP (agent name `acp:<name>` in actions; terminal/create classified with its `cwd` and `env`): `session/new {cwd, mcpServers}`, `session/prompt`, `session/request_permission` → Event::Permission; implement client `fs/read_text_file`, `fs/write_text_file` (each through kite-perm) and `terminal/*`.
+- User MCP servers: Claude `--mcp-config` (merged with kite), Codex `config.mcp_servers.<name>` (its approvals: elicitation as `mcp__<server>`), ACP `mcpServers`, OpenAI loop connects itself (stdio or HTTP; tools `<server>__<tool>`, approvals as `mcp__<server>__<tool>`). kite-perm: unknown tool → Shell/Ask, remembered per tool name.
 - OpenAi: minimal loop on `/v1/chat/completions` with streaming + tools (`read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` rooted at cwd, plus browser tools fetched from the MCP server via `tools/list` / `tools/call`), max 50 rounds; each tool call emits Event::Permission when kite-perm says Ask.
 
 ## kite-store (rusqlite, bundled)

@@ -191,6 +191,8 @@ fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
         Category::Request => request_subject(&a.args),
+        // A user MCP server's tool (`mcp__<server>__<tool>`): the tool, whatever its args say.
+        Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
         Category::Shell | Category::ShellDestructive => command(&a.args).unwrap_or_else(|| tool_name(&a.tool).to_string()),
         Category::KiteSettings => tool_name(&a.tool).to_string(),
         Category::WriteInProject | Category::WriteOutside | Category::WriteConfig => paths(&a.args).join("\n"),
@@ -268,6 +270,8 @@ pub fn classify(a: &Action) -> Category {
         "agents_available" | "agents_wait" | "agents_list" | "agents_result" | "board_read" | "project_info" => Category::Read,
         "agents_start" | "agents_send" | "agents_cancel" | "board_post" | "tabs_handoff" => Category::Browse,
         "project_note_add" => Category::WriteInProject,
+        // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
+        "show" | "automation_propose" => Category::Read,
         "sign_in" | "signin" => Category::Signin,
         // Kite's self-control tools: reads are reads, everything else changes Kite.
         t if KITE_READ.contains(&t) => Category::Read,

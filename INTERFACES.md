@@ -47,10 +47,11 @@ pub trait Browser: Send + Sync {            // implemented by kite-app on CEF ta
   fn close(&self, tab: TabId) -> anyhow::Result<()>;
 }
 pub trait Approver: Send + Sync { fn approve(&self, a: kite_perm::Action) -> bool; } // blocks until user answers
-pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>) -> anyhow::Result<()>;
-pub fn serve_http(addr: SocketAddr, token: String, b: .., ap: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token
+pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<(String, String)>>; fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>; }
+pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()>;
+pub fn serve_http(addr: SocketAddr, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token
 ```
-Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 
 ## kite-agents
@@ -58,7 +59,9 @@ Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running 
 pub enum AgentKind { ClaudeCode, Codex, Acp { name: String, command: Vec<String> }, OpenAi { base_url: String, model: String } }
 pub struct Installed { pub kind: AgentKind, pub path: PathBuf, pub version: String, pub signed_in: Option<bool> }
 pub fn detect() -> Vec<Installed>;
-pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String> }
+pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String>,
+                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf> }  // resume: claude --resume / codex thread/resume
+pub fn codex_models() -> anyhow::Result<Vec<String>>;   // codex app-server model/list, default first
 pub enum Event { Text(String), Thinking(String), ToolCall { id, name, input: Value }, ToolResult { id, output: String, is_error: bool },
                  Permission { id: String, action: kite_perm::Action }, Done { cost_usd: Option<f64> }, Error(String) }
 pub trait Session: Send {
@@ -67,6 +70,7 @@ pub trait Session: Send {
   fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()>;
   fn stop(&mut self);
   fn stopper(&self) -> Box<dyn Fn() + Send>;           // stop from another thread while next_event blocks
+  fn resume_id(&self) -> Option<String> { None }      // Claude session id, Codex thread id
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 ```

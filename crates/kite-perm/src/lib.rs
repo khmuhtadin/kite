@@ -690,7 +690,9 @@ fn words_inside(cmd: &str, root: Option<&Path>, base: Option<&Path>) -> bool {
             if w.starts_with('~') && w != "~" && !w.starts_with("~/") {
                 return false;
             }
-            inside_from(w, root, base) && !sensitive(w, base)
+            // Kite's own ~/Kite (skills, memory) reads like the project, as in classify_read.
+            let kite = home().join("Kite");
+            (inside_from(w, root, base) || inside_from(w, Some(&kite), base)) && !sensitive(w, base)
         })
     })
 }

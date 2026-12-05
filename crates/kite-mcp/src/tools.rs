@@ -86,19 +86,19 @@ fn text(t: impl Into<String>) -> Value {
 
 impl Server {
     /// Run a tool. Returns MCP content blocks.
-    pub(crate) fn call_tool(&self, name: &str, mut args: Value) -> anyhow::Result<Value> {
+    pub(crate) fn call_tool(&self, name: &str, mut args: Value, chat: Option<&str>) -> anyhow::Result<Value> {
         if name == "approve" {
-            return Ok(text(self.approve(&args).to_string()));
+            return Ok(text(self.approve(&args, chat).to_string()));
         }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");
         }
         if name == "tabs" {
-            self.check(name, args)?;
+            self.check(name, args, chat)?;
             return Ok(text(serde_json::to_string_pretty(&self.browser.tabs())?));
         }
         if name == "memory_search" {
-            self.check(name, args.clone())?;
+            self.check(name, args.clone(), chat)?;
             let found = self.memory.search(s(&args, "query")?)?;
             if found.is_empty() {
                 return Ok(text("No notes match."));
@@ -110,12 +110,12 @@ impl Server {
             return Ok(text(lines.join("\n")));
         }
         if name == "memory_write" {
-            self.check(name, args.clone())?;
+            self.check(name, args.clone(), chat)?;
             self.memory.write(s(&args, "text")?, args["tags"].as_str().unwrap_or(""))?;
             return Ok(text("Saved to memory."));
         }
         if name == "open" {
-            self.check(name, args.clone())?;
+            self.check(name, args.clone(), chat)?;
             let tab = self.browser.open("about:blank")?;
             self.set_current(tab);
             let cdp = self.browser.cdp(tab)?;
@@ -132,7 +132,12 @@ impl Server {
         if r.is_some() || name == "press" {
             args["label"] = json!(page.label(r).unwrap_or_default());
         }
-        self.check(name, args.clone())?;
+        // The page's url: remembered browser rules match its site, not what the agent says.
+        if args.get("url").is_none() {
+            let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
+            args["url"] = json!(url);
+        }
+        self.check(name, args.clone(), chat)?;
 
         let out = match name {
             "navigate" => format!("{}\n\n{}", page.navigate(s(&args, "url")?)?, page.snapshot()?),
@@ -145,7 +150,7 @@ impl Server {
             "scroll" => page.scroll(r, args["dy"].as_f64().unwrap_or(600.0))?,
             "hover" => page.hover(s(&args, "ref")?)?,
             "wait" => {
-                args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label");
+                args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label" && k != "url");
                 page.wait(&serde_json::from_value::<Wait>(args)?)?
             }
             "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
@@ -166,23 +171,23 @@ impl Server {
     }
 
     /// Ask the Approver before a browser action.
-    fn check(&self, tool: &str, args: Value) -> anyhow::Result<()> {
+    fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
         let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
-        if !self.approver.approve(action) {
+        if !self.approver.approve(chat, action) {
             bail!("the user denied {tool}");
         }
         Ok(())
     }
 
     /// Claude Code --permission-prompt-tool contract.
-    fn approve(&self, args: &Value) -> Value {
+    fn approve(&self, args: &Value, chat: Option<&str>) -> Value {
         let action = kite_perm::Action {
             agent: self.agent(),
             tool: args["tool_name"].as_str().unwrap_or("").into(),
             args: args["input"].clone(),
             project_root: None,
         };
-        if self.approver.approve(action) {
+        if self.approver.approve(chat, action) {
             json!({"behavior": "allow", "updatedInput": args["input"]})
         } else {
             json!({"behavior": "deny", "message": "The user denied this in Kite."})

@@ -86,6 +86,7 @@ fn scenario(c: &mut Client, approver: &Recorder) {
     let seen = approver.seen.lock().unwrap().clone();
     let click = seen.iter().rev().find(|a| a.tool == "click").unwrap();
     assert_eq!(click.args["label"], "Create account");
+    assert!(click.args["url"].as_str().is_some_and(|u| u.ends_with("form.html")), "the tab url goes with the action: {}", click.args);
     assert_eq!(click.agent, "test-agent");
 
     let (out, err) = c.call("click", json!({"ref": "e999999"}));
@@ -136,17 +137,14 @@ fn stdio() {
     scenario(&mut c, &approver);
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 /// The server thread never returns, so the caller kills Chrome via the returned browser.
 fn start_http(token: &str, approver: Arc<Recorder>) -> Option<(u16, Arc<ChromeBrowser>)> {
     let browser = Arc::new(ChromeBrowser::launch()?);
-    let port = free_port();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     let (token, b) = (token.to_string(), browser.clone());
-    std::thread::spawn(move || kite_mcp::serve_http(([127, 0, 0, 1], port).into(), token, b, approver, Arc::new(Notes::default())).unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::spawn(move || kite_mcp::serve_http(listener, token, b, approver, Arc::new(Notes::default())).unwrap());
     Some((port, browser))
 }
 

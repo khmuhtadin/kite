@@ -1,0 +1,185 @@
+//! Tool definitions (what agents see) and dispatch.
+use crate::{Server, TabId};
+use anyhow::{bail, Context};
+use base64::Engine;
+use kite_automation::{Page, Wait};
+use serde_json::{json, Value};
+
+const TAB: &str = "Tab id from `tabs`. Default: the tab you last opened or used.";
+const REF: &str = "Element ref from a snapshot, like e12.";
+
+fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+    let mut props = props;
+    if !matches!(name, "tabs" | "open" | "approve") {
+        props["tab"] = json!({"type": "integer", "description": TAB});
+    }
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": false},
+        "annotations": {"readOnlyHint": read_only},
+    })
+}
+
+pub fn list() -> Value {
+    let r = json!({"type": "string", "description": REF});
+    json!([
+        tool("tabs", "List open tabs (id, url, title). Other tools act on the tab you last opened or used unless you pass `tab`.", json!({}), &[], true),
+        tool("open", "Open a URL in a new tab and make it the current tab. Waits for load and returns the page snapshot, so no separate snapshot call is needed.",
+            json!({"url": {"type": "string", "description": "Absolute URL, e.g. https://example.com"}}), &["url"], false),
+        tool("navigate", "Load a URL in the current tab, wait for it to finish loading, and return the page snapshot.",
+            json!({"url": {"type": "string", "description": "Absolute URL."}}), &["url"], false),
+        tool("snapshot", "The page as an accessibility tree, one element per line: `role \"name\" [ref=e12]`. Use the refs with click, type, fill, select, press and hover. Refs stay valid while the element exists, and every action already reports what changed, so call this again only when you need refs for new content.",
+            json!({}), &[], true),
+        tool("click", "Click an element with a real mouse event. Returns what changed (url, title, new text, dialogs, element gone).",
+            json!({"ref": r}), &["ref"], false),
+        tool("type", "Type text into an element at the cursor, keeping what is already there. Use fill to replace the value. Returns the new value and what changed.",
+            json!({"ref": r, "text": {"type": "string"}}), &["ref", "text"], false),
+        tool("fill", "Replace the value of an input, textarea or editable element with text (clears it first; empty text clears it). Returns the new value and what changed.",
+            json!({"ref": r, "text": {"type": "string"}}), &["ref", "text"], false),
+        tool("select", "Choose an option of a <select> (combobox) by its value or visible label. Returns what changed; on a wrong option the error lists the options.",
+            json!({"ref": r, "option": {"type": "string", "description": "Option value or label."}}), &["ref", "option"], false),
+        tool("press", "Press a key or combo: Enter, Tab, Escape, Backspace, Delete, ArrowDown, PageDown, Meta+A, Shift+Tab, or one character. Focuses `ref` first when given. Returns what changed.",
+            json!({"key": {"type": "string"}, "ref": r}), &["key"], false),
+        tool("scroll", "Scroll an element into view (ref), or the page by dy pixels. Returns the new scroll position.",
+            json!({"ref": r, "dy": {"type": "number", "description": "Pixels; positive scrolls down, negative up. Default 600."}}), &[], false),
+        tool("hover", "Move the mouse over an element (opens hover menus and tooltips). Returns what changed.",
+            json!({"ref": r}), &["ref"], false),
+        tool("wait", "Wait until text appears, text disappears, an element disappears, or the page finishes loading. Fails after `ms` (default 10000). With no condition it just sleeps `ms` (default 1000).",
+            json!({
+                "text": {"type": "string", "description": "Wait until this text is on the page."},
+                "text_gone": {"type": "string", "description": "Wait until this text is gone."},
+                "ref": {"type": "string", "description": "Wait until this element is removed or hidden."},
+                "load": {"type": "boolean", "description": "Wait for the document to finish loading."},
+                "ms": {"type": "integer", "description": "Timeout, or sleep length with no condition."}
+            }), &[], true),
+        tool("eval", "Run a JavaScript expression in the page and return its JSON value. Promises are awaited. Prefer the other tools for clicking and typing: they use real input events.",
+            json!({"expression": {"type": "string"}}), &["expression"], false),
+        tool("text", "Readable text of the page: title, url and visible text. Cheaper than snapshot when you only need to read.", json!({}), &[], true),
+        tool("screenshot", "PNG screenshot of the visible part of the page. Use only when visual layout or images matter; snapshot and text are cheaper.", json!({}), &[], true),
+        tool("back", "Go back in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
+        tool("forward", "Go forward in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
+        tool("close", "Close a tab (default: the current tab).", json!({}), &[], false),
+        tool("approve", "Permission prompt handler for Claude Code's --permission-prompt-tool. Asks the Kite user to allow a tool call. Not for direct use.",
+            json!({
+                "tool_name": {"type": "string"},
+                "input": {"type": "object"},
+                "tool_use_id": {"type": "string"}
+            }), &["tool_name", "input"], false),
+    ])
+}
+
+fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
+    args[key].as_str().with_context(|| format!("missing string argument `{key}`"))
+}
+
+fn text(t: impl Into<String>) -> Value {
+    json!([{"type": "text", "text": t.into()}])
+}
+
+impl Server {
+    /// Run a tool. Returns MCP content blocks.
+    pub(crate) fn call_tool(&self, name: &str, mut args: Value) -> anyhow::Result<Value> {
+        if name == "approve" {
+            return Ok(text(self.approve(&args).to_string()));
+        }
+        if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
+            bail!("unknown tool {name}");
+        }
+        if name == "tabs" {
+            self.check(name, args)?;
+            return Ok(text(serde_json::to_string_pretty(&self.browser.tabs())?));
+        }
+        if name == "open" {
+            self.check(name, args.clone())?;
+            let tab = self.browser.open("about:blank")?;
+            self.set_current(tab);
+            let cdp = self.browser.cdp(tab)?;
+            let page = Page::new(cdp.as_ref());
+            let changed = page.navigate(s(&args, "url")?)?;
+            return Ok(text(format!("opened tab {tab}\n{changed}\n\n{}", page.snapshot()?)));
+        }
+
+        let tab = self.tab(&args)?;
+        let cdp = self.browser.cdp(tab)?;
+        let page = Page::new(cdp.as_ref());
+        let r = args["ref"].as_str().map(str::to_string);
+        let r = r.as_deref();
+        if r.is_some() || name == "press" {
+            args["label"] = json!(page.label(r).unwrap_or_default());
+        }
+        self.check(name, args.clone())?;
+
+        let out = match name {
+            "navigate" => format!("{}\n\n{}", page.navigate(s(&args, "url")?)?, page.snapshot()?),
+            "snapshot" => page.snapshot()?,
+            "click" => page.click(s(&args, "ref")?)?,
+            "type" => page.type_text(s(&args, "ref")?, s(&args, "text")?)?,
+            "fill" => page.fill(s(&args, "ref")?, s(&args, "text")?)?,
+            "select" => page.select(s(&args, "ref")?, s(&args, "option")?)?,
+            "press" => page.press(s(&args, "key")?, r)?,
+            "scroll" => page.scroll(r, args["dy"].as_f64().unwrap_or(600.0))?,
+            "hover" => page.hover(s(&args, "ref")?)?,
+            "wait" => {
+                args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label");
+                page.wait(&serde_json::from_value::<Wait>(args)?)?
+            }
+            "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
+            "text" => page.text()?,
+            "screenshot" => {
+                let png = base64::engine::general_purpose::STANDARD.encode(page.screenshot()?);
+                return Ok(json!([{"type": "image", "data": png, "mimeType": "image/png"}]));
+            }
+            "back" => page.back()?,
+            "forward" => page.forward()?,
+            "close" => {
+                self.browser.close(tab)?;
+                format!("closed tab {tab}")
+            }
+            _ => unreachable!(),
+        };
+        Ok(text(out))
+    }
+
+    /// Ask the Approver before a browser action.
+    fn check(&self, tool: &str, args: Value) -> anyhow::Result<()> {
+        let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
+        if !self.approver.approve(action) {
+            bail!("the user denied {tool}");
+        }
+        Ok(())
+    }
+
+    /// Claude Code --permission-prompt-tool contract.
+    fn approve(&self, args: &Value) -> Value {
+        let action = kite_perm::Action {
+            agent: self.agent(),
+            tool: args["tool_name"].as_str().unwrap_or("").into(),
+            args: args["input"].clone(),
+            project_root: None,
+        };
+        if self.approver.approve(action) {
+            json!({"behavior": "allow", "updatedInput": args["input"]})
+        } else {
+            json!({"behavior": "deny", "message": "The user denied this in Kite."})
+        }
+    }
+
+    fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
+        if let Some(t) = args["tab"].as_u64() {
+            self.set_current(t);
+            return Ok(t);
+        }
+        let tabs = self.browser.tabs();
+        let current = *self.current.lock().unwrap();
+        let tab = tabs
+            .iter()
+            .find(|t| Some(t.id) == current)
+            .or_else(|| tabs.iter().find(|t| t.active))
+            .or(tabs.first())
+            .context("no tabs open; call open first")?
+            .id;
+        self.set_current(tab);
+        Ok(tab)
+    }
+}

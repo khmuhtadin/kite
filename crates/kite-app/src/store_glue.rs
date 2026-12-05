@@ -1,7 +1,7 @@
 //! kite.db (`kite_store`): history, the tab session, chats. One connection
 //! behind a lock, used from the main thread and agent threads.
 use kite_store::Store;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{path::Path, sync::Mutex};
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -42,19 +42,25 @@ pub fn visit(url: &str, title: &str) {
     }
 }
 
-/// The open tabs, to reopen at the next launch.
-pub fn save_session() {
-    let tabs = crate::tabs::SNAPSHOT.lock().unwrap().clone();
-    let urls: Vec<&str> = tabs.iter().map(|t| t.url.as_str()).collect();
-    let active = tabs.iter().position(|t| t.active).unwrap_or(0);
-    with(|s| s.save_session(&json!({"tabs": urls, "active": active})));
+/// A page's title changed after its visit was recorded.
+pub fn visit_title(url: &str, title: &str) {
+    if url.starts_with("http") && !title.is_empty() {
+        with(|s| s.set_visit_title(url, title));
+    }
 }
 
-/// The saved tabs (URLs) and which one was active.
-pub fn saved_session() -> (Vec<String>, usize) {
-    let v = with(|s| s.load_session()).flatten().unwrap_or(Value::Null);
-    let urls = v["tabs"].as_array().into_iter().flatten().filter_map(|u| u.as_str().map(String::from)).collect();
-    (urls, v["active"].as_u64().unwrap_or(0) as usize)
+/// The open tabs, spaces, folders and archive, to reopen at the next launch
+/// (tabs.rs keeps `SESSION` current).
+pub fn save_session() {
+    let session = crate::tabs::SESSION.lock().unwrap().clone();
+    if !session.is_null() {
+        with(|s| s.save_session(&session));
+    }
+}
+
+/// What `save_session` saved (Null: nothing yet).
+pub fn saved_session() -> Value {
+    with(|s| s.load_session()).flatten().unwrap_or(Value::Null)
 }
 
 /// kite-mcp's `memory_search` / `memory_write` on kite.db.

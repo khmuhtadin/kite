@@ -14,6 +14,7 @@ mod codex;
 mod detect;
 pub mod external;
 mod mcp;
+mod oneshot;
 mod openai;
 pub mod orchestra;
 mod proc;
@@ -21,6 +22,7 @@ pub mod sessions;
 
 pub use codex::models as codex_models;
 pub use detect::detect;
+pub use oneshot::one_shot;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentKind {

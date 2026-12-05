@@ -7,15 +7,22 @@
 //! last hidden; selecting it opens the url again. The active tab, and tabs
 //! playing audio or using the camera or microphone, never sleep.
 //!
+//! Spaces, pins, folders, the archive, MRU order and split view live in
+//! `tab_model` (pure, tested there); this file shows its result with CEF
+//! views: the active tab (or every pane of its split) in the container, a
+//! peek (a link ⇧-clicked) over it, and nothing while the ⌃Tab switcher is up.
+//!
 //! Threading: everything here runs on the main thread. CEF callbacks never
 //! touch `Tabs` directly; they queue an `Ev` and post a drain to the main
 //! queue, which runs from the run loop, where neither zgx nor `Tabs` is
 //! borrowed. (Not `zgx::native_view::post`: zgx runs those with its frames,
 //! and a locked or sleeping display draws none, which stalled tabs and CDP.)
+use crate::tab_model::{self, split_rects, TabModel};
 use kite_mcp::TabInfo;
 use cef::*;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSEvent, NSEventModifierFlags, NSView};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -23,7 +30,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zgx_script::{ScriptHost, Shared, Value};
 
@@ -40,6 +47,14 @@ pub static LIVE_BROWSERS: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// What `browser_api` reads from other threads.
 pub static SNAPSHOT: Mutex<Vec<TabInfo>> = Mutex::new(Vec::new());
+/// The session as saved at quit (store_glue::save_session): `{model, tabs, active}`.
+pub static SESSION: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Null);
+/// The peek's browser id (0: none), for its Esc (KiteKeyboard).
+static PEEK: AtomicU64 = AtomicU64::new(0);
+/// Points between split panes.
+const SPLIT_GAP: f64 = 6.0;
+/// Points between the content's edges and a peek (its top room holds the peek's bar).
+const PEEK_INSET: (f64, f64) = (32.0, 44.0);
 
 pub fn next_id() -> TabId {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
@@ -55,6 +70,9 @@ pub enum Ev {
     Progress(TabId, f64),
     Loading { tab: TabId, loading: bool, back: bool, forward: bool },
     Popup(String),
+    /// A link ⇧-clicked: open it in a peek over the page.
+    Peek(String),
+    ClosePeek,
     /// The page uses the camera or microphone.
     Capturing(TabId, bool),
     /// A screenshot (JPEG) of the tab, taken as it was hidden.
@@ -152,9 +170,34 @@ struct Tab {
     shot: Option<Vec<u8>>,
     /// `host:shot<id>` is set (asleep, or awake and still loading).
     shot_shown: bool,
+    /// The last screenshot, decoded (`host:prev<id>`, the hover card).
+    picture: Option<Arc<zgx::image::ImageData>>,
+    /// Its hover card: `host:preview<id>` (previews.rs), taken when it was last hidden.
+    preview: Option<String>,
 }
 
 impl Tab {
+    /// A tab with no browser (yet).
+    fn asleep(id: TabId, url: &str) -> Tab {
+        Tab {
+            id,
+            live: None,
+            title: String::new(),
+            url: url.to_string(),
+            favicon: None,
+            loading: false,
+            progress: 0.0,
+            can_back: false,
+            can_forward: false,
+            seen: Instant::now(),
+            capturing: false,
+            shot: None,
+            shot_shown: false,
+            picture: None,
+            preview: None,
+        }
+    }
+
     fn set_url(&mut self, url: String) {
         // Another site: its icon comes with its own favicon event.
         if host(&self.url) != host(&url) {
@@ -172,32 +215,49 @@ pub struct Tabs {
     state: Shared,
     window: zgx_desktop::WindowHandle,
     quitting: bool,
+    /// Spaces, pins, folders, archive, MRU, split (tab_model.rs).
+    pub model: TabModel,
+    /// The page a link ⇧-clicked opened over the active one.
+    peek: Option<Tab>,
+    /// ⌃Tab: the tabs in MRU order and the one picked so far.
+    switcher: Option<(Vec<TabId>, usize)>,
+    /// tidy_tabs is asking the agent.
+    pub tidying: bool,
 }
 
 impl Tabs {
     pub fn new(container: Retained<NSView>, host: ScriptHost, window: zgx_desktop::WindowHandle) -> Self {
         let state = host.shared("kite.tabs", Value::from_json("[]").unwrap());
         host.shared("kite.live", true);
-        Self { tabs: Vec::new(), active: None, container, host, state, window, quitting: false }
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            container,
+            host,
+            state,
+            window,
+            quitting: false,
+            model: TabModel::default(),
+            peek: None,
+            switcher: None,
+            tidying: false,
+        }
     }
 
     fn apply(&mut self, ev: Ev) {
         match ev {
             Ev::Ready => {
                 if self.tabs.is_empty() {
-                    let (urls, active) = crate::store_glue::saved_session();
-                    let ids: Vec<TabId> = urls.iter().map(|url| {
-                        let id = next_id();
-                        self.open(id, url);
-                        id
-                    }).collect();
-                    match ids.get(active).or(ids.first()) {
-                        Some(&id) => self.select(id),
-                        None => self.open(next_id(), NEW_TAB_URL),
-                    }
+                    self.restore(crate::store_glue::saved_session());
                 }
             }
-            Ev::Title(id, title) => self.update(id, |t| t.title = title),
+            Ev::Title(id, title) => {
+                self.update(id, |t| t.title = title);
+                // The visit was recorded at load end, maybe before its title came.
+                if let Some(t) = self.tabs.iter().find(|t| t.id == id && !t.loading && !crate::private::is_private(t.id)) {
+                    crate::store_glue::visit_title(&t.url, &t.title);
+                }
+            }
             Ev::Url(id, url) => self.update(id, |t| t.set_url(url)),
             Ev::FaviconUrl(id, url) => {
                 if let Some(live) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref()) {
@@ -238,8 +298,16 @@ impl Tabs {
                 }
             }
             Ev::Popup(url) => self.open(next_id(), &url),
+            Ev::Peek(url) => self.open_peek(&url),
+            Ev::ClosePeek => self.close_peek(),
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
-            Ev::Shot(id, jpeg) => self.update(id, |t| t.shot = Some(jpeg)),
+            Ev::Shot(id, jpeg) => {
+                let picture = decode_shot(&jpeg).map(Arc::new);
+                self.update(id, |t| {
+                    t.shot = Some(jpeg);
+                    t.picture = picture;
+                });
+            }
             Ev::Playing(id, playing) => {
                 if !playing {
                     self.put_to_sleep(id);
@@ -262,16 +330,22 @@ impl Tabs {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             f(tab);
             self.publish();
+        } else if let Some(peek) = self.peek.as_mut().filter(|p| p.id == id) {
+            f(peek);
+            self.publish_model();
         }
     }
 
-    /// Push the model to Luau (`kite.tabs`) and the cross-thread snapshot.
+    /// Push the tabs to Luau (`kite.tabs`, sidebar order: pinned first), the
+    /// cross-thread snapshot and the session saved at quit.
     pub fn publish(&self) {
-        let list: Vec<_> = self
-            .tabs
+        let order = self.order();
+        let list: Vec<_> = order
             .iter()
+            .filter_map(|id| self.tabs.iter().find(|t| t.id == *id))
             .map(|t| {
                 let (agent_chat, agent_done) = crate::orchestra::tab_owner(t.id);
+                let place = self.model.place(t.id);
                 json!({
                     "id": t.id,
                     "title": if t.title.is_empty() { t.url.clone() } else { t.title.clone() },
@@ -286,6 +360,13 @@ impl Tabs {
                     "screenshot": t.shot_shown.then(|| format!("host:shot{}", t.id)),
                     "agent_chat": agent_chat,
                     "agent_done": agent_done,
+                    "space": place.map(|p| p.space),
+                    "pinned": place.is_some_and(|p| p.pinned),
+                    "folder": place.and_then(|p| p.folder),
+                    "visible": self.model.visible(t.id),
+                    "folded": !self.model.unfolded(t.id),
+                    "used": place.map(|p| p.used),
+                    "preview": t.preview.as_ref().filter(|_| Some(t.id) != self.active),
                 })
             })
             .collect();
@@ -297,6 +378,78 @@ impl Tabs {
             .filter(|t| !crate::private::is_private(t.id))
             .map(|t| TabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), active: Some(t.id) == self.active })
             .collect();
+        if !self.quitting {
+            // Private tabs are never saved.
+            let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title})).collect();
+            *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active});
+        }
+    }
+
+    /// Push everything but the tabs: spaces, folders, archive, split, peek, switcher.
+    fn publish_model(&self) {
+        let m = &self.model;
+        let set = |key: &str, value: serde_json::Value| {
+            self.host.shared(key, Value::Nil).set(Value::from_json(&value.to_string()).unwrap());
+        };
+        set("kite.spaces", json!(m.spaces));
+        set("kite.space", json!(m.space));
+        set("kite.folders", json!(m.folders));
+        set("kite.archive", json!(m.archive));
+        set("kite.archive_hours", json!(m.archive_hours));
+        let split_shown = self.active.is_some_and(|a| m.split.contains(&a));
+        set("kite.split", json!({"tabs": m.split, "ratios": m.ratios, "shown": split_shown, "gap": SPLIT_GAP}));
+        let peek = self.peek.as_ref().map(|p| {
+            json!({"id": p.id, "url": p.url, "title": if p.title.is_empty() { &p.url } else { &p.title }, "loading": p.loading})
+        });
+        set("kite.peek", json!(peek));
+        let switcher = self.switcher.as_ref().map(|(tabs, index)| json!({"tabs": tabs, "index": index}));
+        set("kite.switcher", json!(switcher));
+        set("kite.tidying", json!(self.tidying));
+    }
+
+    /// After the model changed: views, `kite.tabs` and the other keys.
+    pub fn changed(&mut self) {
+        self.layout();
+        self.publish();
+        self.publish_model();
+    }
+
+    /// Tab ids in sidebar order: pinned ones, then the rest, each in model order.
+    fn order(&self) -> Vec<TabId> {
+        let places = &self.model.places;
+        let pinned = places.iter().filter(|p| p.pinned);
+        pinned.chain(places.iter().filter(|p| !p.pinned)).map(|p| p.id).collect()
+    }
+
+    /// The saved session (store_glue::saved_session): every tab comes back
+    /// asleep, with its id, and the active one wakes.
+    fn restore(&mut self, saved: serde_json::Value) {
+        if let Ok(model) = serde_json::from_value::<TabModel>(saved["model"].clone()) {
+            self.model = model;
+        }
+        let mut ids = Vec::new();
+        for t in saved["tabs"].as_array().into_iter().flatten() {
+            let (Some(id), Some(url)) = (t["id"].as_u64(), t["url"].as_str()) else { continue };
+            if self.model.place(id).is_none() {
+                self.model.add(id, now());
+            }
+            NEXT_ID.fetch_max(id + 1, Ordering::Relaxed);
+            let mut tab = Tab::asleep(id, url);
+            tab.title = t["title"].as_str().unwrap_or_default().to_string();
+            self.tabs.push(tab);
+            ids.push(id);
+        }
+        // Places of tabs that were not saved (no url) go.
+        let gone: Vec<TabId> = self.model.places.iter().map(|p| p.id).filter(|id| !ids.contains(id)).collect();
+        for id in gone {
+            self.model.remove(id);
+        }
+        let active = saved["active"].as_u64().filter(|id| ids.contains(id));
+        match active.or(self.model.mru.first().copied()).or(ids.first().copied()) {
+            Some(id) => self.select(id),
+            None => self.open(next_id(), NEW_TAB_URL),
+        }
+        self.publish_model();
     }
 
     pub fn open(&mut self, id: TabId, url: &str) {
@@ -307,24 +460,13 @@ impl Tabs {
             return; // Ev::Ready opens the first tab.
         }
         let Some(live) = self.create_browser(id, url) else { return };
-        self.tabs.push(Tab {
-            id,
-            live: Some(live),
-            title: String::new(),
-            url: url.to_string(),
-            favicon: None,
-            loading: true,
-            progress: 0.0,
-            can_back: false,
-            can_forward: false,
-            seen: Instant::now(),
-            capturing: false,
-            shot: None,
-            shot_shown: false,
-        });
+        let mut tab = Tab::asleep(id, url);
+        tab.live = Some(live);
+        tab.loading = true;
+        self.tabs.push(tab);
+        self.model.add(id, now());
         self.select(id);
     }
-
     fn create_browser(&self, id: TabId, url: &str) -> Option<Live> {
         let bounds = self.container.bounds();
         let rect = Rect { x: 0, y: 0, width: bounds.size.width as i32, height: bounds.size.height as i32 };
@@ -345,41 +487,94 @@ impl Tabs {
         };
         let handle = browser.host().unwrap().window_handle() as *mut NSView;
         let view = unsafe { Retained::retain(handle) }.expect("browser view");
+        // Every margin flexible too: split panes keep their shares as the
+        // container resizes (a full-size view has no margins to grow).
         view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable
+                | NSAutoresizingMaskOptions::ViewMinXMargin
+                | NSAutoresizingMaskOptions::ViewMaxXMargin
+                | NSAutoresizingMaskOptions::ViewMinYMargin
+                | NSAutoresizingMaskOptions::ViewMaxYMargin,
         );
         view.setFrame(bounds);
         let devtools = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id)))?;
         Some(Live { browser, view, _devtools: devtools })
     }
 
-    pub fn select(&mut self, id: TabId) {
-        let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
+    /// Open a sleeping tab's browser again. False if it could not.
+    fn wake(&mut self, id: TabId) -> bool {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return false };
         if self.tabs[index].live.is_none() {
             let url = self.tabs[index].url.clone();
-            let Some(live) = self.create_browser(id, &url) else { return };
+            let Some(live) = self.create_browser(id, &url) else { return false };
             crate::cdp::forget(id);
             let tab = &mut self.tabs[index];
             tab.live = Some(live);
             tab.loading = true;
         }
+        true
+    }
+
+    pub fn select(&mut self, id: TabId) {
+        if !self.wake(id) {
+            return;
+        }
+        if self.model.split.contains(&id) {
+            for pane in self.model.split.clone() {
+                self.wake(pane);
+            }
+        }
         let previous = self.active.replace(id);
         let now = Instant::now();
         for tab in &mut self.tabs {
-            let shown = tab.id == id;
-            if shown || Some(tab.id) == previous {
+            if tab.id == id || Some(tab.id) == previous {
                 tab.seen = now;
             }
-            let Some(live) = &tab.live else { continue };
-            // The picture a sleeping tab keeps: taken now, while it is still
-            // on screen (a hidden page has no fresh frame).
-            if !shown && Some(tab.id) == previous && previous != Some(id) {
-                devtools(&live.browser, SHOT_ID, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70}));
-            }
-            live.view.setHidden(!shown);
-            live.browser.host().unwrap().was_hidden(!shown as i32);
         }
-        self.publish();
+        self.model.used(id, self::now());
+        // The picture a sleeping tab keeps (and its hover card): taken now,
+        // while it is still on screen (a hidden page has no fresh frame).
+        if let Some(prev) = previous.filter(|&p| p != id && !self.shown(p)) {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == prev) {
+                if let Some(live) = &t.live {
+                    devtools(&live.browser, SHOT_ID, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70}));
+                    t.preview = Some(crate::previews::capture_preview(prev, &live.browser));
+                }
+            }
+        }
+        self.changed();
+    }
+
+    /// On screen now: the active tab, or a pane of its split.
+    fn shown(&self, id: TabId) -> bool {
+        Some(id) == self.active || self.active.is_some_and(|a| self.model.split.contains(&a) && self.model.split.contains(&id))
+    }
+
+    /// Show what should be: the active tab full size, or its split's panes
+    /// side by side; the peek over it (hiding the page); nothing while the
+    /// switcher is up.
+    fn layout(&self) {
+        let bounds = self.container.bounds();
+        let (w, h) = (bounds.size.width, bounds.size.height);
+        let split = self.active.is_some_and(|a| self.model.split.contains(&a));
+        let rects = split_rects(w, &self.model.ratios, SPLIT_GAP);
+        let covered = self.switcher.is_some();
+        for tab in &self.tabs {
+            let Some(live) = &tab.live else { continue };
+            let pane = if split { self.model.split.iter().position(|&t| t == tab.id) } else { None };
+            let frame = match pane {
+                Some(i) => NSRect::new(NSPoint::new(rects[i].0, 0.0), NSSize::new(rects[i].1, h)),
+                None => bounds,
+            };
+            let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active);
+            show(live, frame, shown);
+        }
+        if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
+            let (x, y) = PEEK_INSET;
+            let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
+            show(live, frame, !covered);
+        }
     }
 
     /// Put a tab to sleep, unless it is shown, uses the camera or microphone,
@@ -387,7 +582,7 @@ impl Tabs {
     pub fn sleep(&mut self, id: TabId) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         let Some(live) = &tab.live else { return };
-        if Some(id) == self.active || tab.capturing {
+        if self.shown(id) || tab.capturing {
             return;
         }
         devtools(&live.browser, PLAYING_ID, "Runtime.evaluate", json!({"expression": PLAYING_JS, "returnByValue": true}));
@@ -407,7 +602,7 @@ impl Tabs {
     }
 
     fn put_to_sleep(&mut self, id: TabId) {
-        if Some(id) == self.active {
+        if self.shown(id) {
             return;
         }
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
@@ -417,16 +612,18 @@ impl Tabs {
         live.browser.host().unwrap().close_browser(1);
         tab.loading = false;
         tab.progress = 0.0;
-        if let Some(image) = tab.shot.as_deref().and_then(decode_shot) {
-            self.host.image(&format!("shot{id}"), Some(Arc::new(image)));
+        if let Some(image) = &tab.picture {
+            self.host.image(&format!("shot{id}"), Some(image.clone()));
             tab.shot_shown = true;
         }
         self.publish();
     }
 
     pub fn close(&mut self, id: TabId) {
+        let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t)).collect();
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
+        self.model.remove(id);
         crate::cdp::forget(id);
         if let Some(live) = &tab.live {
             live.view.setHidden(true);
@@ -435,21 +632,158 @@ impl Tabs {
         if tab.shot_shown {
             self.host.image(&format!("shot{id}"), None);
         }
+        crate::previews::forget(id);
         if self.active == Some(id) {
             self.active = None;
             // The neighbour below, else above, as browsers do.
-            if let Some(next) = self.tabs.get(index).or_else(|| self.tabs.last()).map(|t| t.id) {
+            let next = match order.iter().position(|&t| t == id) {
+                Some(at) => order.get(at + 1).or(at.checked_sub(1).and_then(|i| order.get(i))),
+                None => order.iter().find(|&&t| t != id),
+            };
+            let next = next.copied().or(self.model.switch_space(self.model.space));
+            if let Some(next) = next {
                 self.select(next);
                 return;
             }
         }
-        if self.tabs.is_empty() && !self.quitting {
+        if self.active.is_none() && !self.quitting {
             self.open(next_id(), NEW_TAB_URL);
             return;
         }
-        self.publish();
+        self.changed();
     }
 
+    // --- Spaces (the model decides, these show it) ---
+
+    /// Show a space and select its most recent tab (a new one if it has none).
+    pub fn switch_space(&mut self, space: tab_model::SpaceId) {
+        if !self.model.spaces.iter().any(|s| s.id == space) {
+            return;
+        }
+        match self.model.switch_space(space) {
+            Some(id) => self.select(id),
+            None => self.open(next_id(), NEW_TAB_URL),
+        }
+    }
+
+    pub fn delete_space(&mut self, space: tab_model::SpaceId) {
+        for id in self.model.delete_space(space) {
+            self.close(id);
+        }
+        let space = self.model.space;
+        if !self.active.is_some_and(|a| self.model.visible(a)) {
+            self.switch_space(space);
+        }
+        self.changed();
+    }
+
+    // --- Archive ---
+
+    /// Close unpinned tabs unused for `archive_hours` into the archive.
+    pub fn archive_idle(&mut self) {
+        for id in self.model.archive_due(now(), self.active) {
+            let Some(t) = self.tabs.iter().find(|t| t.id == id) else { continue };
+            let (url, title) = (t.url.clone(), t.title.clone());
+            self.model.archived(url, title, now());
+            self.close(id);
+        }
+    }
+
+    pub fn restore_archived(&mut self, index: usize) {
+        if let Some(a) = self.model.unarchive(index) {
+            self.open(next_id(), &a.url);
+        }
+    }
+
+    // --- Split view ---
+
+    /// Show these tabs side by side (2..=4); the first one becomes active.
+    pub fn split(&mut self, tabs: &[TabId]) {
+        self.model.set_split(tabs);
+        match self.model.split.first() {
+            Some(&first) if !self.model.split.contains(&self.active.unwrap_or(0)) => self.select(first),
+            Some(_) => {
+                for pane in self.model.split.clone() {
+                    self.wake(pane);
+                }
+                self.changed();
+            }
+            None => self.changed(),
+        }
+    }
+
+    // --- Peek ---
+
+    pub fn open_peek(&mut self, url: &str) {
+        if self.quitting {
+            return;
+        }
+        self.close_peek();
+        let id = next_id();
+        let Some(live) = self.create_browser(id, url) else { return };
+        let mut tab = Tab::asleep(id, url);
+        tab.live = Some(live);
+        tab.loading = true;
+        self.peek = Some(tab);
+        PEEK.store(id, Ordering::Release);
+        self.changed();
+        self.focus_page();
+    }
+
+    pub fn close_peek(&mut self) {
+        let Some(peek) = self.peek.take() else { return };
+        PEEK.store(0, Ordering::Release);
+        crate::cdp::forget(peek.id);
+        if let Some(live) = &peek.live {
+            live.view.setHidden(true);
+            live.browser.host().unwrap().close_browser(1);
+        }
+        self.changed();
+        self.focus_page();
+    }
+
+    /// The peek becomes a tab of its own, browser and all.
+    pub fn peek_to_tab(&mut self) {
+        let Some(peek) = self.peek.take() else { return };
+        PEEK.store(0, Ordering::Release);
+        let id = peek.id;
+        self.tabs.push(peek);
+        self.model.add(id, now());
+        self.select(id);
+        self.focus_page();
+    }
+
+    // --- ⌃Tab switcher ---
+
+    /// ⌃Tab (forward) or ⌃⇧Tab: open the switcher on the next tab in MRU
+    /// order, or move along it. Releasing ⌃ picks (poll_switcher).
+    pub fn switch(&mut self, forward: bool) {
+        match &mut self.switcher {
+            Some((tabs, index)) => {
+                let n = tabs.len();
+                *index = if forward { (*index + 1) % n } else { (*index + n - 1) % n };
+            }
+            None => {
+                let tabs = self.model.mru_visible();
+                if tabs.len() < 2 {
+                    return;
+                }
+                let index = if forward { 1 } else { tabs.len() - 1 };
+                self.switcher = Some((tabs, index));
+                poll_switcher();
+            }
+        }
+        self.changed();
+    }
+
+    /// Close the switcher, selecting `pick`, else its current tab (`cancel`: none).
+    pub fn end_switch(&mut self, pick: Option<TabId>, cancel: bool) {
+        let Some((tabs, index)) = self.switcher.take() else { return };
+        match pick.or(tabs.get(index).copied()) {
+            Some(id) if !cancel => self.select(id),
+            _ => self.changed(),
+        }
+    }
     /// A tab's browser, for CDP (cdp.rs).
     pub fn browser(&self, id: TabId) -> Option<Browser> {
         self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
@@ -527,9 +861,9 @@ impl Tabs {
         }
     }
 
-    /// Give the keyboard to the active page.
+    /// Give the keyboard to the active page (the peek, when one is open).
     pub fn focus_page(&self) {
-        let Some(live) = self.active_tab().and_then(|t| t.live.as_ref()) else { return };
+        let Some(live) = self.peek.as_ref().or(self.active_tab()).and_then(|t| t.live.as_ref()) else { return };
         if let Some(window) = live.view.window() {
             window.makeFirstResponder(Some(&live.view));
         }
@@ -544,7 +878,8 @@ impl Tabs {
         }
         self.quitting = true;
         // The window closes once the last browser has (Ev::Closed).
-        let live: Vec<Live> = self.tabs.drain(..).filter_map(|t| t.live).collect();
+        let peek = self.peek.take();
+        let live: Vec<Live> = self.tabs.drain(..).chain(peek).filter_map(|t| t.live).collect();
         if live.is_empty() {
             self.window.close();
             return;
@@ -556,7 +891,8 @@ impl Tabs {
 
     pub fn close_all(&mut self) {
         self.quitting = true;
-        for live in self.tabs.drain(..).filter_map(|t| t.live) {
+        let peek = self.peek.take();
+        for live in self.tabs.drain(..).chain(peek).filter_map(|t| t.live) {
             live.browser.host().unwrap().close_browser(1);
         }
     }
@@ -564,6 +900,34 @@ impl Tabs {
     pub fn active_id(&self) -> Option<TabId> {
         self.active
     }
+}
+
+/// Unix seconds.
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// Place a browser's view and tell CEF whether it shows.
+fn show(live: &Live, frame: NSRect, shown: bool) {
+    live.view.setFrame(frame);
+    live.view.setHidden(!shown);
+    live.browser.host().unwrap().was_hidden(!shown as i32);
+}
+
+/// While the switcher is up: once ⌃ is no longer held, it picks.
+fn poll_switcher() {
+    crate::engine::run_after(Duration::from_millis(40), || {
+        if busy() {
+            return poll_switcher();
+        }
+        if NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Control) {
+            if with(|t| t.switcher.is_some()) == Some(true) {
+                poll_switcher();
+            }
+            return;
+        }
+        with(|t| t.end_switch(None, false));
+    });
 }
 
 /// The host of a URL ("" when it has none).
@@ -614,7 +978,7 @@ wrap_client! {
             Some(KiteLifeSpan::new(self.tab))
         }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(KiteKeyboard::new())
+            Some(KiteKeyboard::new(self.tab))
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(crate::pages::request_handler(self.tab))
@@ -714,7 +1078,7 @@ wrap_life_span_handler! {
             _popup_id: i32,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
+            target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
             _popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
@@ -723,14 +1087,16 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
-            if let Some(url) = target_url {
+            match target_url {
                 // A private tab's popups stay private.
-                if crate::private::is_private(self.tab) {
+                Some(url) if crate::private::is_private(self.tab) => {
                     let url = url.to_string();
                     crate::main_thread::run(move || crate::private::open(&url));
-                } else {
-                    send(Ev::Popup(url.to_string()));
                 }
+                // ⇧-click: a peek over the page, not a tab.
+                Some(url) if target_disposition == WindowOpenDisposition::NEW_WINDOW => send(Ev::Peek(url.to_string())),
+                Some(url) => send(Ev::Popup(url.to_string())),
+                None => {}
             }
             1
         }
@@ -760,10 +1126,26 @@ wrap_life_span_handler! {
 /// Cmd-key events reach the page first; the browser's own shortcuts are
 /// taken here, before the page sees them, and run as the Luau command.
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
+const EVENTFLAG_CONTROL_DOWN: u32 = 1 << 2;
 const EVENTFLAG_COMMAND_DOWN: u32 = 1 << 7;
+const SPACE_COMMANDS: [&str; 9] =
+    ["space_1", "space_2", "space_3", "space_4", "space_5", "space_6", "space_7", "space_8", "space_9"];
 
 fn shortcut(event: &KeyEvent) -> Option<&'static str> {
-    if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & EVENTFLAG_COMMAND_DOWN == 0 {
+    if event.type_ != KeyEventType::RAWKEYDOWN {
+        return None;
+    }
+    // ⌃Tab / ⌃⇧Tab (the switcher), ⌃1–9 (spaces).
+    if event.modifiers & EVENTFLAG_CONTROL_DOWN != 0 && event.modifiers & EVENTFLAG_COMMAND_DOWN == 0 {
+        let shift = event.modifiers & EVENTFLAG_SHIFT_DOWN != 0;
+        return match event.windows_key_code {
+            0x09 if shift => Some("switch_tab_back"),
+            0x09 => Some("switch_tab"),
+            k @ 0x31..=0x39 if !shift => Some(SPACE_COMMANDS[(k - 0x31) as usize]),
+            _ => None,
+        };
+    }
+    if event.modifiers & EVENTFLAG_COMMAND_DOWN == 0 {
         return None;
     }
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
@@ -790,7 +1172,9 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
 }
 
 wrap_keyboard_handler! {
-    struct KiteKeyboard;
+    struct KiteKeyboard {
+        tab: TabId,
+    }
 
     impl KeyboardHandler {
         fn on_pre_key_event(
@@ -800,6 +1184,13 @@ wrap_keyboard_handler! {
             _os_event: *mut u8,
             _is_keyboard_shortcut: Option<&mut i32>,
         ) -> i32 {
+            // Esc in a peek closes it.
+            if let Some(e) = event {
+                if e.type_ == KeyEventType::RAWKEYDOWN && e.windows_key_code == 0x1B && PEEK.load(Ordering::Acquire) == self.tab {
+                    send(Ev::ClosePeek);
+                    return 1;
+                }
+            }
             match event.and_then(shortcut) {
                 Some(command) => {
                     send(Ev::Command(command));
@@ -850,7 +1241,10 @@ fn sleep_after() -> Duration {
 /// Checks for idle tabs once a minute, from now on.
 pub fn start_sleep_timer() {
     crate::engine::run_after(Duration::from_secs(60), || {
-        with(|t| t.sleep_idle());
+        with(|t| {
+            t.sleep_idle();
+            t.archive_idle();
+        });
         start_sleep_timer();
     });
 }

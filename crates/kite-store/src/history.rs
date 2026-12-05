@@ -32,6 +32,18 @@ impl Store {
         Ok(())
     }
 
+    /// The page's title arrived after its visit was recorded: set it on the
+    /// latest visit of `url`.
+    pub fn set_visit_title(&self, url: &str, title: &str) -> anyhow::Result<()> {
+        let id: Option<i64> = self
+            .conn
+            .query_row("SELECT MAX(id) FROM history WHERE url = ?1", params![url], |r| r.get(0))?;
+        let Some(id) = id else { return Ok(()) };
+        self.conn.execute("UPDATE history SET title = ?1 WHERE id = ?2", params![title, id])?;
+        self.conn.execute("UPDATE history_fts SET title = ?1 WHERE rowid = ?2", params![title, id])?;
+        Ok(())
+    }
+
     pub fn search_history(&self, query: &str, limit: usize) -> anyhow::Result<Vec<Visit>> {
         let Some(q) = fts_query(query) else {
             return Ok(Vec::new());

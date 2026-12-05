@@ -1,0 +1,551 @@
+//! Where each tab lives and how it was used, without CEF: spaces, pinned
+//! tabs (shown in every space), folders (nestable; a folder with a colour is a
+//! tab group), the most-recently-used order (⌃Tab), the archive of tabs closed
+//! for being unused, and split view. tabs.rs owns one and saves it with the
+//! session (serde).
+use serde::{Deserialize, Serialize};
+
+pub type TabId = u64;
+pub type SpaceId = u64;
+pub type FolderId = u64;
+
+pub const MAX_SPLIT: usize = 4;
+/// A split pane is at least this wide (a fraction of the content).
+const MIN_PANE: f64 = 0.1;
+const MAX_ARCHIVE: usize = 200;
+/// Tab group tints, in turn (tidy_tabs, new groups).
+pub const GROUP_COLORS: &[&str] = &["blue", "green", "orange", "purple", "pink", "yellow", "red", "gray"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Space {
+    pub id: SpaceId,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: FolderId,
+    pub name: String,
+    /// None: the pinned area (every space).
+    pub space: Option<SpaceId>,
+    pub parent: Option<FolderId>,
+    /// Some: a tab group, tinted.
+    pub color: Option<String>,
+    pub open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub id: TabId,
+    pub space: SpaceId,
+    pub pinned: bool,
+    pub folder: Option<FolderId>,
+    /// Unix seconds the tab was last shown.
+    pub used: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Archived {
+    pub url: String,
+    pub title: String,
+    /// Unix seconds it was archived.
+    pub closed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabModel {
+    pub spaces: Vec<Space>,
+    /// The space shown.
+    pub space: SpaceId,
+    /// Every tab, in sidebar order.
+    pub places: Vec<Place>,
+    pub folders: Vec<Folder>,
+    /// Most recently used first.
+    pub mru: Vec<TabId>,
+    /// Newest first.
+    pub archive: Vec<Archived>,
+    /// Unpinned tabs unused this long are archived; 0: never.
+    pub archive_hours: u64,
+    /// Tabs side by side (none or 2..=4), and each one's share of the width.
+    pub split: Vec<TabId>,
+    pub ratios: Vec<f64>,
+    next: u64,
+}
+
+impl Default for TabModel {
+    fn default() -> Self {
+        Self {
+            spaces: vec![Space { id: 1, name: "Personal".into(), icon: "home".into(), color: "blue".into() }],
+            space: 1,
+            places: Vec::new(),
+            folders: Vec::new(),
+            mru: Vec::new(),
+            archive: Vec::new(),
+            archive_hours: 12,
+            split: Vec::new(),
+            ratios: Vec::new(),
+            next: 2,
+        }
+    }
+}
+
+impl TabModel {
+    fn next_id(&mut self) -> u64 {
+        self.next += 1;
+        self.next - 1
+    }
+
+    pub fn place(&self, id: TabId) -> Option<&Place> {
+        self.places.iter().find(|p| p.id == id)
+    }
+
+    fn place_mut(&mut self, id: TabId) -> Option<&mut Place> {
+        self.places.iter_mut().find(|p| p.id == id)
+    }
+
+    /// A new tab, at the end of the current space.
+    pub fn add(&mut self, id: TabId, now: u64) {
+        self.places.push(Place { id, space: self.space, pinned: false, folder: None, used: now });
+    }
+
+    pub fn remove(&mut self, id: TabId) {
+        self.places.retain(|p| p.id != id);
+        self.mru.retain(|&t| t != id);
+        if self.split.contains(&id) {
+            self.close_split();
+        }
+    }
+
+    /// The tab was shown: it goes first in the MRU order, and its space is shown.
+    pub fn used(&mut self, id: TabId, now: u64) {
+        let Some(place) = self.place_mut(id) else { return };
+        place.used = now;
+        let space = (!place.pinned).then_some(place.space);
+        if let Some(space) = space {
+            self.space = space;
+        }
+        self.mru.retain(|&t| t != id);
+        self.mru.insert(0, id);
+    }
+
+    /// Shown in the current space: pinned ones and the space's own.
+    pub fn visible(&self, id: TabId) -> bool {
+        self.place(id).is_some_and(|p| p.pinned || p.space == self.space)
+    }
+
+    /// The current space's tabs in MRU order (⌃Tab), then the never-used ones.
+    pub fn mru_visible(&self) -> Vec<TabId> {
+        let mut list: Vec<TabId> = self.mru.iter().copied().filter(|&id| self.visible(id)).collect();
+        for p in &self.places {
+            if self.visible(p.id) && !list.contains(&p.id) {
+                list.push(p.id);
+            }
+        }
+        list
+    }
+
+    // --- Spaces ---
+
+    pub fn new_space(&mut self, name: &str, icon: &str, color: &str) -> SpaceId {
+        let id = self.next_id();
+        self.spaces.push(Space { id, name: name.into(), icon: icon.into(), color: color.into() });
+        id
+    }
+
+    /// Change what is given.
+    pub fn edit_space(&mut self, id: SpaceId, name: Option<&str>, icon: Option<&str>, color: Option<&str>) {
+        let Some(s) = self.spaces.iter_mut().find(|s| s.id == id) else { return };
+        if let Some(name) = name {
+            s.name = name.into();
+        }
+        if let Some(icon) = icon {
+            s.icon = icon.into();
+        }
+        if let Some(color) = color {
+            s.color = color.into();
+        }
+    }
+
+    /// Delete a space (never the last one). Returns its unpinned tabs, for the
+    /// caller to close; the current space moves to the first one left.
+    pub fn delete_space(&mut self, id: SpaceId) -> Vec<TabId> {
+        if self.spaces.len() < 2 || !self.spaces.iter().any(|s| s.id == id) {
+            return Vec::new();
+        }
+        self.spaces.retain(|s| s.id != id);
+        self.folders.retain(|f| f.space != Some(id));
+        for p in &mut self.places {
+            if p.pinned && p.space == id {
+                p.space = self.spaces[0].id;
+            }
+        }
+        if self.space == id {
+            self.space = self.spaces[0].id;
+        }
+        self.places.iter().filter(|p| p.space == id && !p.pinned).map(|p| p.id).collect()
+    }
+
+    /// Show a space. Returns the tab to select: the space's most recent tab,
+    /// else the most recent pinned one, else None (the caller opens one).
+    pub fn switch_space(&mut self, id: SpaceId) -> Option<TabId> {
+        if !self.spaces.iter().any(|s| s.id == id) {
+            return None;
+        }
+        self.space = id;
+        let mru = self.mru_visible();
+        let own = mru.iter().find(|&&t| self.place(t).is_some_and(|p| !p.pinned)).copied();
+        own.or(mru.first().copied())
+    }
+
+    /// The space `step` places after (or before) the current one, wrapping.
+    pub fn space_by_step(&self, step: i64) -> SpaceId {
+        let n = self.spaces.len() as i64;
+        let i = self.spaces.iter().position(|s| s.id == self.space).unwrap_or(0) as i64;
+        self.spaces[(i + step).rem_euclid(n) as usize].id
+    }
+
+    pub fn move_to_space(&mut self, tab: TabId, space: SpaceId) {
+        if !self.spaces.iter().any(|s| s.id == space) {
+            return;
+        }
+        if let Some(p) = self.place_mut(tab) {
+            p.space = space;
+            p.pinned = false;
+            p.folder = None;
+        }
+    }
+
+    // --- Pins and folders ---
+
+    pub fn pin(&mut self, tab: TabId, pinned: bool) {
+        let space = self.space;
+        if let Some(p) = self.place_mut(tab) {
+            p.pinned = pinned;
+            p.folder = None;
+            if !pinned {
+                p.space = space;
+            }
+        }
+    }
+
+    /// A folder in the pinned area (`pinned`) or in the current space; with a
+    /// colour it is a tab group.
+    pub fn new_folder(&mut self, name: &str, pinned: bool, parent: Option<FolderId>, color: Option<&str>) -> FolderId {
+        let id = self.next_id();
+        let space = (!pinned).then_some(self.space);
+        let parent = parent.filter(|p| self.folders.iter().any(|f| f.id == *p && f.space == space));
+        self.folders.push(Folder { id, name: name.into(), space, parent, color: color.map(Into::into), open: true });
+        id
+    }
+
+    pub fn edit_folder(&mut self, id: FolderId, name: Option<&str>, color: Option<Option<&str>>, open: Option<bool>) {
+        let Some(f) = self.folders.iter_mut().find(|f| f.id == id) else { return };
+        if let Some(name) = name {
+            f.name = name.into();
+        }
+        if let Some(color) = color {
+            f.color = color.map(Into::into);
+        }
+        if let Some(open) = open {
+            f.open = open;
+        }
+    }
+
+    /// Delete a folder: its tabs and folders go to its parent.
+    pub fn delete_folder(&mut self, id: FolderId) {
+        let Some(folder) = self.folders.iter().find(|f| f.id == id).cloned() else { return };
+        self.folders.retain(|f| f.id != id);
+        for f in &mut self.folders {
+            if f.parent == Some(id) {
+                f.parent = folder.parent;
+            }
+        }
+        for p in &mut self.places {
+            if p.folder == Some(id) {
+                p.folder = folder.parent;
+            }
+        }
+    }
+
+    /// Put a tab in a folder (None: out of any). A pinned-area folder pins it.
+    pub fn move_to_folder(&mut self, tab: TabId, folder: Option<FolderId>) {
+        let target = folder.and_then(|id| self.folders.iter().find(|f| f.id == id)).map(|f| f.space);
+        let Some(p) = self.place_mut(tab) else { return };
+        match target {
+            Some(space) => {
+                p.folder = folder;
+                p.pinned = space.is_none();
+                p.space = space.unwrap_or(p.space);
+            }
+            None => p.folder = None,
+        }
+    }
+
+    /// Move a tab to `index` in the sidebar order.
+    pub fn move_tab(&mut self, tab: TabId, index: usize) {
+        let Some(from) = self.places.iter().position(|p| p.id == tab) else { return };
+        let place = self.places.remove(from);
+        self.places.insert(index.min(self.places.len()), place);
+    }
+
+    /// Whether a tab shows in the sidebar: every folder above it is open.
+    pub fn unfolded(&self, tab: TabId) -> bool {
+        let mut folder = self.place(tab).and_then(|p| p.folder);
+        while let Some(id) = folder {
+            let Some(f) = self.folders.iter().find(|f| f.id == id) else { return true };
+            if !f.open {
+                return false;
+            }
+            folder = f.parent;
+        }
+        true
+    }
+
+    // --- Tidy (tidy_tabs) ---
+
+    /// The current space's tabs in no folder and not pinned.
+    pub fn loose(&self) -> Vec<TabId> {
+        self.places.iter().filter(|p| p.space == self.space && !p.pinned && p.folder.is_none()).map(|p| p.id).collect()
+    }
+
+    /// Make a tab group of each named list of loose tabs (two tabs or more).
+    pub fn apply_groups(&mut self, groups: &[(String, Vec<TabId>)]) {
+        let loose = self.loose();
+        for (name, tabs) in groups {
+            let tabs: Vec<TabId> = tabs.iter().copied().filter(|t| loose.contains(t)).collect();
+            if tabs.len() < 2 {
+                continue;
+            }
+            let color = GROUP_COLORS[self.folders.len() % GROUP_COLORS.len()];
+            let folder = self.new_folder(name, false, None, Some(color));
+            for tab in tabs {
+                self.move_to_folder(tab, Some(folder));
+            }
+        }
+    }
+
+    // --- Archive ---
+
+    /// Unpinned tabs unused for `archive_hours`, but never `active` or a split pane.
+    pub fn archive_due(&self, now: u64, active: Option<TabId>) -> Vec<TabId> {
+        if self.archive_hours == 0 {
+            return Vec::new();
+        }
+        let after = self.archive_hours * 3600;
+        self.places
+            .iter()
+            .filter(|p| !p.pinned && Some(p.id) != active && !self.split.contains(&p.id))
+            .filter(|p| now.saturating_sub(p.used) >= after)
+            .map(|p| p.id)
+            .collect()
+    }
+
+    pub fn archived(&mut self, url: String, title: String, now: u64) {
+        self.archive.insert(0, Archived { url, title, closed: now });
+        self.archive.truncate(MAX_ARCHIVE);
+    }
+
+    /// Take an archived tab out of the list (to reopen it).
+    pub fn unarchive(&mut self, index: usize) -> Option<Archived> {
+        (index < self.archive.len()).then(|| self.archive.remove(index))
+    }
+
+    // --- Split view ---
+
+    /// Show these tabs side by side (2..=4, equal widths); fewer than two closes it.
+    pub fn set_split(&mut self, tabs: &[TabId]) {
+        let mut list: Vec<TabId> = Vec::new();
+        for &t in tabs {
+            if self.place(t).is_some() && !list.contains(&t) && list.len() < MAX_SPLIT {
+                list.push(t);
+            }
+        }
+        if list.len() < 2 {
+            self.close_split();
+            return;
+        }
+        self.ratios = vec![1.0 / list.len() as f64; list.len()];
+        self.split = list;
+    }
+
+    pub fn close_split(&mut self) {
+        self.split.clear();
+        self.ratios.clear();
+    }
+
+    /// Drag divider `i` (between pane i and i+1) to `at` (0..1 of the width).
+    pub fn set_divider(&mut self, i: usize, at: f64) {
+        if i + 1 >= self.ratios.len() {
+            return;
+        }
+        let start: f64 = self.ratios[..i].iter().sum();
+        let pair = self.ratios[i] + self.ratios[i + 1];
+        let left = (at - start).clamp(MIN_PANE.min(pair / 2.0), pair - MIN_PANE.min(pair / 2.0));
+        self.ratios[i] = left;
+        self.ratios[i + 1] = pair - left;
+    }
+}
+
+/// The panes' rects (x, width) across `width` points, `gap` between them.
+pub fn split_rects(width: f64, ratios: &[f64], gap: f64) -> Vec<(f64, f64)> {
+    let n = ratios.len() as f64;
+    let room = (width - gap * (n - 1.0)).max(0.0);
+    let mut x = 0.0;
+    ratios
+        .iter()
+        .map(|r| {
+            let w = room * r;
+            let rect = (x, w);
+            x += w + gap;
+            rect
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(n: u64) -> TabModel {
+        let mut m = TabModel::default();
+        for id in 1..=n {
+            m.add(id, 0);
+        }
+        m
+    }
+
+    #[test]
+    fn spaces_have_their_own_tabs() {
+        let mut m = model(2);
+        let work = m.new_space("Work", "briefcase", "green");
+        assert_eq!(m.switch_space(work), None);
+        m.add(3, 0);
+        m.used(3, 1);
+        assert!(m.visible(3) && !m.visible(1));
+        m.used(1, 2);
+        assert_eq!(m.space, 1, "showing a tab shows its space");
+        assert_eq!(m.switch_space(work), Some(3));
+        m.move_to_space(3, 1);
+        assert!(!m.visible(3));
+        assert_eq!(m.space_by_step(1), 1);
+        assert_eq!(m.space_by_step(-1), 1);
+        m.edit_space(work, Some("Job"), None, None);
+        assert_eq!(m.spaces[1].name, "Job");
+    }
+
+    #[test]
+    fn deleting_a_space_closes_its_tabs_but_keeps_pins() {
+        let mut m = model(1);
+        let work = m.new_space("Work", "", "");
+        m.switch_space(work);
+        m.add(2, 0);
+        m.add(3, 0);
+        m.pin(3, true);
+        assert_eq!(m.delete_space(work), vec![2]);
+        assert_eq!(m.space, 1);
+        assert!(m.visible(3));
+        assert!(m.delete_space(1).is_empty(), "the last space stays");
+    }
+
+    #[test]
+    fn pinned_tabs_show_in_every_space() {
+        let mut m = model(2);
+        m.pin(1, true);
+        let work = m.new_space("Work", "", "");
+        m.switch_space(work);
+        assert!(m.visible(1) && !m.visible(2));
+        m.used(1, 5);
+        assert_eq!(m.space, work, "a pinned tab keeps the space");
+        m.pin(1, false);
+        assert_eq!(m.place(1).unwrap().space, work);
+    }
+
+    #[test]
+    fn folders_nest_and_fold() {
+        let mut m = model(2);
+        let outer = m.new_folder("Docs", true, None, None);
+        let inner = m.new_folder("Rust", true, Some(outer), None);
+        m.move_to_folder(1, Some(inner));
+        assert!(m.place(1).unwrap().pinned);
+        assert!(m.unfolded(1));
+        m.edit_folder(outer, None, None, Some(false));
+        assert!(!m.unfolded(1));
+        m.delete_folder(inner);
+        assert_eq!(m.place(1).unwrap().folder, Some(outer));
+        let group = m.new_folder("News", false, None, Some("blue"));
+        m.move_to_folder(2, Some(group));
+        assert!(!m.place(2).unwrap().pinned);
+        assert_eq!(m.loose(), Vec::<TabId>::new());
+    }
+
+    #[test]
+    fn tidy_groups_loose_tabs() {
+        let mut m = model(4);
+        m.pin(4, true);
+        m.apply_groups(&[("Shop".into(), vec![1, 2, 4]), ("One".into(), vec![3])]);
+        assert_eq!(m.folders.len(), 1);
+        assert_eq!(m.folders[0].color.as_deref(), Some("blue"));
+        assert_eq!(m.place(1).unwrap().folder, Some(m.folders[0].id));
+        assert_eq!(m.place(4).unwrap().folder, None, "pinned tabs are not loose");
+        assert_eq!(m.loose(), vec![3]);
+    }
+
+    #[test]
+    fn archive_after_hours_unused() {
+        let mut m = model(4);
+        let h = 3600;
+        m.used(1, 0);
+        m.used(2, 11 * h);
+        m.pin(3, true);
+        m.set_split(&[1, 4]);
+        assert_eq!(m.archive_due(12 * h, Some(2)), Vec::<TabId>::new(), "split panes stay");
+        m.close_split();
+        assert_eq!(m.archive_due(12 * h, Some(2)), vec![1, 4]);
+        assert_eq!(m.archive_due(23 * h, Some(1)), vec![2, 4]);
+        m.archive_hours = 0;
+        assert!(m.archive_due(100 * h, None).is_empty());
+        m.archived("https://a".into(), "A".into(), 1);
+        m.archived("https://b".into(), "B".into(), 2);
+        assert_eq!(m.unarchive(0).unwrap().title, "B");
+        assert!(m.unarchive(5).is_none());
+    }
+
+    #[test]
+    fn mru_order() {
+        let mut m = model(3);
+        m.used(1, 1);
+        m.used(3, 2);
+        m.used(2, 3);
+        assert_eq!(m.mru_visible(), vec![2, 3, 1]);
+        m.used(3, 4);
+        assert_eq!(m.mru_visible(), vec![3, 2, 1]);
+        m.remove(2);
+        m.add(4, 5);
+        assert_eq!(m.mru_visible(), vec![3, 1, 4], "unused tabs come last");
+    }
+
+    #[test]
+    fn split_layout() {
+        let mut m = model(5);
+        m.set_split(&[1, 2, 3, 4, 5]);
+        assert_eq!(m.split, vec![1, 2, 3, 4]);
+        m.set_split(&[1, 1]);
+        assert!(m.split.is_empty(), "one tab is no split");
+        m.set_split(&[1, 2]);
+        assert_eq!(split_rects(1006.0, &m.ratios, 6.0), vec![(0.0, 500.0), (506.0, 500.0)]);
+        m.set_divider(0, 0.3);
+        assert!((m.ratios[0] - 0.3).abs() < 1e-9 && (m.ratios[1] - 0.7).abs() < 1e-9);
+        m.set_divider(0, 0.99);
+        assert!((m.ratios[1] - MIN_PANE).abs() < 1e-9, "panes keep a minimum width");
+        m.set_split(&[1, 2, 3]);
+        m.set_divider(1, 0.5);
+        assert!((m.ratios.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        let rects = split_rects(312.0, &m.ratios, 6.0);
+        assert_eq!(rects.len(), 3);
+        assert!((rects[2].0 + rects[2].1 - 312.0).abs() < 1e-9);
+        m.remove(2);
+        assert!(m.split.is_empty(), "closing a pane closes the split");
+    }
+}

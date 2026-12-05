@@ -29,7 +29,8 @@ return function(H: any): { [string]: any }
 				id = nextTab, title = title or url or "New Tab", url = url or "https://www.google.com/", favicon = nil,
 				loading = false, progress = 1, active = true, can_back = false, can_forward = false,
 				sleeping = false, screenshot = nil,
-			})
+				space = H.space:peek(), pinned = false, folder = nil, visible = true, folded = false, used = os.time(), preview = nil,
+			} :: any)
 		end)
 	end
 	mock.new_tab = openTab
@@ -708,6 +709,184 @@ return function(H: any): { [string]: any }
 		H.private:update(function(p)
 			p.locked = false
 		end)
+	end
+	-- ── Spaces, pins, folders, archive, split, peek, switcher (contract: feat/tabs) ─────────────────────────────────
+	H.spaces:set({
+		{ id = 1, name = "Personal", icon = "home", color = "blue" },
+		{ id = 2, name = "Work", icon = "briefcase", color = "green" },
+	})
+	H.space:set(1)
+	H.folders:set({
+		{ id = 10, name = "Daily", space = nil, parent = nil, color = nil, open = true },
+		{ id = 11, name = "Reading", space = 1, parent = nil, color = "orange", open = true },
+	})
+	H.archive:set({
+		{ url = "https://www.rust-lang.org/", title = "Rust Programming Language", closed = now - 3600 },
+		{ url = "https://lobste.rs/", title = "Lobsters", closed = now - 7200 },
+	})
+	H.tabs:update(function(tabs)
+		local t = tabs :: { any }
+		if t[1] then
+			t[1].pinned, t[1].folder = true, 10
+		end
+		if t[3] then
+			t[3].folder = 11
+		end
+	end)
+	local nextSpace = 3
+	local function setVisible()
+		local space = H.space:peek()
+		H.tabs:update(function(tabs)
+			for _, t in tabs :: { any } do
+				t.visible = t.pinned or t.space == space
+			end
+		end)
+	end
+	local function eachTab(id: number?, f: (any) -> ())
+		H.tabs:update(function(tabs)
+			for _, t in tabs :: { any } do
+				if t.id == id or (id == nil and t.active) then
+					f(t)
+				end
+			end
+		end)
+	end
+	mock.new_space = function(arg: any?)
+		local a = arg or {}
+		H.spaces:update(function(spaces)
+			table.insert(spaces, { id = nextSpace, name = a.name or ("Space " .. nextSpace), icon = a.icon or "circle", color = a.color or "gray" })
+		end)
+		nextSpace += 1
+		mock.switch_space(nextSpace - 1)
+	end
+	mock.edit_space = function(a: any)
+		H.spaces:update(function(spaces)
+			for _, s in spaces do
+				if s.id == a.id then
+					s.name, s.icon, s.color = a.name or s.name, a.icon or s.icon, a.color or s.color
+				end
+			end
+		end)
+	end
+	mock.delete_space = function(id: number)
+		if #H.spaces:peek() < 2 then
+			return
+		end
+		H.spaces:update(function(spaces)
+			for i, s in spaces do
+				if s.id == id then
+					table.remove(spaces, i)
+					break
+				end
+			end
+		end)
+		mock.switch_space(H.spaces:peek()[1].id)
+	end
+	mock.switch_space = function(id: number)
+		H.space:set(id)
+		setVisible()
+	end
+	mock.space_step = function(step: number)
+		local spaces = H.spaces:peek()
+		for i, s in spaces do
+			if s.id == H.space:peek() then
+				mock.switch_space(spaces[(i - 1 + step) % #spaces + 1].id)
+				return
+			end
+		end
+	end
+	mock.space_index = function(n: number)
+		local s = H.spaces:peek()[n]
+		if s then
+			mock.switch_space(s.id)
+		end
+	end
+	mock.move_to_space = function(a: any)
+		eachTab(a.tab, function(t)
+			t.space, t.pinned, t.folder = a.space, false, nil
+		end)
+		setVisible()
+	end
+	mock.pin_tab = function(a: any?)
+		local arg = a or {}
+		eachTab(arg.id, function(t)
+			if arg.pinned == nil then
+				t.pinned = not t.pinned
+			else
+				t.pinned = arg.pinned
+			end
+			t.folder = nil
+		end)
+		setVisible()
+	end
+	mock.edit_folder = function(a: any)
+		H.folders:update(function(folders)
+			for _, f in folders do
+				if f.id == a.id then
+					f.name = a.name or f.name
+					if a.open ~= nil then
+						f.open = a.open
+					end
+					if a.color == false then
+						f.color = nil
+					elseif a.color then
+						f.color = a.color
+					end
+				end
+			end
+		end)
+	end
+	mock.move_to_folder = function(a: any)
+		eachTab(a.tab, function(t)
+			t.folder = a.folder
+			for _, f in H.folders:peek() do
+				if f.id == a.folder then
+					t.pinned = f.space == nil
+				end
+			end
+		end)
+	end
+	mock.restore_archived = function(index: number)
+		local a = H.archive:peek()[index + 1]
+		if a then
+			H.archive:update(function(list)
+				table.remove(list, index + 1)
+			end)
+			openTab(a.url, a.title)
+		end
+	end
+	mock.clear_archive = function()
+		H.archive:set({})
+	end
+	mock.set_archive_hours = function(hours: number)
+		H.archive_hours:set(hours)
+	end
+	mock.close_peek = function()
+		H.peek:set(nil)
+	end
+	mock.open_peek = function(url: string)
+		H.peek:set({ id = 999, url = url, title = url, loading = false })
+	end
+	mock.peek_to_tab = function()
+		local p = H.peek:peek()
+		H.peek:set(nil)
+		if p then
+			openTab(p.url, p.title)
+		end
+	end
+	mock.close_split = function()
+		H.split:set({ tabs = {}, ratios = {}, shown = false, gap = 6 })
+	end
+	mock.switcher_cancel = function()
+		H.switcher:set(nil)
+	end
+	mock.switcher_pick = function(id: number)
+		H.switcher:set(nil)
+		mock.select_tab(id)
+	end
+	-- What needs the real tab model or an agent does nothing here.
+	for _, name in { "new_folder", "delete_folder", "move_tab", "split_tabs", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
+		mock[name] = function() end
 	end
 
 	-- ── Scenarios (gallery, snapshots) ──────────────────────────────────────────────────────────────────────────

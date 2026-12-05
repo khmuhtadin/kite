@@ -27,7 +27,6 @@ mod mcp_host;
 mod orchestra;
 mod pages;
 mod prefs;
-#[allow(dead_code)] // capture_preview: for feat/tabs' hover previews
 mod previews;
 mod private;
 mod projects;
@@ -35,6 +34,8 @@ mod providers;
 mod safety;
 mod single;
 mod store_glue;
+mod tab_actions;
+mod tab_model;
 mod tabs;
 mod zoom;
 
@@ -143,6 +144,7 @@ fn main() {
             agent_runner::install(&host);
             safety::install(&host);
             pages::install(&host);
+            tab_actions::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

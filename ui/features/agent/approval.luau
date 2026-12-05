@@ -227,7 +227,7 @@ function Card.card(a: Approval): any
 			table.unpack(rows),
 		},
 		if editableCount > 0
-			then ui.text { "You can edit the highlighted values before allowing.", text_size = 11.5, color = C.text_faint, mt = -6 }
+			then ui.text { "The boxed values can be edited before you allow.", text_size = 11.5, color = C.text_faint, mt = -6 }
 			else nil,
 		-- The answers.
 		ui.column {

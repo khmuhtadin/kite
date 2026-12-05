@@ -39,7 +39,7 @@ end
 for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich", "panel:takeover", "panel:summary",
 	"panel:working", "panel:dictation", "panel:newproject", "approval:click_preview", "approval:write_config",
 	"approval:read_outside", "approval:script", "approval:request", "approval:kite_settings", "settings:general",
-	"settings:automations", "settings:skills", "settings:memory" } do
+	"settings:automations", "settings:skills", "settings:memory", "settings:risky" } do
 	table.insert(ENTRIES, e)
 end
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
@@ -57,10 +57,13 @@ ui.effect(function()
 	Projects.page:set(if e == "panel:project" then 1 else 0)
 	Projects.creating:set(e == "panel:newproject")
 	Running.expanded:set(e == "panel:running")
+	-- Risky checks turned off: their warnings.
+	H.mock.set_check({ category = "pay", check = if e == "settings:risky" then "never" else "always" })
+	H.mock.set_check({ category = "shell_destructive", check = if e == "settings:risky" then "never" else "always" })
 	Composer.draft:set(if e == "panel:working" then "and keep it under 200 words" else "")
 	local pageName = string.match(e, "^settings:(.+)$")
-	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "bin_empty" then "bin" else pageName)
-	H.permission_mode:set(if e == "settings:full" or e == "shell:full" then "full" else "guard")
+	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
+	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
 	Sidebar.peek:set(e == "shell:peek")
 end)

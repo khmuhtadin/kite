@@ -61,7 +61,8 @@ local function grid(head: { string }, rows: { { string } }, firstMuted: boolean)
 				grow = 1,
 				basis = 0,
 				min_w = 0,
-				truncate = true,
+				truncate = not header,
+				wrap = header,
 				text_size = if header then T.type.small.size else T.type.label.size,
 				weight = if header or (i == 1 and firstMuted) then 500 else 400,
 				color = if header then C.text_muted elseif i == 1 and firstMuted then C.text_secondary else C.text,
@@ -103,8 +104,9 @@ end
 local function product(p: any): any
 	return B.pressable {
 		press_scale = 0.98,
-		w = 168,
-		shrink = 0,
+		grow = 1,
+		basis = 0,
+		min_w = 150,
 		direction = "column",
 		items = "stretch",
 		rounded = T.radius.md,
@@ -149,7 +151,7 @@ local function products(d: any): any
 	for _, p in d.items do
 		table.insert(cards, product(p))
 	end
-	return ui.scroll { direction = "row", w_full = true, ui.row { gap = 8, pb = 2, table.unpack(cards) } }
+	return ui.row { gap = 8, flex_wrap = "wrap", table.unpack(cards) }
 end
 
 local function sources(d: any): any

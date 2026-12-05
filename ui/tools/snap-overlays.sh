@@ -5,7 +5,7 @@
 set -uo pipefail
 UI="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?out dir}"
-BIN="${ZGX_BIN:-$HOME/Projects/kite-target/wt-ui/tools/bin}"
+BIN="${ZGX_BIN:-$HOME/Projects/kite-target/tools/bin}"
 mkdir -p "$OUT"
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" kit >/tmp/kite-gallery.log 2>&1 &
 PID=$!

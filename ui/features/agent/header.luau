@@ -1,6 +1,7 @@
 --!strict
 -- The panel's header, level with the traffic lights: the status orb, the agent picker (which agents are installed and
--- signed in), the red Full Access pill while that mode is on, and the chats list, new chat, settings and close.
+-- signed in), the red Full Access pill while that mode is on, and the chats list (new chat is there and ⌘⇧E),
+-- settings and close.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -65,8 +66,8 @@ local function agentPicker(): any
 		anchor = B.pressable(Tip.add({
 			h = 30,
 			pl = 4,
-			pr = 7,
-			gap = 8,
+			pr = 6,
+			gap = 7,
 			rounded = T.radius.md,
 			hover = { bg = C.raised },
 			role = "button",
@@ -81,7 +82,7 @@ local function agentPicker(): any
 				end,
 				weight = T.type.title.weight,
 				text_size = T.type.label.size,
-				truncate = true,
+				shrink = 0,
 			},
 			ui.div { color = C.text_muted, Icons.icon("chevron_down", 14) },
 		}, "Switch agent (starts a new chat)")),
@@ -110,16 +111,17 @@ local function fullAccessPill(): any
 	end, function()
 		return B.pressable(Tip.add({
 			press_scale = 1,
-			h = 24,
-			pl = 7,
-			pr = 9,
-			gap = 5,
+			h = 22,
+			pl = 6,
+			pr = 8,
+			gap = 4,
+			shrink = 0,
 			rounded = T.radius.pill,
 			bg = C.danger_wash,
 			border = 1,
 			border_color = C.danger_line,
 			color = C.danger_text,
-			text_size = T.type.small.size,
+			text_size = 11.5,
 			weight = 600,
 			role = "button",
 			on_click = function()
@@ -147,9 +149,9 @@ local function modelPicker(): any
 			w = 240,
 			anchor = B.pressable(Tip.add({
 				h = 26,
-				pl = 8,
-				pr = 5,
-				gap = 3,
+				pl = 6,
+				pr = 4,
+				gap = 2,
 				rounded = T.radius.sm,
 				color = C.text_muted,
 				hover = { bg = C.raised, color = C.text_secondary },
@@ -164,7 +166,8 @@ local function modelPicker(): any
 					end,
 					text_size = T.type.small.size,
 					truncate = true,
-					max_w = 120,
+					shrink = 0,
+					max_w = 96,
 				},
 				Icons.icon("chevron_down", 12),
 			}, "Model for this chat")),
@@ -292,14 +295,12 @@ function Header.view(): any
 		items = "center",
 		pl = 10,
 		pr = 8,
-		gap = 4,
+		gap = 2,
 		agentPicker(),
 		modelPicker(),
 		ui.div { grow = 1 },
 		fullAccessPill(),
-		ui.div { w = 4 },
 		chatsList(),
-		B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", on_click = Header.newChat },
 		B.icon { icon = "gear", tooltip = "Settings", keys = "⌘,", on_click = function()
 			Header.openSettings()
 		end },

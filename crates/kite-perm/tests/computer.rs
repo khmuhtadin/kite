@@ -27,6 +27,9 @@ fn denylist_matches_bundle_ids_and_names() {
         ("com.1password.1password", "1Password", true),
         ("com.bitwarden.desktop", "Bitwarden", true),
         ("com.apple.SecurityAgent", "SecurityAgent", true),
+        // Apps with a terminal inside.
+        ("com.microsoft.VSCode", "Code", true),
+        ("com.jetbrains.intellij", "IntelliJ IDEA", true),
         // A renamed copy is still caught by its bundle id; an unknown bundle by its name.
         ("com.apple.Terminal", "My Shell", true),
         ("org.example.term", "terminal.app", true),

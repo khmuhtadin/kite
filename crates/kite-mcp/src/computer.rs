@@ -16,6 +16,8 @@ pub struct Target {
     pub bundle_id: String,
     /// The element's label (`ref`) or what is under the point (`computer_click`); "" for the app as a whole.
     pub label: String,
+    /// The process acted on (0 for `computer_open_app` of an app not running yet).
+    pub pid: i32,
     /// A JPEG around the target, for the approval card. None without Screen Recording.
     pub preview: Option<Vec<u8>>,
 }
@@ -127,7 +129,14 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
         }
         // What the user sees on the card is what runs: app and bundle id from kite-app, never from the agent.
         let target = computer.target(name, args)?;
-        let mut checked = args.clone();
+        // Only the arguments the tool takes: nothing else reaches the card (an agent's own `preview` least of all).
+        let mut checked = json!({});
+        for key in ["ref", "text", "keys", "dx", "dy", "x", "y", "double", "path", "maxNodes"] {
+            if let Some(v) = args.get(key) {
+                checked[key] = v.clone();
+            }
+        }
+        checked["pid"] = json!(target.pid);
         checked["app"] = json!(target.app);
         checked["bundle_id"] = json!(target.bundle_id);
         checked["label"] = json!(target.label);

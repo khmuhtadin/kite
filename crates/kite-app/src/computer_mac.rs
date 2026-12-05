@@ -7,11 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// When Kite last sent a key (ms since 1970): computer.rs's Esc Esc ignores Kite's own Escapes.
-pub static LAST_KEY: AtomicU64 = AtomicU64::new(0);
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -484,7 +480,6 @@ pub fn picture(window: u32, part: Option<Rect>, png: bool) -> Option<Vec<u8>> {
 // ---------------------------------------------------------------- input
 
 fn post_key(pid: i32, code: u16, flags: u64, chars: Option<&[u16]>) {
-    LAST_KEY.store(now_ms(), Ordering::Relaxed);
     for down in [true, false] {
         let Some(ev) = Cf::owned(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), code, down) }) else { continue };
         unsafe {

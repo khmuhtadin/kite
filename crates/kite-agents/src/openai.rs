@@ -76,6 +76,13 @@ impl Session for OpenAiSession {
     fn stop(&mut self) {
         let _ = self.cmds.send(Cmd::Stop);
     }
+
+    fn stopper(&self) -> Box<dyn Fn() + Send> {
+        let cmds = self.cmds.clone();
+        Box::new(move || {
+            let _ = cmds.send(Cmd::Stop);
+        })
+    }
 }
 
 fn system_prompt(cwd: &Path) -> String {

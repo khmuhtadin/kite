@@ -103,7 +103,13 @@ impl Session for CodexSession {
         proc::write_json(&self.stdin, &json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 
+    fn stopper(&self) -> Box<dyn Fn() + Send> {
+        let pid = self.child.id();
+        Box::new(move || proc::kill_group(pid))
+    }
+
     fn stop(&mut self) {
+        proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

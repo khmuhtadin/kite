@@ -72,7 +72,9 @@ pub fn detect() -> Vec<Installed> {
 fn signed_in(kind: &AgentKind, path: &Path) -> Option<bool> {
     match kind {
         AgentKind::ClaudeCode => {
-            let (_, out) = run(path, &["auth", "status"])?;
+            // Through the login shell, as sessions start: a `claude` shell function may pick the config dir.
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+            let (_, out) = run(Path::new(&shell), &["-lic", "\"$0\" \"$@\"", "claude", "auth", "status"])?;
             let v: serde_json::Value = serde_json::from_str(&out).ok()?;
             v["loggedIn"].as_bool()
         }

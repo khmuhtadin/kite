@@ -118,10 +118,16 @@ impl Session for AcpSession {
         reply_to(&self.stdin, id, reply)
     }
 
+    fn stopper(&self) -> Box<dyn Fn() + Send> {
+        let pid = self.child.id();
+        Box::new(move || proc::kill_group(pid))
+    }
+
     fn stop(&mut self) {
         for t in self.terminals.lock().unwrap().drain() {
             let _ = t.1.child.lock().unwrap().kill();
         }
+        proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

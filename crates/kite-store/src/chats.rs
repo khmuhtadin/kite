@@ -31,6 +31,11 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn update_chat(&self, chat_id: i64, title: &str, cwd: &str) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE chats SET title = ?1, cwd = ?2 WHERE id = ?3", params![title, cwd, chat_id])?;
+        Ok(())
+    }
+
     /// Add a message to a chat and return its id.
     pub fn add_message(&self, chat_id: i64, role: &str, json: &Value) -> anyhow::Result<i64> {
         self.conn.execute(
@@ -38,6 +43,12 @@ impl Store {
             params![chat_id, role, json.to_string(), now()],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn chat(&self, chat_id: i64) -> anyhow::Result<Chat> {
+        Ok(self.conn.query_row("SELECT id, title, agent, cwd, created_at FROM chats WHERE id = ?1", params![chat_id], |r| {
+            Ok(Chat { id: r.get(0)?, title: r.get(1)?, agent: r.get(2)?, cwd: r.get(3)?, created_at: r.get(4)? })
+        })?)
     }
 
     /// All chats, newest first.

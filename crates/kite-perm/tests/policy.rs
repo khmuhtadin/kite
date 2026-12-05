@@ -521,3 +521,32 @@ fn autofill_asks_per_site_for_the_session_and_shows_only_site_and_username() {
     p.save(&path).unwrap();
     assert_eq!(Policy::load(&path).unwrap().decide(&a), (Category::Signin, Decision::Ask));
 }
+
+#[test]
+fn a_remembered_sign_in_click_does_not_allow_autofill() {
+    let mut p = Policy::default();
+    let click = act("click", json!({"url": "https://github.com/login", "label": "Sign in"}));
+    assert_eq!(p.decide(&click).0, Category::Signin);
+    p.remember(&click, true, Scope::Project);
+    assert_eq!(p.decide(&click).1, Decision::Allow);
+    let fill = act("autofill", json!({"url": "https://github.com/login", "username": "ann"}));
+    assert_eq!(p.decide(&fill), (Category::Signin, Decision::Ask));
+}
+
+#[test]
+fn page_scripts_where_a_password_is_saved_always_ask() {
+    let mut p = Policy::default();
+    let eval = act("eval", json!({"expression": "1", "url": "https://a.com/"}));
+    p.remember(&eval, true, Scope::Project);
+    assert_eq!(p.decide(&eval).1, Decision::Allow);
+    let guarded = act("eval", json!({"expression": "1", "url": "https://a.com/", "saved_login": true}));
+    assert_eq!(p.decide(&guarded), (Category::Script, Decision::Ask));
+    assert!(!Policy::rememberable(&guarded));
+    p.checks.insert(Category::Script, kite_perm::Check::Never);
+    assert_eq!(p.decide(&guarded).1, Decision::Ask);
+    let net = act("network", json!({"url": "https://a.com/", "saved_login": true}));
+    assert_eq!(p.decide(&net), (Category::Script, Decision::Ask));
+    let get = act("request", json!({"url": "https://a.com/api", "method": "GET", "saved_login": true}));
+    assert_eq!(p.decide(&get), (Category::Script, Decision::Ask));
+    assert!(describe(&guarded).rows.iter().any(|(k, _)| k == "Saved password"));
+}

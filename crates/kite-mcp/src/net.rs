@@ -67,9 +67,8 @@ impl Server {
             }
             "network" => {
                 let tab = self.tab(&args)?;
-                if args.get("url").is_none() {
-                    args["url"] = json!(self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default());
-                }
+                // Always the tab's: rules (and the saved-password guard) match the page that is listened to.
+                args["url"] = json!(self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default());
                 self.check(name, args.clone(), chat)?;
                 let cdp = self.browser.cdp(tab)?;
                 let log = Page::new(cdp.as_ref())

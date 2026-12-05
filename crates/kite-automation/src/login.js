@@ -33,7 +33,7 @@
   const capture = p => {
     if (!p || !p.value) return;
     const u = userFor(p);
-    send({ kind: 'submit', username: u ? u.value : '', password: p.value });
+    send({ kind: 'submit', origin: location.origin, username: u ? u.value : '', password: p.value });
   };
   const filled = root => passwords(root).find(p => p.value);
   // Only what a person does: trusted events.

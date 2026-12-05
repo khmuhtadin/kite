@@ -6,20 +6,26 @@ use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
 /// (id, name, folder under ~/Library/Application Support) of Chromium browsers Kite imports from.
-const BROWSERS: &[(&str, &str, &str)] = &[
+pub const BROWSERS: &[(&str, &str, &str)] = &[
     ("chrome", "Chrome", "Google/Chrome"),
     ("arc", "Arc", "Arc/User Data"),
     ("aside", "Aside", "Aside"),
     ("ask", "Ask", "AskBrowser"),
     ("brave", "Brave", "BraveSoftware/Brave-Browser"),
+    ("dia", "Dia", "Dia/User Data"),
+    ("comet", "Comet", "Comet"),
+    ("helium", "Helium", "net.imput.helium"),
+    ("vivaldi", "Vivaldi", "Vivaldi"),
+    ("opera", "Opera", "com.operasoftware.Opera"),
+    ("edge", "Edge", "Microsoft Edge"),
 ];
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap())
 }
 
-/// A browser's profile folders: `Default` and every `Profile N`.
-fn profiles(id: &str) -> Vec<PathBuf> {
+/// A browser's profile folders: `Default` and every `Profile N` (Opera: the folder itself).
+pub fn profiles(id: &str) -> Vec<PathBuf> {
     let Some((_, _, dir)) = BROWSERS.iter().find(|b| b.0 == id) else { return Vec::new() };
     let root = home().join("Library/Application Support").join(dir);
     let mut found: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -33,6 +39,9 @@ fn profiles(id: &str) -> Vec<PathBuf> {
         })
         .collect();
     found.sort();
+    if root.join("History").exists() {
+        found.push(root);
+    }
     found
 }
 
@@ -41,13 +50,17 @@ pub fn publish_browsers() {
     let list: Vec<Json> = BROWSERS
         .iter()
         .filter(|(id, ..)| !profiles(id).is_empty())
-        .map(|(id, name, _)| json!({"id": id, "name": name}))
+        .map(|(id, name, _)| json!({"id": id, "name": name, "cookies": true}))
+        .chain(crate::import_more::browsers())
         .collect();
     agent_runner::set_shared("kite.browsers", Json::Array(list));
 }
 
 /// Import every profile's bookmarks and history on a worker thread; a notice tells the counts.
 pub fn import(from: String) {
+    if crate::import_more::handles(&from) {
+        return crate::import_more::import(from);
+    }
     let name = BROWSERS.iter().find(|b| b.0 == from).map(|b| b.1).unwrap_or("?").to_string();
     std::thread::spawn(move || {
         let (mut bookmarks, mut visits) = (0, 0);

@@ -192,7 +192,8 @@ pub fn invoke(name: &str, arg: &Value) {
         "stop_agent" => stop_agent(),
         "answer_approval" => {
             if let Some(id) = s(&arg["id"]) {
-                approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str());
+                let to_bin = arg["to_bin"].as_bool().unwrap_or(false);
+                approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str(), &arg["edits"], to_bin);
                 publish();
             }
         }
@@ -469,8 +470,9 @@ fn run_turn(chat: i64, session: Option<SharedSession>, kind: AgentKind, cfg: Ses
     loop {
         match s.next_event() {
             Some(Event::Permission { id, action }) => {
-                let allow = approvals::check(action);
-                if let Err(e) = s.respond(&id, allow) {
+                let editable = crate::approval_edits::event_supports_edits(&action);
+                let args = approvals::check_edit(action, editable);
+                if let Err(e) = s.respond_edited(&id, args.is_some(), args.filter(|_| editable)) {
                     eprintln!("kite: respond {id}: {e:#}");
                 }
             }
@@ -644,6 +646,11 @@ fn set(host: &ScriptHost, key: &str, value: Json) {
 /// Publish a shared key (contract.luau).
 pub fn set_shared(key: &str, value: Json) {
     with(|st| set(&st.host, key, value));
+}
+
+/// Register (or with None, drop) an image the UI shows as `host:<name>` (main thread).
+pub fn set_image(name: &str, image: Option<std::sync::Arc<zgx::image::ImageData>>) {
+    with(|st| st.host.image(name, image));
 }
 
 /// `kite.notice`: a toast. `value`: { text, kind }; each gets a new id.

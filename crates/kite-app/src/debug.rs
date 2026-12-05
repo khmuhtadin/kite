@@ -131,7 +131,11 @@ fn run(host: &ScriptHost, line: &str) {
         "invoke" => {
             let (name, json) = arg.split_once(' ').unwrap_or((arg, "null"));
             let value = zgx_script::Value::from_json(json).unwrap_or(zgx_script::Value::Nil);
-            crate::agent_runner::invoke(name, &value);
+            if crate::safety::ACTIONS.contains(&name) {
+                crate::safety::invoke(name, &value);
+            } else {
+                crate::agent_runner::invoke(name, &value);
+            }
         }
         "state" => {
             let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice"];

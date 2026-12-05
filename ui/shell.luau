@@ -77,22 +77,23 @@ local function progressBar()
 end
 
 -- Without Rust there is no page: a stand-in with the tab's title over skeleton lines (dithered), so the gallery and
--- snapshots show the card as it sits in the window.
-local function standIn(): any
+-- snapshots show the card as it sits in the window. A split shows a stand-in per pane, `gap` apart.
+local function standInPage(tab: () -> any): any
 	local function line(w: string): any
 		return ui.div(Sh.fill({ h = 13, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.3))
 	end
 	return ui.column {
-		absolute = true,
-		left = 0,
-		top = 0,
-		right = 0,
-		bottom = 0,
+		grow = 1,
+		h_full = true,
+		min_w = 0,
 		p = 48,
+		pt = 56,
 		gap = 14,
+		bg = C.page,
+		overflow = "hidden",
 		ui.text {
 			function()
-				local t = H.active()
+				local t = tab()
 				return if t then t.title else ""
 			end,
 			font = T.font.display,
@@ -102,12 +103,13 @@ local function standIn(): any
 		},
 		ui.text {
 			function()
-				local t = H.active()
+				local t = tab()
 				return if t then t.url else ""
 			end,
 			color = C.text_muted,
 			font = T.font.mono,
 			text_size = T.type.mono.size,
+			truncate = true,
 			mb = 18,
 		},
 		line("92%"),
@@ -121,36 +123,77 @@ local function standIn(): any
 	}
 end
 
--- The page card: the load bar along its top and the web view.
+local function standIn(): any
+	return ui.switch(function()
+		local split = H.split:get()
+		return if split.shown then "split" .. table.concat(split.tabs, ",") .. table.concat(split.ratios, ",") else "one"
+	end, {
+		one = function()
+			return ui.row { absolute = true, left = 0, top = 0, right = 0, bottom = 0, standInPage(H.active) }
+		end,
+	}, function()
+		local split = H.split:peek()
+		local panes: { [any]: any } = { absolute = true, left = 0, top = 0, right = 0, bottom = 0, gap = split.gap, bg = C.window }
+		for i, id in split.tabs do
+			table.insert(panes, ui.row {
+				h_full = true,
+				grow = split.ratios[i] or 1,
+				basis = 0,
+				min_w = 0,
+				rounded = T.radius.sm,
+				overflow = "hidden",
+				border = 1,
+				border_color = function()
+					local t = H.tab(id)
+					return if t and t.active then C.accent_line else C.clear
+				end,
+				standInPage(function()
+					return H.tab(id)
+				end),
+			})
+		end
+		return ui.row(panes)
+	end)
+end
+
+-- The page card: the load bar along its top, the web view, and what Kite draws over the page (split dividers, the
+-- peek's frame, the switcher, a page's dialog sheet, the private lock).
 function Shell.page(): any
 	return ui.column {
 		grow = 1,
+		min_w = 0,
 		relative = true,
 		rounded = T.radius.card,
 		overflow = "hidden",
 		bg = C.page,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = function()
+			local t = H.active()
+			return if t and Pages.private(t.id) then C.private_line else C.line_subtle
+		end,
 		shadow = T.shadow.card,
 		progressBar(),
-		Pages.bar(),
 		ui.host_view { name = "web", grow = 1 },
-		Tabtools.overlay(),
 		if H.live then nil else standIn(),
+		Tabtools.overlay(),
+		Pages.overlay(),
 	}
 end
 
--- The window's root: the theme for zgx's own widgets, the type, the settings dialog and the toast stack.
-function Shell.root(props: { [any]: any }): any
-	props.w_full = true
-	props.h_full = true
-	props.theme = T.theme
-	props.bg = C.window
-	props.font = T.font.sans
-	props.color = C.text
-	props.text_size = T.type.body.size
-	table.insert(props, Settings.dialog())
-	table.insert(props, Toast.host())
+-- `kite.appearance` resolved: the theme ("auto" follows the system), density, text size, effects and reduce motion.
+local function appearanceKey(): string
+	local a = H.appearance:get()
+	local kind = a.theme
+	if kind ~= "light" and kind ~= "dark" then
+		kind = if ui.theme.kind() == "light" then "light" else "dark"
+	end
+	return string.format("%s|%s|%s|%s|%s|%s", kind, a.density, tostring(a.text_size), tostring(a.dither), tostring(a.grain),
+		tostring(ui.prefers.reduced_motion:get()))
+end
+
+-- The window's root: the theme for zgx's own widgets, the type, the settings dialog and the toast stack. `build`
+-- returns the window's children; a change of appearance applies the tokens and builds them again.
+function Shell.root(build: () -> { any }): any
 	-- Toasts Rust asks for (`kite.notice`, e.g. an import's counts).
 	local shown = 0
 	ui.effect(function()
@@ -160,7 +203,37 @@ function Shell.root(props: { [any]: any }): any
 			Toast.show(n.text, { kind = n.kind })
 		end
 	end)
-	return ui.row(props)
+	return ui.presence(appearanceKey, function(key: string)
+		local parts = string.split(key, "|")
+		T.apply {
+			kind = parts[1],
+			density = parts[2],
+			text_size = tonumber(parts[3]),
+			dither = parts[4] ~= "false",
+			grain = parts[5] ~= "false",
+			reduced = parts[6] == "true",
+		}
+		local props: { [any]: any } = build()
+		props.w_full = true
+		props.h_full = true
+		props.theme = table.clone(T.theme)
+		props.bg = C.window
+		props.font = T.font.sans
+		props.color = C.text
+		props.text_size = T.type.body.size
+		if T.fx.grain then
+			Sh.fill(props, Sh.recipe.grain, C.text, if T.dark then 0.05 else 0.07)
+		end
+		table.insert(props, Settings.dialog())
+		table.insert(props, Toast.host())
+		return ui.row(props)
+	end, {
+		w_full = true,
+		h_full = true,
+		mode = "wait",
+		enter = { opacity = { 0, 1 }, duration = M.medium },
+		exit = { opacity = { 1, 0 }, duration = M.fast },
+	})
 end
 
 -- While the sidebar is hidden: a strip over the page, clear of the traffic lights, with the sidebar button, back,

@@ -385,8 +385,9 @@ end
 local function contextChips(): any
 	local keys = ui.computed(function(): { string }
 		local list = {}
-		if pageTab() then
-			table.insert(list, "page")
+		local t = pageTab()
+		if t then
+			table.insert(list, "page:" .. t.id)
 		end
 		for i, a in Composer.attached:get() do
 			table.insert(list, a.kind .. ":" .. a.ref)
@@ -405,8 +406,9 @@ local function contextChips(): any
 		return #keys:get() > 0
 	end, function()
 		return ui.each(keys, function(key: string): any
-			if key == "page" then
-				local id = (pageTab() :: any).id
+			local page = string.match(key, "^page:(%d+)$")
+			if page then
+				local id = tonumber(page) :: number
 				return chip(Tabtools.favicon(id, 14), function()
 					local t = H.tab(id)
 					return if t then t.title else ""

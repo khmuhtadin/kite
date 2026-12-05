@@ -76,11 +76,13 @@ end
 local function omnibox()
 	local text = ui.state("omnibox_text", "")
 	local focused = ui.state("omnibox_focused", false)
-	-- Follow the active tab's URL while the field isn't being edited.
+	-- Follow the active tab's URL while the field isn't being edited; switching tabs always shows the new one's.
+	local shownTab: number? = nil
 	ui.effect(function()
 		local t = H.active()
-		local url = if t then t.url else ""
-		if not focused:peek() then
+		local id, url = if t then t.id else nil, if t then t.url else ""
+		if id ~= shownTab or not focused:peek() then
+			shownTab = id
 			text:set(url)
 		end
 	end)
@@ -108,6 +110,7 @@ local function omnibox()
 			px = 0,
 			py = 0,
 			bg = C.clear,
+			border = 0,
 			color = C.text,
 			text_size = T.type.body.size,
 			caret_color = C.accent,

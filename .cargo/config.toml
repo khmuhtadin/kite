@@ -4,3 +4,5 @@ target-dir = "/Users/khmuhtadin/Projects/kite-target"
 [env]
 # CEF binary distribution, downloaded by scripts/fetch-cef.sh (outside the repo).
 CEF_PATH = "/Users/khmuhtadin/Projects/kite-target/cef"
+
+LUAU_CXXFLAGS = "-DNDEBUG"

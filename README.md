@@ -1,0 +1,137 @@
+# Kite
+
+Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Embedded Framework), with a zgx + Luau user interface. It does not have its own agent loop. It drives the agents you already have installed (Claude Code, Codex, ACP agents such as OpenCode and Gemini) and OpenAI-compatible providers. They get real file system and shell access, and every action goes through one permission engine. Kite also runs an MCP server, so agents outside Kite can use it as their browser.
+
+## Features
+
+- Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload.
+- Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
+- Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
+- Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.
+- Detects Claude Code, Codex and ACP agents. OpenAI-compatible providers (base URL, model, API key in the Keychain) use a small built-in loop with `read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` and the browser tools.
+- Chats are saved. Idle agents are stopped after 5 minutes and resume the conversation on the next message.
+- One approval card for every agent, with an option to remember the answer for the session or the project.
+- Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.
+- Memory: `memory_search` and `memory_write` MCP tools, stored in SQLite with FTS5.
+- Skills in Claude's `SKILL.md` format under `~/Kite/skills`. A `kite-browser` skill is installed on every launch.
+
+## Requirements
+
+- macOS 15 or later on Apple Silicon.
+- Rust: `rust-toolchain.toml` pins 1.100.1, and rustup installs it.
+- git, and about 360 MB of disk for the CEF distribution.
+- At least one agent or provider: `claude`, `codex`, an ACP agent (`opencode`, `gemini`, ...), or an OpenAI-compatible endpoint (OpenRouter, Ollama, LM Studio, ...).
+
+## Build and run
+
+Build output goes to `~/Projects/kite-target`, outside the repo (`TARGET` changes it for the scripts).
+
+```sh
+scripts/fetch-cef.sh        # once, and again after bumping the `cef` crate; downloads CEF into $TARGET/cef
+scripts/bundle-macos.sh     # release build, signs $TARGET/Kite.app, packs $TARGET/Kite-<version>.dmg
+```
+
+`bundle-macos.sh` options:
+
+- `PROFILE=debug` builds a debug binary.
+- `DMG=0` skips the disk image.
+- `SIGN_ID="Apple Development: ..."` signs with a real identity and turns on the hardened runtime. The default is ad-hoc signing (`-`).
+- `CEF_PATH` and `KITE_APP` override where CEF and the app bundle are.
+
+To install, open the DMG and drag Kite to `/Applications`.
+
+For development:
+
+```sh
+scripts/run-dev.sh
+```
+
+This quits a running Kite, bundles without a DMG, and launches it with the checkout's `ui/` (Luau hot reload) and `KITE_DEBUG=1`. Output goes to `/tmp/kite.log`. Only one Kite can run at a time because the profile is shared. When several agents share the Mac, hold the lock with `scripts/kite-lock.sh take <who>` and release it with `scripts/kite-lock.sh drop`. `scripts/kite-mem.sh` shows the memory of each Kite process.
+
+With `KITE_DEBUG=1`, Kite reads commands from `/tmp/kite-cmd` every 300 ms, one per line. The main ones:
+
+```
+snap <path.png>          window screenshot, pages included
+new <url> | nav <text> | close | select <index> | back | forward | reload
+sleep <index>            put a tab to sleep now
+run <command id>         a Luau command
+invoke <action> [json]   a host action, as the UI would send it
+dump <path.json>         tab model;  state <path.json>  agent and chat state
+js <code>                JavaScript in the active page
+quit
+```
+
+While the folder dialog is open, write a path or `cancel` to `/tmp/kite-panel` to answer it. `crates/kite-app/src/debug.rs` has the full list.
+
+## Using Kite from another agent
+
+Kite runs an MCP server on a random `127.0.0.1` port with a random token, and writes both to `~/Library/Application Support/Kite/mcp.json` (mode 0600). `Kite mcp` is a stdio bridge to that server, so any MCP client can use the running Kite:
+
+```sh
+claude mcp add kite -- /Applications/Kite.app/Contents/MacOS/Kite mcp
+```
+
+Kite must be running. The agent sees Kite's real tabs, including sites you are signed in to. Its actions show up as approval cards in Kite.
+
+## Permissions
+
+`kite-perm` classifies every tool call from every agent, and Kite shows one approval card for it. Defaults:
+
+| Category | Examples | Default |
+|---|---|---|
+| `read` | reading files, read-only shell (`ls`, `cat`, `sed -n`, ...), snapshot, text, screenshot, `memory_search` | allow, never asked |
+| `browse` | open, navigate, type, fill, scroll, plain clicks | allow |
+| `write_in_project` | writes inside the chat's folder, `memory_write` | allow (Settings can change it to ask) |
+| `write_outside` | writes outside the chat's folder | ask |
+| `shell` | other shell commands | ask |
+| `shell_destructive` | `rm -rf`, `git push --force`, `sudo`, ... | ask |
+| `send` | send, upload, clicking Send, Post, Reply | ask |
+| `signin` | sign in, clicking Log in | ask |
+| `pay` | pay, clicking Pay, Buy, Checkout, Place order | ask, can never be remembered |
+
+Answers can be remembered for the session (kept in memory) or the project (saved to `rules.json`). A remembered rule matches the exact command, paths, or tool and target.
+
+Kite never starts an agent in a bypass mode (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). Agents keep their own file and shell tools, and their approvals go to Kite:
+
+- Claude Code uses `--permission-prompt-tool mcp__kite__approve`.
+- Codex sends approval requests over `codex app-server`.
+- ACP agents send `session/request_permission`.
+- OpenAI-compatible providers are checked by `kite-perm` directly.
+
+## Data locations
+
+- `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats, messages, memory), `rules.json`, `providers.json`, `mcp.json`, and `Web/` (CEF profile and cache).
+- `~/Kite/`: the default project folder for new chats, and `skills/<name>/SKILL.md`. Claude Code loads it as a plugin directory.
+- `~/Library/Logs/Kite/`: `kite-<time>.log` and `cef.log`, pruned to 20 MB.
+- Keychain: provider API keys (service "Kite") and "Kite Safe Storage", the cookie encryption key.
+- `/tmp/kite.log`: output of `scripts/run-dev.sh`.
+
+## Architecture
+
+```
+kite-app ──> kite-agents ──> kite-perm
+   │    └──> kite-mcp ─────> kite-automation
+   │    └──> kite-store
+   └── CEF (cef crate) + zgx/Luau UI (ui/)
+```
+
+| Crate | Role |
+|---|---|
+| `kite-app` | Main executable and the `kite-helper` processes. CEF window and tabs, Luau host, agent runner, approvals, providers, MCP host, debug driver. The only crate that links CEF and zgx. |
+| `kite-agents` | Detects installed agents and drives them: Claude Code (stream-json), Codex (app-server), ACP, and the OpenAI-compatible loop. Agents start through the login shell. |
+| `kite-perm` | Classifies actions, applies the policy and remembered rules, and builds approval cards. Pure, with table tests. |
+| `kite-mcp` | MCP server (JSON-RPC 2.0, stdio and HTTP with a Bearer token): browser tools, memory, `approve`. |
+| `kite-automation` | Page automation over CDP: accessibility snapshot with refs (`e12`), trusted input events, navigation with retry. |
+| `kite-store` | SQLite (`rusqlite`, FTS5): history, bookmarks, session, chats, memory, and log pruning. |
+
+`ui/` holds the Luau screens: `kit/` (tokens, controls, shaders), `features/` (sidebar, agent panel, settings), and `host/contract.luau`, the list of state keys and actions shared between Rust and Luau. `INTERFACES.md` has the crate contracts and `PLAN.md` has the plan.
+
+## Known limitations
+
+- No Widevine, so DRM video (Netflix, Spotify web, ...) does not play.
+- Chrome extensions are not supported yet. There is no ad blocker.
+- With ad-hoc signing (the default), macOS asks once per build whether Kite may read its "Kite Safe Storage" keychain item. Click Always Allow. With a real `SIGN_ID` it asks at most once.
+- Builds are not notarized and there is no auto-update.
+- Only one Kite can run at a time.
+- Cookies and passwords are not imported from other browsers, only bookmarks and history.
+- macOS on Apple Silicon only.

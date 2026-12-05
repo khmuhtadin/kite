@@ -32,7 +32,7 @@ Categories and defaults:
 - `read` (allow): files in the project or `~/Kite`, browser reads, read-only shell commands whose paths stay in the project. A command is never read-only with `\`, `$`, backticks, `<`, `>`, `<(`/`>(`, newlines, a leading `VAR=`, `cwd` outside the project, non-empty `env`, or run/write flags (git `-c`/`--output`/`--ext-diff`, rg `--pre`/`--pre-glob`, find `-fprint*`/`-fls`); `sed`, `tree`, `env`, `printenv`, `set` are not read-only.
 - `read_outside` (ask, remembered per folder): reads outside the project. Sensitive files ask every time and are never remembered: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `.netrc`, `Keychains`, `*.pem`, `*.key`, `.env*`, browser profiles (`Application Support/{Google,Arc,Aside,AskBrowser,Kite,BraveSoftware}`).
 - `write_in_project` (allow, or ask), `write_outside` (ask), `shell` (ask; rule = exact command, or the tool name for unknown tools).
-- `write_config` (always ask, never remembered): any path with a `.claude/`, `.git/`, `.codex/`, `.gemini/`, `.opencode/`, `.vscode/` or `LaunchAgents/` component, `.mcp.json`, shell rc files, sensitive files. A shell redirect into one is `shell_destructive`.
+- `write_config` (always ask, never remembered): kite-mcp's `boost_save`; any path with a `.claude/`, `.git/`, `.codex/`, `.gemini/`, `.opencode/`, `.vscode/` or `LaunchAgents/` component, `.mcp.json`, shell rc files, sensitive files. A shell redirect into one is `shell_destructive`.
 - `shell_destructive`, `send`, `pay` (always ask, never remembered). The destructive check also runs on the command with all quotes and backslashes stripped and splits on subshells/substitutions.
 - `browse` (allow; WebFetch and ACP fetch too), `script` (`eval`, ask), `signin` (ask): rules match the site origin of the action's `url` (kite-mcp adds the tab's url), never the element label. Enter / submit in a message, comment, reply, post, tweet or chat field is `send`.
 - Rules with an empty subject are never made, and stored rules are ignored for actions that are not rememberable. ACP's `kind` in args is only honoured for agents named `acp:<name>`.
@@ -56,13 +56,16 @@ pub trait Browser: Send + Sync {            // implemented by kite-app on CEF ta
   fn open(&self, url: &str) -> anyhow::Result<TabId>;
   fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn kite_automation::Cdp>>;
   fn close(&self, tab: TabId) -> anyhow::Result<()>;
+  fn dialog(&self, tab: TabId) -> Option<String>;                                  // the page's open alert/confirm/prompt
+  fn answer_dialog(&self, tab: TabId, accept: bool, text: Option<String>) -> anyhow::Result<()>;
+  fn save_boost(&self, host: &str, css: &str, js: &str) -> anyhow::Result<()>;      // (these three default to none/errors)
 }
 pub trait Approver: Send + Sync { fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool; } // blocks until user answers; chat from `?chat=<id>`
 pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<(String, String)>>; fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>; }
 pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()>;
 pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
 ```
-Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Tools (page tools in `src/pages.rs`: `dialog` (kite-perm: browse), `boost_save` (kite-perm: write_config, always asked)): tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 

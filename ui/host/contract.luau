@@ -115,9 +115,46 @@ export type Suggestion = { title: string, url: string, kind: string } -- kind: "
 -- Actions: set_permission_mode arg: "guard" | "full";  toggle_sidebar no arg.
 -- Commands: toggle_sidebar (⌘S)
 
+-- ── Pages: ad blocking, boosts, downloads, dialogs, zoom, private tabs (added before implementation) ──────────────
+-- `kite.adblock`: { off: { string }, blocked: { { tab: number, count: number } }, rules: number }
+--   Ads and trackers are blocked everywhere except the sites in `off`; `blocked` counts per tab since its page loaded.
+-- `kite.boosts`: { Boost } the user's CSS/JS per site, injected as its pages load.
+export type Boost = { host: string, css: string, js: string, enabled: boolean }
+-- `kite.downloads`: { Download } newest first.
+export type Download = {
+	id: number,
+	name: string,
+	path: string,
+	url: string,
+	received: number,  -- bytes
+	total: number,     -- bytes; 0 when unknown
+	state: string,     -- "progress" | "done" | "canceled" | "failed"
+}
+-- `kite.dialogs`: { PageDialog } a page's alert/confirm/prompt/leave-page, one per tab at most; the page is frozen
+--   until it is answered with `respond_dialog`.
+export type PageDialog = { tab: number, kind: string, message: string, default: string, url: string }
+-- kind: "alert" | "confirm" | "prompt" | "beforeunload"
+-- `kite.zoom`: { ui: number (1 = 100%), sites: { [string]: number } } page zoom percent per site (absent = 100).
+-- `kite.private`: { tabs: { number }, locked: boolean } ids of private tabs (no history, cookies in memory, never
+--   seen by agents). `locked`: Kite was in the background over a minute; the page stays hidden until `unlock_private`.
+-- Actions:
+--   toggle_adblock   arg: string? (site; nil = the active tab's) blocking off/on for that site
+--   save_boost       arg: { host: string, css: string, js: string } (empty parts are removed)
+--   remove_boost     arg: string (host);  toggle_boost arg: string (host)
+--   cancel_download, open_download, reveal_download   arg: number (download id);  clear_downloads no arg
+--   respond_dialog   arg: { tab: number, accept: boolean, text: string? }
+--   zoom_in, zoom_out, zoom_reset   no arg; the active page, remembered for its site
+--   set_ui_zoom      arg: number (0.25..5)
+--   new_private_tab  arg: string? (URL or search text)
+--   unlock_private   no arg; Touch ID or the login password
+-- Commands: zoom_in (⌘= / ⌘+), zoom_out (⌘-), zoom_reset (⌘0), new_private_tab (⌘⇧N)
+
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
-	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest" }
-M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
+	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest",
+	"toggle_adblock", "save_boost", "remove_boost", "toggle_boost", "cancel_download", "open_download", "reveal_download",
+	"clear_downloads", "respond_dialog", "zoom_in", "zoom_out", "zoom_reset", "set_ui_zoom", "new_private_tab", "unlock_private" }
+M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar",
+	"zoom_in", "zoom_out", "zoom_reset", "new_private_tab" }
 return M

@@ -2,9 +2,16 @@
 //! that the Luau layout places (`ui.host_view { name = "web" }`). Only the
 //! active tab's view is shown.
 //!
+//! Sleep: a tab not shown for `KITE_TAB_SLEEP_MINUTES` (default 20) closes its
+//! browser and keeps its url, title, favicon and a screenshot taken as it was
+//! last hidden; selecting it opens the url again. The active tab, and tabs
+//! playing audio or using the camera or microphone, never sleep.
+//!
 //! Threading: everything here runs on the main thread. CEF callbacks never
-//! touch `Tabs` directly; they queue an `Ev` and `zgx::native_view::post` a
-//! drain, which runs at a point where neither zgx nor `Tabs` is borrowed.
+//! touch `Tabs` directly; they queue an `Ev` and post a drain to the main
+//! queue, which runs from the run loop, where neither zgx nor `Tabs` is
+//! borrowed. (Not `zgx::native_view::post`: zgx runs those with its frames,
+//! and a locked or sleeping display draws none, which stalled tabs and CDP.)
 use kite_mcp::TabInfo;
 use cef::*;
 use objc2::rc::Retained;
@@ -16,6 +23,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 use zgx_script::{ScriptHost, Shared, Value};
 
@@ -47,6 +55,12 @@ pub enum Ev {
     Progress(TabId, f64),
     Loading { tab: TabId, loading: bool, back: bool, forward: bool },
     Popup(String),
+    /// The page uses the camera or microphone.
+    Capturing(TabId, bool),
+    /// A screenshot (JPEG) of the tab, taken as it was hidden.
+    Shot(TabId, Vec<u8>),
+    /// Whether a tab about to sleep plays audio (it then stays awake).
+    Playing(TabId, bool),
     Command(&'static str),
     #[allow(dead_code)]
     Open(TabId, String),
@@ -67,7 +81,7 @@ thread_local! {
 /// Queue an event for the tab model (main thread only).
 pub fn send(ev: Ev) {
     EVENTS.with(|events| events.borrow_mut().push(ev));
-    zgx::native_view::post(drain);
+    crate::engine::run_after(Duration::ZERO, drain);
 }
 
 pub fn request_quit() {
@@ -75,6 +89,11 @@ pub fn request_quit() {
 }
 
 fn drain() {
+    // Inside a `with` (a nested run loop under a CEF call): try again later.
+    if busy() {
+        crate::engine::run_after(Duration::from_millis(1), drain);
+        return;
+    }
     loop {
         let batch = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
         if batch.is_empty() {
@@ -94,6 +113,11 @@ fn drain() {
     }
 }
 
+/// The tab model is borrowed (a nested run loop under a CEF call).
+pub fn busy() -> bool {
+    TABS.with(|tabs| tabs.try_borrow_mut().is_err())
+}
+
 /// Run `f` on the tab model, if the window made one.
 pub fn with<R>(f: impl FnOnce(&mut Tabs) -> R) -> Option<R> {
     TABS.with(|tabs| tabs.borrow_mut().as_mut().map(f))
@@ -103,10 +127,17 @@ pub fn install(tabs: Tabs) {
     TABS.with(|t| *t.borrow_mut() = Some(tabs));
 }
 
-struct Tab {
-    id: TabId,
+/// What an awake tab holds; a sleeping tab has none of it.
+struct Live {
     browser: Browser,
     view: Retained<NSView>,
+    /// Screenshot and audio-check replies (dropping it unregisters).
+    _devtools: Registration,
+}
+
+struct Tab {
+    id: TabId,
+    live: Option<Live>,
     title: String,
     url: String,
     favicon: Option<String>,
@@ -114,6 +145,13 @@ struct Tab {
     progress: f64,
     can_back: bool,
     can_forward: bool,
+    /// When the tab was last shown.
+    seen: Instant,
+    capturing: bool,
+    /// The JPEG taken as the tab was last hidden.
+    shot: Option<Vec<u8>>,
+    /// `host:shot<id>` is set (asleep, or awake and still loading).
+    shot_shown: bool,
 }
 
 impl Tab {
@@ -162,9 +200,9 @@ impl Tabs {
             Ev::Title(id, title) => self.update(id, |t| t.title = title),
             Ev::Url(id, url) => self.update(id, |t| t.set_url(url)),
             Ev::FaviconUrl(id, url) => {
-                if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
+                if let Some(live) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref()) {
                     let mut callback = FaviconDownload::new(id);
-                    tab.browser.host().unwrap().download_image(
+                    live.browser.host().unwrap().download_image(
                         Some(&CefString::from(url.as_str())),
                         1,
                         32,
@@ -181,6 +219,7 @@ impl Tabs {
             }
             Ev::Progress(id, p) => self.update(id, |t| t.progress = p),
             Ev::Loading { tab, loading, back, forward } => {
+                let host = self.host.clone();
                 self.update(tab, |t| {
                     t.loading = loading;
                     t.can_back = back;
@@ -188,12 +227,24 @@ impl Tabs {
                     if loading {
                         t.progress = t.progress.min(0.1);
                     }
+                    // A woken tab shows its screenshot until the page is back.
+                    if !loading && t.shot_shown && t.live.is_some() {
+                        host.image(&format!("shot{}", t.id), None);
+                        t.shot_shown = false;
+                    }
                 });
                 if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading) {
                     crate::store_glue::visit(&t.url, &t.title);
                 }
             }
             Ev::Popup(url) => self.open(next_id(), &url),
+            Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
+            Ev::Shot(id, jpeg) => self.update(id, |t| t.shot = Some(jpeg)),
+            Ev::Playing(id, playing) => {
+                if !playing {
+                    self.put_to_sleep(id);
+                }
+            }
             Ev::Open(id, url) => self.open(id, &url),
             Ev::Close(id) => self.close(id),
             Ev::Command(_) => unreachable!("handled in drain"),
@@ -230,6 +281,8 @@ impl Tabs {
                     "active": Some(t.id) == self.active,
                     "can_back": t.can_back,
                     "can_forward": t.can_forward,
+                    "sleeping": t.live.is_none(),
+                    "screenshot": t.shot_shown.then(|| format!("host:shot{}", t.id)),
                 })
             })
             .collect();
@@ -248,6 +301,26 @@ impl Tabs {
         if !CONTEXT_READY.load(Ordering::Acquire) {
             return; // Ev::Ready opens the first tab.
         }
+        let Some(live) = self.create_browser(id, url) else { return };
+        self.tabs.push(Tab {
+            id,
+            live: Some(live),
+            title: String::new(),
+            url: url.to_string(),
+            favicon: None,
+            loading: true,
+            progress: 0.0,
+            can_back: false,
+            can_forward: false,
+            seen: Instant::now(),
+            capturing: false,
+            shot: None,
+            shot_shown: false,
+        });
+        self.select(id);
+    }
+
+    fn create_browser(&self, id: TabId, url: &str) -> Option<Live> {
         let bounds = self.container.bounds();
         let rect = Rect { x: 0, y: 0, width: bounds.size.width as i32, height: bounds.size.height as i32 };
         let info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
@@ -263,7 +336,7 @@ impl Tabs {
             None,
         ) else {
             eprintln!("kite: could not create a browser for {url}");
-            return;
+            return None;
         };
         let handle = browser.host().unwrap().window_handle() as *mut NSView;
         let view = unsafe { Retained::retain(handle) }.expect("browser view");
@@ -271,30 +344,77 @@ impl Tabs {
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         view.setFrame(bounds);
-        self.tabs.push(Tab {
-            id,
-            browser,
-            view,
-            title: String::new(),
-            url: url.to_string(),
-            favicon: None,
-            loading: true,
-            progress: 0.0,
-            can_back: false,
-            can_forward: false,
-        });
-        self.select(id);
+        let devtools = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id)))?;
+        Some(Live { browser, view, _devtools: devtools })
     }
 
     pub fn select(&mut self, id: TabId) {
-        if !self.tabs.iter().any(|t| t.id == id) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
+        if self.tabs[index].live.is_none() {
+            let url = self.tabs[index].url.clone();
+            let Some(live) = self.create_browser(id, &url) else { return };
+            crate::cdp::forget(id);
+            let tab = &mut self.tabs[index];
+            tab.live = Some(live);
+            tab.loading = true;
+        }
+        let previous = self.active.replace(id);
+        let now = Instant::now();
+        for tab in &mut self.tabs {
+            let shown = tab.id == id;
+            if shown || Some(tab.id) == previous {
+                tab.seen = now;
+            }
+            let Some(live) = &tab.live else { continue };
+            // The picture a sleeping tab keeps: taken now, while it is still
+            // on screen (a hidden page has no fresh frame).
+            if !shown && Some(tab.id) == previous && previous != Some(id) {
+                devtools(&live.browser, SHOT_ID, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70}));
+            }
+            live.view.setHidden(!shown);
+            live.browser.host().unwrap().was_hidden(!shown as i32);
+        }
+        self.publish();
+    }
+
+    /// Put a tab to sleep, unless it is shown, uses the camera or microphone,
+    /// or plays audio (asked of the page first: Ev::Playing).
+    pub fn sleep(&mut self, id: TabId) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let Some(live) = &tab.live else { return };
+        if Some(id) == self.active || tab.capturing {
             return;
         }
-        self.active = Some(id);
-        for tab in &self.tabs {
-            let shown = tab.id == id;
-            tab.view.setHidden(!shown);
-            tab.browser.host().unwrap().was_hidden(!shown as i32);
+        devtools(&live.browser, PLAYING_ID, "Runtime.evaluate", json!({"expression": PLAYING_JS, "returnByValue": true}));
+    }
+
+    /// Every awake tab not shown for the sleep timeout.
+    pub fn sleep_idle(&mut self) {
+        let idle: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|t| t.live.is_some() && t.seen.elapsed() >= sleep_after())
+            .map(|t| t.id)
+            .collect();
+        for id in idle {
+            self.sleep(id);
+        }
+    }
+
+    fn put_to_sleep(&mut self, id: TabId) {
+        if Some(id) == self.active {
+            return;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
+        let Some(live) = tab.live.take() else { return };
+        crate::cdp::forget(id);
+        live.view.setHidden(true);
+        live.browser.host().unwrap().close_browser(1);
+        tab.loading = false;
+        tab.progress = 0.0;
+        if let Some(image) = tab.shot.as_deref().and_then(decode_shot) {
+            self.host.image(&format!("shot{id}"), Some(Arc::new(image)));
+            tab.shot_shown = true;
         }
         self.publish();
     }
@@ -303,8 +423,13 @@ impl Tabs {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
         crate::cdp::forget(id);
-        tab.view.setHidden(true);
-        tab.browser.host().unwrap().close_browser(1);
+        if let Some(live) = &tab.live {
+            live.view.setHidden(true);
+            live.browser.host().unwrap().close_browser(1);
+        }
+        if tab.shot_shown {
+            self.host.image(&format!("shot{id}"), None);
+        }
         if self.active == Some(id) {
             self.active = None;
             // The neighbour below, else above, as browsers do.
@@ -322,37 +447,41 @@ impl Tabs {
 
     /// A tab's browser, for CDP (cdp.rs).
     pub fn browser(&self, id: TabId) -> Option<Browser> {
-        self.tabs.iter().find(|t| t.id == id).map(|t| t.browser.clone())
+        self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
     }
 
     fn active_tab(&self) -> Option<&Tab> {
         self.tabs.iter().find(|t| Some(t.id) == self.active)
     }
 
+    /// The active tab's browser (the active tab is always awake).
+    fn active_browser(&self) -> Option<&Browser> {
+        self.active_tab().and_then(|t| t.live.as_ref()).map(|l| &l.browser)
+    }
+
     /// Navigate the active tab to what was typed in the omnibox.
     pub fn navigate(&mut self, text: &str) {
         let url = fix_url(text);
-        let Some(tab) = self.active_tab() else {
+        let (Some(id), Some(browser)) = (self.active, self.active_browser()) else {
             self.open(next_id(), &url);
             return;
         };
-        tab.browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
-        let id = tab.id;
+        browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
         self.update(id, |t| t.set_url(url));
         self.focus_page();
     }
 
     /// Run JavaScript in the active page's main frame (no result).
     pub fn eval(&self, code: &str) {
-        if let Some(tab) = self.active_tab() {
-            let frame = tab.browser.main_frame().unwrap();
+        if let Some(browser) = self.active_browser() {
+            let frame = browser.main_frame().unwrap();
             frame.execute_java_script(Some(&CefString::from(code)), None, 0);
         }
     }
 
     /// Debug: ⌘<key> into the active page, as typed (debug.rs `cmdkey`).
     pub fn send_cmd_key(&self, key: char) {
-        let Some(tab) = self.active_tab() else { return };
+        let Some(browser) = self.active_browser() else { return };
         let code = match key {
             '[' => 0xDB,
             ']' => 0xDD,
@@ -366,40 +495,40 @@ impl Tabs {
             unmodified_character: key as u16,
             ..Default::default()
         };
-        tab.browser.host().unwrap().send_key_event(Some(&event));
+        browser.host().unwrap().send_key_event(Some(&event));
     }
 
     pub fn back(&self) {
-        if let Some(tab) = self.active_tab() {
-            tab.browser.go_back();
+        if let Some(browser) = self.active_browser() {
+            browser.go_back();
         }
     }
 
     pub fn forward(&self) {
-        if let Some(tab) = self.active_tab() {
-            tab.browser.go_forward();
+        if let Some(browser) = self.active_browser() {
+            browser.go_forward();
         }
     }
 
     pub fn reload(&self) {
-        if let Some(tab) = self.active_tab() {
-            tab.browser.reload();
+        if let Some(browser) = self.active_browser() {
+            browser.reload();
         }
     }
 
     pub fn stop(&self) {
-        if let Some(tab) = self.active_tab() {
-            tab.browser.stop_load();
+        if let Some(browser) = self.active_browser() {
+            browser.stop_load();
         }
     }
 
     /// Give the keyboard to the active page.
     pub fn focus_page(&self) {
-        let Some(tab) = self.active_tab() else { return };
-        if let Some(window) = tab.view.window() {
-            window.makeFirstResponder(Some(&tab.view));
+        let Some(live) = self.active_tab().and_then(|t| t.live.as_ref()) else { return };
+        if let Some(window) = live.view.window() {
+            window.makeFirstResponder(Some(&live.view));
         }
-        tab.browser.host().unwrap().set_focus(1);
+        live.browser.host().unwrap().set_focus(1);
     }
 
     /// Close every browser and the window; main() shuts CEF down once the
@@ -409,20 +538,21 @@ impl Tabs {
             return;
         }
         self.quitting = true;
-        if self.tabs.is_empty() {
+        // The window closes once the last browser has (Ev::Closed).
+        let live: Vec<Live> = self.tabs.drain(..).filter_map(|t| t.live).collect();
+        if live.is_empty() {
             self.window.close();
             return;
         }
-        // The window closes once the last browser has (Ev::Closed).
-        for tab in self.tabs.drain(..) {
-            tab.browser.host().unwrap().close_browser(1);
+        for live in live {
+            live.browser.host().unwrap().close_browser(1);
         }
     }
 
     pub fn close_all(&mut self) {
         self.quitting = true;
-        for tab in self.tabs.drain(..) {
-            tab.browser.host().unwrap().close_browser(1);
+        for live in self.tabs.drain(..).filter_map(|t| t.live) {
+            live.browser.host().unwrap().close_browser(1);
         }
     }
 
@@ -516,6 +646,10 @@ wrap_display_handler! {
 
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
             send(Ev::Progress(self.tab, progress));
+        }
+
+        fn on_media_access_change(&self, _browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
+            send(Ev::Capturing(self.tab, has_video_access == 1 || has_audio_access == 1));
         }
     }
 }
@@ -646,6 +780,82 @@ wrap_download_image_callback! {
             if w > 0 && h > 0 {
                 send(Ev::Favicon(self.tab, w as u32, h as u32, pixels));
             }
+        }
+    }
+}
+
+// --- Tab sleep. ---
+
+/// DevTools message ids of ours: far above the ones cdp.rs counts up from 1.
+const SHOT_ID: i32 = 1 << 30;
+const PLAYING_ID: i32 = SHOT_ID + 1;
+/// Audible media in the page (not in cross-origin frames: CEF has no
+/// "tab is audible" signal).
+const PLAYING_JS: &str =
+    "[...document.querySelectorAll('audio,video')].some(m => !m.paused && !m.muted && m.volume > 0)";
+
+fn sleep_after() -> Duration {
+    let minutes = std::env::var("KITE_TAB_SLEEP_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(20);
+    Duration::from_secs(minutes * 60)
+}
+
+/// Checks for idle tabs once a minute, from now on.
+pub fn start_sleep_timer() {
+    crate::engine::run_after(Duration::from_secs(60), || {
+        with(|t| t.sleep_idle());
+        start_sleep_timer();
+    });
+}
+
+fn devtools(browser: &Browser, id: i32, method: &str, params: serde_json::Value) {
+    let message = json!({"id": id, "method": method, "params": params}).to_string();
+    browser.host().unwrap().send_dev_tools_message(Some(message.as_bytes()));
+}
+
+/// The screenshot at half its size (a Retina capture is 4 bytes x 2560 x
+/// 1640: a quarter of that is plenty for a placeholder).
+fn decode_shot(jpeg: &[u8]) -> Option<zgx::image::ImageData> {
+    let image = image_create()?;
+    image.add_jpeg(1.0, Some(jpeg));
+    let (mut w, mut h) = (0, 0);
+    let bitmap = image.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::OPAQUE, Some(&mut w), Some(&mut h))?;
+    let mut full = vec![0u8; bitmap.size()];
+    bitmap.data(Some(&mut full), 0);
+    let (w, h) = (w as usize, h as usize);
+    let (hw, hh) = (w / 2, h / 2);
+    let mut half = vec![0u8; hw * hh * 4];
+    for y in 0..hh {
+        for x in 0..hw {
+            for c in 0..4 {
+                let at = |dx: usize, dy: usize| full[((2 * y + dy) * w + 2 * x + dx) * 4 + c] as u32;
+                half[(y * hw + x) * 4 + c] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+            }
+        }
+    }
+    zgx::image::ImageData::new(hw as u32, hh as u32, half).ok()
+}
+
+wrap_dev_tools_message_observer! {
+    struct TabDevTools {
+        tab: TabId,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
+            if message_id != SHOT_ID && message_id != PLAYING_ID {
+                return;
+            }
+            let result: serde_json::Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
+            if message_id == PLAYING_ID {
+                // No answer (a crashed page, say) counts as silent.
+                send(Ev::Playing(self.tab, success == 1 && result["result"]["value"] == true));
+                return;
+            }
+            let Some(data) = result["data"].as_str() else { return };
+            let Some(bytes) = base64_decode(Some(&CefString::from(data))) else { return };
+            let mut jpeg = vec![0u8; bytes.size()];
+            bytes.data(Some(&mut jpeg), 0);
+            send(Ev::Shot(self.tab, jpeg));
         }
     }
 }

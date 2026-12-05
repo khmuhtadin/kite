@@ -11,6 +11,8 @@
 --   `title`     the page's title, or its URL until it has one
 --   `favicon`   "host:fav<id>" (an image Rust registered with ScriptHost::image) or nil
 --   `progress`  0..1, the main frame's load progress (meaningful while `loading`)
+--   `sleeping`  true when the tab's page is closed to save memory (idle tabs sleep; selecting one wakes it)
+--   `screenshot` "host:shot<id>" (the page as last shown) while asleep or waking, else nil
 export type Tab = {
 	id: number,
 	title: string,
@@ -21,6 +23,8 @@ export type Tab = {
 	active: boolean,
 	can_back: boolean,
 	can_forward: boolean,
+	sleeping: boolean,
+	screenshot: string?,
 }
 
 -- ── Actions (Luau → Rust, `ui.invoke(name, arg)`) ───────────────────────────────────────────────────────────────

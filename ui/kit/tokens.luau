@@ -1,13 +1,14 @@
 --!strict
 -- Kite design tokens. Every color, radius, size, duration and ease the shell uses comes from here; components
--- never write a literal. Motion values follow PLAN.md §1.2.
+-- never write a literal. Kite's own look: a warm ember-black ground, one kite-orange accent, a serif display face,
+-- and dither as its texture (the kite tail on loads, the glow on the active tab).
 local T = {}
 
 -- Reduce motion (System Settings › Accessibility): durations halve, presses keep still.
 local reduced = ui.prefers.reduced_motion:peek()
 
 -- Colors are written in OKLCH (lightness 0..1, chroma, hue in degrees) and converted once to hex here, so the
--- palette stays perceptually even. A faint warm hue keeps the neutrals from reading blue-grey.
+-- palette stays perceptually even.
 local function channel(v: number): string
 	-- linear sRGB -> gamma-encoded byte
 	local c = if v <= 0.0031308 then 12.92 * v else 1.055 * v ^ (1 / 2.4) - 0.055
@@ -28,50 +29,60 @@ function T.oklch(L: number, C: number, h: number, alpha: number?): string
 	return hex
 end
 local ok = T.oklch
-local HUE = 70 -- warm stone
+-- Kite's ground: a warm near-black with a little ember in it (hue 50), never neutral grey. Its one accent is
+-- kite orange; red is kept for danger and Full Access, so the two never meet at the same hue.
+local HUE = 50
+local KITE = 52 -- the accent's hue
 
 T.color = {
-	window = ok(0.17, 0.004, HUE), -- the window and sidebar
-	page = ok(0.205, 0.004, HUE), -- behind a page before it paints (tabs.rs PAGE_BACKGROUND)
-	raised = ok(0.245, 0.005, HUE), -- hover fills
-	selected = ok(0.285, 0.006, HUE), -- the active tab, a pressed control
-	field = ok(0.215, 0.004, HUE), -- the omnibox
-	line = ok(0.30, 0.005, HUE),
-	text = ok(0.94, 0.003, HUE),
-	text_secondary = ok(0.74, 0.006, HUE),
-	text_muted = ok(0.56, 0.006, HUE),
-	inset = ok(0.145, 0.004, HUE), -- code, tool detail, wells
-	elevated = ok(0.225, 0.005, HUE), -- menus, popovers, dialogs, toasts
-	line_subtle = ok(0.255, 0.005, HUE),
-	line_strong = ok(0.38, 0.006, HUE),
-	text_faint = ok(0.44, 0.006, HUE),
-	accent = ok(0.72, 0.13, 265), -- focus, progress
-	on_accent = ok(0.18, 0.02, 265),
-	ink = ok(0.94, 0.003, HUE), -- the primary button's fill
-	on_ink = ok(0.17, 0.004, HUE),
-	scrim = ok(0.08, 0.004, HUE, 0.55),
-	selection = ok(0.72, 0.13, 265, 0.32),
+	window = ok(0.165, 0.011, HUE), -- the window and sidebar
+	page = ok(0.195, 0.011, HUE), -- behind a page before it paints (tabs.rs PAGE_BACKGROUND)
+	raised = ok(0.235, 0.013, HUE), -- hover fills
+	selected = ok(0.275, 0.016, HUE), -- the active tab, a pressed control
+	field = ok(0.205, 0.012, HUE), -- the omnibox, inputs
+	line = ok(0.31, 0.014, HUE),
+	text = ok(0.955, 0.012, 75), -- warm paper
+	text_secondary = ok(0.80, 0.016, 70),
+	text_muted = ok(0.645, 0.018, 65),
+	inset = ok(0.135, 0.009, HUE), -- code, tool detail, wells
+	elevated = ok(0.215, 0.013, HUE), -- menus, popovers, dialogs, toasts
+	card = ok(0.195, 0.012, HUE), -- grouped rows inside a dialog
+	line_subtle = ok(0.255, 0.013, HUE),
+	line_strong = ok(0.40, 0.016, HUE),
+	text_faint = ok(0.49, 0.016, 60),
+	accent = ok(0.745, 0.165, KITE), -- kite orange: focus, progress, the primary button, the active tab
+	accent_hover = ok(0.80, 0.15, KITE),
+	accent_text = ok(0.80, 0.14, KITE + 6), -- orange text on the dark ground
+	accent_wash = ok(0.745, 0.165, KITE, 0.13),
+	accent_line = ok(0.745, 0.165, KITE, 0.42),
+	on_accent = ok(0.20, 0.04, KITE),
+	ink = ok(0.955, 0.012, 75), -- a light fill (the user's bubble edge, knobs)
+	on_ink = ok(0.165, 0.011, HUE),
+	scrim = ok(0.07, 0.008, HUE, 0.62),
+	selection = ok(0.745, 0.165, KITE, 0.30),
 	clear = "#00000000",
-	-- Approval tints: pay and destructive shell are red, send is amber; the rest stay neutral.
-	danger = ok(0.68, 0.17, 25),
-	danger_wash = ok(0.68, 0.17, 25, 0.10),
-	danger_line = ok(0.68, 0.17, 25, 0.38),
-	danger_surface = ok(0.235, 0.022, 25), -- a red-tinted elevated card
-	warning = ok(0.80, 0.13, 75),
-	warning_wash = ok(0.80, 0.13, 75, 0.09),
-	warning_line = ok(0.80, 0.13, 75, 0.36),
-	warning_surface = ok(0.24, 0.022, 75),
+	-- Approval tints: pay and destructive shell are red, send is gold; the rest stay neutral. Full Access is red.
+	danger = ok(0.68, 0.19, 24),
+	danger_text = ok(0.76, 0.14, 24),
+	danger_wash = ok(0.68, 0.19, 24, 0.12),
+	danger_line = ok(0.68, 0.19, 24, 0.42),
+	danger_surface = ok(0.225, 0.035, 24), -- a red-tinted elevated card
+	warning = ok(0.84, 0.14, 92),
+	warning_wash = ok(0.84, 0.14, 92, 0.10),
+	warning_line = ok(0.84, 0.14, 92, 0.36),
+	warning_surface = ok(0.23, 0.03, 92),
 	-- Agent status (the orb): working, waiting, question, done, error.
-	working = ok(0.80, 0.02, HUE),
-	waiting = ok(0.82, 0.13, 85),
-	question = ok(0.72, 0.13, 250),
-	done = ok(0.76, 0.14, 150),
-	error = ok(0.66, 0.19, 25),
-	orb_ground = ok(0.24, 0.005, HUE),
-	orb_waiting = ok(0.30, 0.05, 85),
-	orb_question = ok(0.28, 0.05, 250),
+	working = ok(0.80, 0.12, KITE),
+	waiting = ok(0.86, 0.14, 92),
+	question = ok(0.74, 0.12, 240),
+	done = ok(0.78, 0.15, 150),
+	error = ok(0.68, 0.19, 24),
+	orb_ground = ok(0.245, 0.016, HUE),
+	orb_working = ok(0.27, 0.06, KITE),
+	orb_waiting = ok(0.30, 0.06, 92),
+	orb_question = ok(0.28, 0.05, 240),
 	orb_done = ok(0.28, 0.05, 150),
-	orb_error = ok(0.28, 0.06, 25),
+	orb_error = ok(0.28, 0.07, 24),
 }
 
 -- zgx's own widgets (markdown, toasts, menus, scrollbars, selection) style themselves from these, set on the root.
@@ -109,42 +120,46 @@ T.theme = {
 	["font.sans"] = "Geist",
 }
 
-T.font = { sans = "Geist", mono = "Menlo" }
+-- Geist for the interface, Iowan Old Style (a macOS system serif) for display: titles of dialogs and empty states.
+T.font = { sans = "Geist", display = "Iowan Old Style", mono = "Menlo" }
 T.type = {
-	title = { size = 15, weight = 600 },
-	body = { size = 13, weight = 400 },
-	label = { size = 12.5, weight = 500 },
-	small = { size = 11.5, weight = 400 },
-	mono = { size = 11.5, weight = 400 },
-	caps = { size = 10.5, weight = 500 }, -- section labels
+	display = { size = 28, weight = 500 }, -- empty states (the display face)
+	heading = { size = 21, weight = 500 }, -- a settings page, a dialog (the display face)
+	title = { size = 16, weight = 600 },
+	body = { size = 14, weight = 400 },
+	label = { size = 13.5, weight = 500 },
+	small = { size = 12.5, weight = 400 },
+	mono = { size = 12.5, weight = 400 },
+	caps = { size = 11, weight = 600 }, -- section labels, tracked
 }
 
-T.radius = { xs = 4, sm = 6, md = 8, lg = 10, card = 10, xl = 12, pill = 999 }
+T.radius = { xs = 4, sm = 7, md = 10, lg = 12, card = 14, xl = 16, pill = 999 }
 
--- Two elevations: raised (menus, popovers) and overlay (dialogs, toasts). Tooltips have none.
+-- Two elevations: raised (menus, popovers) and overlay (dialogs, toasts). Shadows are warm-black, not grey.
 T.shadow = {
-	raised = { { y = 12, blur = 28, color = "#00000066" }, { y = 2, blur = 6, color = "#00000040" } },
-	overlay = { { y = 18, blur = 48, color = "#00000080" }, { y = 2, blur = 8, color = "#0000004D" } },
-	card = { { y = 1, blur = 3, color = "#00000040" } },
+	raised = { { y = 14, blur = 32, color = "#0A050280" }, { y = 2, blur = 6, color = "#0A050259" } },
+	overlay = { { y = 24, blur = 64, color = "#0A050299" }, { y = 3, blur = 10, color = "#0A050266" } },
+	card = { { y = 1, blur = 2, color = "#0A050266" }, { y = 8, blur = 24, color = "#0A050240" } },
 }
 T.size = {
-	sidebar = 248,
-	titlebar = 40, -- the strip the traffic lights sit in
-	row = 32, -- a tab row
-	icon_button = 28,
+	sidebar = 264,
+	titlebar = 44, -- the strip the traffic lights sit in
+	row = 36, -- a tab row
+	icon_button = 30,
 	icon = 16,
-	field = 34,
-	gap = 8, -- the window's inner margin around the page card
-	menu_w = 240,
-	menu_row = 30,
-	tooltip = 24,
-	panel = 384, -- the agent panel's default width
-	panel_min = 320,
-	panel_max = 640,
-	button = 30,
-	button_sm = 26,
-	switch_w = 30,
-	switch_h = 18,
+	field = 38,
+	gap = 10, -- the window's inner margin around the page card
+	edge = 10, -- the left edge that peeks a hidden sidebar
+	menu_w = 280,
+	menu_row = 36,
+	tooltip = 26,
+	panel = 404, -- the agent panel's default width
+	panel_min = 340,
+	panel_max = 660,
+	button = 34,
+	button_sm = 28,
+	switch_w = 36,
+	switch_h = 21,
 }
 
 -- Motion: durations in ms and anime.js eases. Exits are always shorter than enters.
@@ -158,19 +173,20 @@ T.motion = {
 	tooltip_delay = 500,
 	overlay_enter = 120, -- menus, popovers and tooltips appearing
 	overlay_exit = 80,
-	press_scale = 0.94,
-	spring = { stiffness = 520, damping = 30 },
+	press_scale = 0.97,
+	sidebar = 260, -- the sidebar folding away or peeking in
+	spring = { stiffness = 420, damping = 32 },
 	ease = {
 		out = "cubicBezier(.2,0,0,1)",
 		enter = "cubicBezier(.16,1,.3,1)",
 		exit = "cubicBezier(.4,0,1,1)",
 		move = "cubicBezier(.65,0,.35,1)",
 	},
-	dither_fps = 12,
+	dither_fps = 15,
 	reduced = reduced,
 }
 if reduced then
-	for _, k in { "fast", "base", "medium", "exit", "slide", "press", "overlay_enter", "overlay_exit" } do
+	for _, k in { "fast", "base", "medium", "exit", "slide", "press", "overlay_enter", "overlay_exit", "sidebar" } do
 		(T.motion :: any)[k] = (T.motion :: any)[k] * 0.5
 	end
 	T.motion.press_scale = 1

@@ -30,7 +30,7 @@ local CATEGORIES: { [string]: { label: string, icon: string, tint: string? } } =
 local TINTS = {
 	danger = { ink = C.danger, wash = C.danger_wash, line = C.danger_line, surface = C.danger_surface },
 	warning = { ink = C.warning, wash = C.warning_wash, line = C.warning_line, surface = C.warning_surface },
-	none = { ink = C.text_secondary, wash = C.raised, line = C.line, surface = C.elevated },
+	none = { ink = C.accent_text, wash = C.accent_wash, line = C.line, surface = C.elevated },
 }
 
 local function answer(a: Approval, allow: boolean, remember: string?)
@@ -40,8 +40,9 @@ end
 local function keyHint(text: string, dark: boolean): any
 	return ui.text {
 		text,
-		text_size = 10.5,
-		color = if dark then C.on_ink else C.text_muted,
+		text_size = 11,
+		font = T.font.mono,
+		color = if dark then C.on_accent else C.text_muted,
 		opacity = 0.6,
 	}
 end
@@ -55,7 +56,7 @@ function Card.card(a: Approval): any
 		table.insert(rows, ui.row {
 			gap = 12,
 			items = "start",
-			ui.text { r.label, w = 64, shrink = 0, color = C.text_muted, text_size = T.type.small.size, mt = 1 },
+			ui.text { r.label, w = 68, shrink = 0, color = C.text_muted, text_size = T.type.small.size, mt = 1 },
 			ui.text {
 				r.value,
 				grow = 1,
@@ -63,7 +64,7 @@ function Card.card(a: Approval): any
 				wrap = true,
 				font = T.font.mono,
 				text_size = T.type.mono.size,
-				line_height = 17,
+				line_height = 19,
 				color = C.text,
 			},
 		})
@@ -71,9 +72,9 @@ function Card.card(a: Approval): any
 	return ui.column {
 		ref = ref,
 		mx = 12,
-		mb = 8,
-		p = 12,
-		gap = 12,
+		mb = 10,
+		p = 14,
+		gap = 14,
 		rounded = T.radius.xl,
 		bg = tint.surface,
 		border = 1,
@@ -101,30 +102,40 @@ function Card.card(a: Approval): any
 			gap = 10,
 			items = "center",
 			ui.div {
-				w = 26,
-				h = 26,
+				w = 34,
+				h = 34,
 				shrink = 0,
 				rounded = T.radius.md,
 				bg = tint.wash,
+				border = 1,
+				border_color = tint.line,
 				color = tint.ink,
 				items = "center",
 				justify = "center",
-				Icons.icon(cat.icon, 14),
+				Icons.icon(cat.icon, 16),
 			},
 			ui.column {
 				grow = 1,
-				gap = 1,
-				ui.text { a.headline, weight = 600, truncate = true },
-				ui.text { cat.label, text_size = T.type.small.size, color = if cat.tint then tint.ink else C.text_muted },
+				gap = 3,
+				ui.text {
+					string.upper(cat.label),
+					text_size = T.type.caps.size,
+					weight = T.type.caps.weight,
+					letter_spacing = 0.8,
+					color = tint.ink,
+				},
+				ui.text { a.headline, weight = 600, text_size = T.type.title.size - 0.5, truncate = true },
 			},
 		},
 		-- The exact values.
 		ui.column {
 			gap = 8,
-			px = 10,
-			py = 9,
+			px = 12,
+			py = 11,
 			rounded = T.radius.md,
 			bg = C.inset,
+			border = 1,
+			border_color = C.line_subtle,
 			selectable = true,
 			table.unpack(rows),
 		},
@@ -134,14 +145,14 @@ function Card.card(a: Approval): any
 			ui.row {
 				gap = 6,
 				B.button {
-					tone = "primary",
+					tone = if cat.tint == "danger" then "danger" else "primary",
 					grow = 1,
 					basis = 0,
 					on_click = function()
 						answer(a, true, nil)
 					end,
 					ui.text { "Allow once" },
-					keyHint("↵", true),
+					keyHint("↵", cat.tint ~= "danger"),
 				},
 				B.button {
 					tone = "secondary",

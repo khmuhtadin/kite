@@ -19,6 +19,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSView;
 use std::{
     any::Any,
+    cell::Cell,
     path::PathBuf,
     rc::Rc,
     sync::{atomic::Ordering, Arc},
@@ -210,6 +211,17 @@ fn actions(host: &ScriptHost) {
     });
     host.action("focus_page", |_| {
         tabs::with(|t| t.focus_page());
+    });
+    // `kite.sidebar`: whether the tab sidebar shows, kept in `sidebar.json`.
+    let path = data_dir().join("sidebar.json");
+    let shown = Cell::new(std::fs::read_to_string(&path).map_or(true, |s| s.trim() != "false"));
+    let sidebar = host.shared("kite.sidebar", Value::Bool(shown.get()));
+    host.action("toggle_sidebar", move |_| {
+        shown.set(!shown.get());
+        sidebar.set(Value::Bool(shown.get()));
+        if let Err(e) = std::fs::write(&path, if shown.get() { "true" } else { "false" }) {
+            eprintln!("kite: sidebar.json: {e}");
+        }
     });
 }
 

@@ -12,13 +12,14 @@ function Tip.card(label: string, keys: string?): any
 	return ui.row {
 		ref = ref,
 		h = T.size.tooltip,
-		px = 8,
+		px = 9,
 		gap = 8,
 		items = "center",
 		rounded = T.radius.sm,
 		bg = C.elevated,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
+		shadow = T.shadow.raised,
 		color = C.text,
 		text_size = T.type.small.size,
 		on_mount = function()
@@ -27,7 +28,7 @@ function Tip.card(label: string, keys: string?): any
 			end
 		end,
 		ui.text { label },
-		if keys then ui.text { keys, color = C.text_muted } else nil,
+		if keys then ui.text { keys, color = C.accent_text } else nil,
 	}
 end
 

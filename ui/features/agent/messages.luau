@@ -5,7 +5,9 @@ local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Orb = require("../../kit/orb")
+local Sh = require("../../kit/shaders")
 local H = require("../../host")
+local Names = require("./names")
 local contract = require("../../host/contract")
 type Message = contract.Message
 
@@ -21,16 +23,16 @@ local function toolIcon(name: string?): string
 	return TOOL_ICONS[string.lower(name or "")] or "globe"
 end
 
--- The block caret at the end of a reply while it streams, blinking (still under reduced motion).
+-- The caret at the end of a reply while it streams: a kite-orange block, blinking (still under reduced motion).
 local function caret(): any
 	local ref = ui.ref()
 	return ui.div {
 		ref = ref,
-		w = 7,
-		h = 14,
+		w = 8,
+		h = 16,
 		mt = -2,
-		rounded = 1.5,
-		bg = C.text_secondary,
+		rounded = 2,
+		bg = C.accent,
 		on_mount = function()
 			if not M.reduced then
 				anime.animate(ref, { opacity = { 1, 0.15 }, duration = 520, loop = true, alternate = true, ease = M.ease.move })
@@ -42,12 +44,14 @@ end
 local function userRow(id: number): any
 	return ui.row {
 		justify = "end",
-		pl = 36,
+		pl = 40,
 		ui.column {
 			bg = C.raised,
+			border = 1,
+			border_color = C.line_subtle,
 			rounded = T.radius.lg,
-			px = 12,
-			py = 8,
+			px = 14,
+			py = 10,
 			shrink = 1,
 			selectable = true,
 			ui.text {
@@ -57,7 +61,7 @@ local function userRow(id: number): any
 				end,
 				wrap = true,
 				color = C.text,
-				line_height = 19,
+				line_height = 21,
 			},
 		},
 	}
@@ -75,9 +79,9 @@ local function assistantRow(id: number): any
 				local m = H.message(id)
 				return if m then m.text else ""
 			end,
-			gap = 10,
+			gap = 12,
 			text_size = T.type.body.size,
-			line_height = 21,
+			line_height = 22,
 			color = C.text,
 			breaks = false,
 		},
@@ -101,10 +105,10 @@ local function toolRow(id: number): any
 		gap = 4,
 		B.pressable {
 			press_scale = 1,
-			h = 28,
-			px = 8,
-			mx = -8,
-			gap = 8,
+			h = 34,
+			px = 6,
+			mx = -6,
+			gap = 10,
 			rounded = T.radius.md,
 			color = C.text_muted,
 			hover = { bg = C.raised, color = C.text_secondary },
@@ -116,7 +120,19 @@ local function toolRow(id: number): any
 			on_click = function()
 				open:set(not open:peek())
 			end,
-			ui.div { color = C.text_muted, Icons.icon(toolIcon(if msg() then (msg() :: Message).tool else nil), 14) },
+			ui.div {
+				w = 24,
+				h = 24,
+				shrink = 0,
+				rounded = T.radius.sm,
+				items = "center",
+				justify = "center",
+				bg = C.inset,
+				border = 1,
+				border_color = C.line_subtle,
+				color = C.accent_text,
+				Icons.icon(toolIcon(if msg() then (msg() :: Message).tool else nil), 13),
+			},
 			ui.text {
 				function()
 					local m = msg()
@@ -147,6 +163,7 @@ local function toolRow(id: number): any
 				rounded = T.radius.md,
 				border = 1,
 				border_color = C.line_subtle,
+				ml = 34,
 				px = 12,
 				py = 10,
 				selectable = true,
@@ -161,7 +178,7 @@ local function toolRow(id: number): any
 					wrap = true,
 					font = T.font.mono,
 					text_size = T.type.mono.size,
-					line_height = 18,
+					line_height = 19,
 					color = C.text_secondary,
 				},
 			}
@@ -172,14 +189,14 @@ end
 local function errorRow(id: number): any
 	return ui.row {
 		gap = 10,
-		px = 12,
-		py = 10,
+		px = 14,
+		py = 12,
 		items = "start",
 		rounded = T.radius.lg,
-		bg = C.danger_wash,
+		bg = C.danger_surface,
 		border = 1,
 		border_color = C.danger_line,
-		color = C.danger,
+		color = C.danger_text,
 		role = "alert",
 		ui.div { mt = 1, Icons.icon("warning", 15) },
 		ui.text {
@@ -189,7 +206,7 @@ local function errorRow(id: number): any
 			end,
 			grow = 1,
 			wrap = true,
-			line_height = 19,
+			line_height = 21,
 			selectable = true,
 		},
 	}
@@ -208,37 +225,83 @@ local function row(id: number): any
 	return assistantRow(id)
 end
 
--- Nothing said yet: the orb, the agent's name and what it can do.
+-- Nothing said yet: Kite's mark in a dithered halo, the agent's name in the display face, what it can do, and a few
+-- starting points that send at once.
+local STARTERS = {
+	{ icon = "file", text = "Summarize the page I have open" },
+	{ icon = "search", text = "Compare prices for this across three sites" },
+	{ icon = "folder", text = "Tidy up the project folder and tell me what changed" },
+}
+
+local function starter(s: { icon: string, text: string }): any
+	return B.pressable {
+		press_scale = 0.98,
+		h = 40,
+		px = 12,
+		gap = 10,
+		w_full = true,
+		rounded = T.radius.md,
+		bg = C.card,
+		border = 1,
+		border_color = C.line_subtle,
+		color = C.text_secondary,
+		hover = { bg = C.raised, color = C.text, border_color = C.line },
+		role = "button",
+		label = s.text,
+		on_click = function()
+			H.act("send_message", s.text)
+		end,
+		ui.div { color = C.accent_text, Icons.icon(s.icon, 15) },
+		ui.text { s.text, grow = 1, truncate = true, text_size = T.type.label.size },
+		ui.div { color = C.text_faint, Icons.icon("arrow_up", 13) },
+	}
+end
+
 local function empty(): any
+	local starters = {}
+	for _, s in STARTERS do
+		table.insert(starters, starter(s))
+	end
 	return ui.column {
 		grow = 1,
 		items = "center",
 		justify = "center",
-		gap = 14,
-		px = 32,
-		pb = 40,
-		Orb { status = H.status, size = 44 },
+		gap = 22,
+		px = 28,
+		pb = 24,
+		ui.div {
+			w = 120,
+			h = 120,
+			items = "center",
+			justify = "center",
+			relative = true,
+			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 120, h = 120, rounded = 60 }, Sh.recipe.halo, C.accent, 0.5)),
+			Orb { status = H.status, size = 52 },
+		},
 		ui.column {
 			items = "center",
-			gap = 6,
+			gap = 8,
 			ui.text {
 				function()
 					local chat = H.chat:get()
-					local a = H.agent(if chat then chat.agent else nil)
-					return "Ask " .. (if a then a.name else "an agent")
+					return "What should " .. Names.name(H.agent(if chat then chat.agent else nil)) .. " do?"
 				end,
-				text_size = T.type.title.size,
-				weight = T.type.title.weight,
+				font = T.font.display,
+				text_size = T.type.display.size,
+				weight = T.type.display.weight,
+				align = "center",
+				wrap = true,
 			},
 			ui.text {
-				"It can read and edit files in the project folder, run commands, and use your tabs. Anything risky asks you first.",
+				"It reads and edits files in the project folder, runs commands and uses your tabs. Anything risky asks first.",
 				wrap = true,
 				align = "center",
 				color = C.text_muted,
-				line_height = 18,
-				max_w = 280,
+				line_height = 21,
+				max_w = 300,
 			},
 		},
+		ui.column { gap = 6, w_full = true, max_w = 340, table.unpack(starters) },
 	}
 end
 
@@ -257,10 +320,10 @@ local function transcript(): any
 					key = function(id: number)
 						return id
 					end,
-					gap = 14,
-					px = 16,
-					pt = 8,
-					pb = 16,
+					gap = 16,
+					px = 18,
+					pt = 10,
+					pb = 18,
 					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 				}),
 			}

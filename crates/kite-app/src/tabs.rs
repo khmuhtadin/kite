@@ -32,7 +32,7 @@ pub type TabId = u64;
 pub const NEW_TAB_URL: &str = "https://www.google.com/";
 const SEARCH_URL: &str = "https://www.google.com/search?q=";
 /// The page background before content paints (matches tokens.luau `bg.page`).
-const PAGE_BACKGROUND: u32 = 0xFF_18_17_15;
+const PAGE_BACKGROUND: u32 = 0xFF_19_14_11;
 
 pub static CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 /// Browsers created and not yet destroyed (quit waits for zero).
@@ -737,6 +737,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0x52 => Some("reload"),        // R
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
+        0x53 => Some("toggle_sidebar"), // S
         _ => None,
     }
 }

@@ -15,7 +15,7 @@ function Menu.panel(props: { [string]: any }): { [string]: any }
 	props.bg = props.bg or C.elevated
 	props.rounded = props.rounded or T.radius.lg
 	props.border = props.border or 1
-	props.border_color = props.border_color or C.line_subtle
+	props.border_color = props.border_color or C.line
 	props.shadow = props.shadow or T.shadow.raised
 	props.color = props.color or C.text
 	props.text_size = props.text_size or T.type.body.size
@@ -33,7 +33,7 @@ end
 
 function Menu.menu(props: { [string]: any }): any
 	props.w = props.w or T.size.menu_w
-	props.p = props.p or 4
+	props.p = props.p or 6
 	props.gap = props.gap or 0
 	return ui.menu(Menu.panel(props))
 end
@@ -55,20 +55,20 @@ function Menu.item(props: {
 		on_click = props.on_click,
 		disabled = props.disabled,
 		h = T.size.menu_row,
-		px = 8,
-		gap = 9,
+		px = 10,
+		gap = 10,
 		items = "center",
 		rounded = T.radius.sm,
 		color = if props.danger then C.danger else C.text,
 		hover = { bg = C.selected },
 		focus = { bg = C.selected },
-		if lead then ui.div { w = 16, items = "center", justify = "center", color = C.text_secondary, lead } else nil,
+		if lead then ui.div { min_w = 16, items = "center", justify = "center", color = C.text_secondary, lead } else nil,
 		ui.text { props.label, grow = 1, truncate = true },
 		if props.detail then ui.text { props.detail, color = C.text_muted, text_size = T.type.small.size, truncate = true } else nil,
 		if props.shortcut then ui.text { props.shortcut, color = C.text_muted, text_size = T.type.small.size } else nil,
 		if props.checked ~= nil then ui.div {
 			w = 16,
-			color = C.text_secondary,
+			color = C.accent_text,
 			opacity = props.checked,
 			Icons.icon("check", 14),
 		} else nil,
@@ -76,18 +76,19 @@ function Menu.item(props: {
 end
 
 function Menu.separator(): any
-	return ui.div { h = 1, mx = 4, my = 4, bg = C.line_subtle }
+	return ui.div { h = 1, mx = 6, my = 5, bg = C.line_subtle }
 end
 
 function Menu.header(text: string): any
 	return ui.text {
 		text,
-		px = 8,
-		pt = 6,
-		pb = 4,
+		px = 10,
+		pt = 8,
+		pb = 6,
 		color = C.text_muted,
 		text_size = T.type.caps.size,
 		weight = T.type.caps.weight,
+		letter_spacing = 0.8,
 	}
 end
 

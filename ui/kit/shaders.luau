@@ -1,10 +1,11 @@
 --!strict
 -- Dither fills: an 8x8 Bayer threshold over a density field (a ramp, a radial glow, a lit sphere, a sweeping band),
--- broken up by value noise. Each repaints at most `T.motion.dither_fps` (12) times a second, and only while its node
+-- broken up by value noise. Each repaints at most `T.motion.dither_fps` (15) times a second, and only while its node
 -- has `shader_clock = true` and shows; under reduced motion the engine holds its clock at 0, so every fill is still.
+-- Dither is Kite's texture: the kite tail behind the load bar, the glow on the active tab, the orb, skeletons.
 --
 --   S.fill(props, recipe, ink)   sets `bg_shader` and `shader_params` on a node's props
---   S.recipe.orb / working / loading / skeleton
+--   S.recipe.orb / working / loading / skeleton / tail / glow
 local T = require("./tokens")
 
 local SOURCE = [=[
@@ -124,6 +125,12 @@ S.recipe = {
 	working = { mode = 1, from = 0.9, to = 0.05, curve = 1.6, noise = 0.3, scale = 3, speed = 0.8, live = true } :: Recipe,
 	loading = { mode = 3, cell = 1.5, from = 0.04, to = 0.55, noise = 0.25, scale = 3, speed = 0.8, live = true } :: Recipe,
 	skeleton = { mode = 0, cell = 1, angle = 90, from = 0.32, to = 0.12, curve = 0.8, noise = 0.3, scale = 3, seed = 7, speed = 0.5, live = true } :: Recipe,
+	-- The kite tail: dots thin out behind the load bar's head, flickering as it flies.
+	tail = { mode = 0, cell = 1, angle = 90, from = 0, to = 1, curve = 1.7, noise = 0.35, scale = 6, speed = 1.2, live = true } :: Recipe,
+	-- The active tab's glow: lit at its left edge, fading out across the row. Still.
+	glow = { mode = 0, cell = 1, angle = 90, from = 0.7, to = 0, curve = 0.9, noise = 0.18, scale = 5, seed = 3 } :: Recipe,
+	-- A wide soft halo (behind the empty state's mark).
+	halo = { mode = 1, cell = 1.5, from = 0.55, to = 0, curve = 0.8, noise = 0.25, scale = 3, speed = 0.4, radius = 0.5, live = true } :: Recipe,
 }
 
 -- "#rrggbb" or "#rrggbbaa" as a shader colour.

@@ -1,6 +1,6 @@
 --!strict
 -- The agent's status orb: a dithered sphere, one look per state.
---   idle (unlit grey), working (a breathing glow, live), waiting (gold: an approval is pending), question (blue),
+--   idle (unlit ember), working (a breathing kite-orange glow, live), waiting (gold: an approval is pending), question (blue),
 --   done (green), error (red).
 --   Orb { status = "working", size = 16 }   -- status may be a state or a function; a change crossfades
 local T = require("./tokens")
@@ -9,8 +9,8 @@ local S = require("./shaders")
 local C, M = T.color, T.motion
 
 local LOOKS: { [string]: { ground: string, ink: string, recipe: S.Recipe } } = {
-	idle = { ground = C.orb_ground, ink = C.text_muted, recipe = S.recipe.orb },
-	working = { ground = C.orb_ground, ink = C.text, recipe = S.recipe.working },
+	idle = { ground = C.orb_ground, ink = C.text_secondary, recipe = S.recipe.orb },
+	working = { ground = C.orb_working, ink = C.accent_hover, recipe = S.recipe.working },
 	waiting = { ground = C.orb_waiting, ink = C.waiting, recipe = S.recipe.orb_live },
 	question = { ground = C.orb_question, ink = C.question, recipe = S.recipe.orb },
 	done = { ground = C.orb_done, ink = C.done, recipe = S.recipe.orb },

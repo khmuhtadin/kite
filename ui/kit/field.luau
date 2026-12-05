@@ -1,17 +1,17 @@
 --!strict
--- A labelled one-line field: { label, value = state, placeholder?, secure?, mono? }.
+-- A labelled one-line field: { label, value = state, placeholder?, hint?, secure?, mono? }.
 local T = require("./tokens")
 
 local C, S, M = T.color, T.size, T.motion
 
-return ui.component(function(props: { label: string, value: any, placeholder: string?, secure: boolean?, mono: boolean?, grow: number? }): any
+return ui.component(function(props: { label: string, value: any, placeholder: string?, hint: string?, secure: boolean?, mono: boolean?, grow: number? }): any
 	local focused = ui.use_state(false)
 	return ui.column {
-		gap = 6,
+		gap = 7,
 		grow = props.grow,
 		basis = if props.grow then 0 else nil,
 		min_w = 0,
-		ui.text { props.label, color = C.text_secondary, text_size = T.type.small.size, weight = T.type.label.weight },
+		ui.text { props.label, color = C.text_secondary, text_size = T.type.label.size, weight = T.type.label.weight },
 		ui.input {
 			label = props.label,
 			value = props.value,
@@ -19,12 +19,12 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 			placeholder_color = C.text_faint,
 			secure = props.secure,
 			w_full = true,
-			h = S.field - 2,
-			px = 10,
+			h = S.field,
+			px = 12,
 			rounded = T.radius.md,
-			bg = C.field,
+			bg = C.inset,
 			border = 1,
-			border_color = ui.tween(focused, { from = C.line_subtle, to = C.accent, duration = M.base, ease = M.ease.out }),
+			border_color = ui.tween(focused, { from = C.line, to = C.accent, duration = M.base, ease = M.ease.out }),
 			color = C.text,
 			caret_color = C.accent,
 			font = if props.mono then T.font.mono else nil,
@@ -37,5 +37,6 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 				focused:set(false)
 			end,
 		},
+		if props.hint then ui.text { props.hint, color = C.text_muted, text_size = T.type.small.size, wrap = true } else nil,
 	}
 end)

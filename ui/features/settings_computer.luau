@@ -11,7 +11,7 @@ local K = require("./settings_kit")
 local C = T.color
 local S = {}
 
-local NEVER = "Kite itself; Terminal, iTerm, Warp, Ghostty and other terminals; Script Editor, Automator and Shortcuts; "
+local NEVER = "Kite itself; Terminal, iTerm, Warp, Ghostty and other terminals; Script Editor, Automator, Shortcuts, Raycast and Alfred; code editors with a terminal (VS Code, Cursor, Zed, Xcode, JetBrains); "
 	.. "Keychain Access; System Settings and macOS password prompts; Passwords, 1Password, Bitwarden and other password managers."
 
 local function permission(key: string, title: string, note: string): any

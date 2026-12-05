@@ -30,6 +30,12 @@ struct Active {
 static ACTIVE: Mutex<Vec<Active>> = Mutex::new(Vec::new());
 /// Bumped by Stop: an action in flight checks it between key events.
 static GEN: AtomicU64 = AtomicU64::new(0);
+/// Stops of each chat (Take over): only that chat's actions give up.
+static STOPS: LazyLock<Mutex<HashMap<i64, u64>>> = LazyLock::new(Default::default);
+
+fn stops(chat: i64) -> u64 {
+    STOPS.lock().unwrap().get(&chat).copied().unwrap_or(0)
+}
 /// The elements of each app's last snapshot (by pid), ref `c<n>` = index n-1.
 static REFS: LazyLock<Mutex<HashMap<i32, Vec<mac::El>>>> = LazyLock::new(Default::default);
 static WATCHING: AtomicBool = AtomicBool::new(false);
@@ -128,7 +134,12 @@ fn invoke(name: &str, arg: &zgx_script::Value) {
 
 /// Stop the agents controlling apps (`chat`, or all of them): their turns end and actions in flight give up.
 pub fn stop(chat: Option<i64>) {
-    GEN.fetch_add(1, Ordering::SeqCst);
+    match chat {
+        Some(c) => *STOPS.lock().unwrap().entry(c).or_default() += 1,
+        None => {
+            GEN.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     let chats: Vec<i64> = {
         let mut active = ACTIVE.lock().unwrap();
         let chats = active.iter().map(|a| a.chat).filter(|c| chat.is_none_or(|x| x == *c)).collect();
@@ -181,11 +192,11 @@ fn install_monitors() {
         let Some(event) = (unsafe { event.as_ref() }) else { return };
         let code: u16 = unsafe { msg_send![event, keyCode] };
         let now = mac::now_ms();
-        // Kite's own Escapes (computer_key) are not the user's.
-        if code != 53 || ACTIVE.lock().unwrap().is_empty() || now - mac::LAST_KEY.load(Ordering::Relaxed) < 1000 {
+        // Kite's own key events go to the app's process (CGEventPostToPid), not through these monitors.
+        if code != 53 || ACTIVE.lock().unwrap().is_empty() {
             return;
         }
-        if now - LAST_ESC.swap(now, Ordering::Relaxed) < 700 {
+        if now.saturating_sub(LAST_ESC.swap(now, Ordering::Relaxed)) < 700 {
             main_thread::run(|| stop(None));
         }
     }
@@ -240,6 +251,8 @@ fn refresh_picture(chat: i64, pid: i32) {
 }
 
 fn denied(app: &str, bundle_id: &str, pid: i32) -> anyhow::Result<()> {
+    // Rules and the denylist go by bundle id: an app without one can't be told apart.
+    anyhow::ensure!(!bundle_id.trim().is_empty(), "{app} has no bundle id; Kite only lets agents control regular apps");
     if pid == std::process::id() as i32 || kite_perm::computer::denied(bundle_id, app, &approvals::computer_deny()) {
         anyhow::bail!("Kite never lets agents control {app}. Ask the user to do this step.");
     }
@@ -334,7 +347,7 @@ impl cu::Computer for KiteComputer {
                         (app, bundle)
                     }
                 };
-                return Ok(Target { app, bundle_id: bundle, label: String::new(), preview: None });
+                return Ok(Target { app, bundle_id: bundle, label: String::new(), pid: 0, preview: None });
             }
             let a = find(str_arg(args, "app")?)?;
             let (label, around) = match (args["ref"].as_str(), tool) {
@@ -356,23 +369,35 @@ impl cu::Computer for KiteComputer {
                 (_, "computer_key") => (args["keys"].as_str().unwrap_or("").to_string(), None),
                 _ => (String::new(), None),
             };
-            Ok(Target { app: a.name, bundle_id: a.bundle_id, preview: preview(a.pid, around), label })
+            Ok(Target { app: a.name, bundle_id: a.bundle_id, pid: a.pid, preview: preview(a.pid, around), label })
         })
     }
 
     fn run(&self, chat: i64, tool: &str, args: &Json) -> anyhow::Result<Output> {
         objc2::rc::autoreleasepool(|_| {
-            // Stopped while the card waited (Stop ends the turn) or since.
+            // Read before the status: a Stop from here on is seen by `go_on`.
+            let (gen, chat_gen) = (GEN.load(Ordering::SeqCst), stops(chat));
+            let go_on = move || GEN.load(Ordering::SeqCst) == gen && stops(chat) == chat_gen;
+            // Turned off, or stopped while the card waited (Stop ends the turn).
+            cu::Computer::ready(self)?;
             anyhow::ensure!(agent_runner::status_of(chat) != "idle", "stopped by the user");
-            let gen = GEN.load(Ordering::SeqCst);
-            let go_on = move || GEN.load(Ordering::SeqCst) == gen;
-            // The app the user approved: by the bundle id on the card.
+            // The app the user approved: the process and bundle id on the card.
             let bundle = str_arg(args, "bundle_id")?;
             if tool == "computer_open_app" {
-                return open_app(chat, bundle);
+                return open_app(chat, bundle, &go_on);
             }
-            let a = find(bundle)?;
+            let pid = args["pid"].as_i64().unwrap_or(0) as i32;
+            let a = mac::running_apps()
+                .into_iter()
+                .find(|a| a.pid == pid && a.bundle_id == bundle)
+                .ok_or_else(|| anyhow::anyhow!("the app on the card is no longer running"))?;
+            denied(&a.name, &a.bundle_id, a.pid)?;
             let label = args["label"].as_str().unwrap_or("");
+            // A snapshot since the card may have moved the ref to another element.
+            if let (Some(r), true) = (args["ref"].as_str(), matches!(tool, "computer_press" | "computer_type" | "computer_scroll")) {
+                anyhow::ensure!(element(a.pid, r)?.name() == label, "{r} is no longer {label:?}; take a new snapshot");
+            }
+            anyhow::ensure!(go_on(), "stopped by the user");
             acting(chat, &a, format!("{} {}", tool.trim_start_matches("computer_"), label).trim().to_string());
             let out = run_tool(&a, tool, args, &go_on);
             if tool != "computer_screenshot" {
@@ -383,13 +408,15 @@ impl cu::Computer for KiteComputer {
     }
 }
 
-fn open_app(chat: i64, bundle: &str) -> anyhow::Result<Output> {
+fn open_app(chat: i64, bundle: &str, go_on: &dyn Fn() -> bool) -> anyhow::Result<Output> {
+    denied(bundle, bundle, -1)?;
     let running = |b: &str| mac::running_apps().into_iter().find(|a| a.bundle_id.eq_ignore_ascii_case(b));
     if running(bundle).is_none() {
         let ok = std::process::Command::new("open").args(["-b", bundle]).status().is_ok_and(|s| s.success());
         anyhow::ensure!(ok, "could not open {bundle}");
     }
     for _ in 0..40 {
+        anyhow::ensure!(go_on(), "stopped by the user");
         if let Some(a) = running(bundle) {
             denied(&a.name, &a.bundle_id, a.pid)?;
             acting(chat, &a, "open_app".into());

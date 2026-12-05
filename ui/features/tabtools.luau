@@ -1010,8 +1010,11 @@ function Tabtools.favicon(id: number, size: number): any
 	end)
 end
 
--- A site's monogram: the first letter of its name on a colour of its own (a globe for no site).
+-- A site's monogram: the first letter of its name on a colour of its own (a globe for no site, a plus for a new tab).
 function Tabtools.monogram(url: string, size: number): any
+	if url == "about:blank" then
+		return ui.div { color = C.text_muted, Icons.icon("plus", size - 1) }
+	end
 	local name = string.gsub(host(url), "^[%w-]+%.(%w+%.%w+)$", "%1")
 	if name == "" or not string.match(name, "^%w") then
 		return ui.div { color = C.text_muted, Icons.icon("globe", size - 1) }

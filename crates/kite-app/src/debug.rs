@@ -16,6 +16,7 @@
 //!   pagekey <char>        ⌘<char> as typed with the page focused (an NSEvent)
 //!   key <char>            ⌘<char> as typed wherever the focus is (Kite's own fields too)
 //!   type <text>           plain keys typed wherever the focus is
+//!   press <keys>          one key with modifiers wherever the focus is: "enter", "esc", "tab", "cmd+shift+a", "opt+1"
 //!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
@@ -134,6 +135,7 @@ fn run(host: &ScriptHost, line: &str) {
             }
         }
         "key" => cmd_key(arg.chars().next().unwrap_or('a')),
+        "press" => press(arg),
         "type" => {
             for c in arg.chars() {
                 key_event(c, objc2_app_kit::NSEventModifierFlags::empty(), 0);
@@ -256,12 +258,42 @@ fn click(x: f64, y: f64) {
     }
 }
 
+fn press(keys: &str) {
+    use objc2_app_kit::NSEventModifierFlags as M;
+    let mut flags = M::empty();
+    let mut key = "";
+    for part in keys.split('+') {
+        match part {
+            "cmd" => flags |= M::Command,
+            "shift" => flags |= M::Shift,
+            "opt" | "alt" => flags |= M::Option,
+            "ctrl" => flags |= M::Control,
+            k => key = k,
+        }
+    }
+    let (c, code) = match key {
+        "enter" => ('\r', 36),
+        "esc" => ('\u{1b}', 53),
+        "tab" => ('\t', 48),
+        k => {
+            let c = k.chars().next().unwrap_or('a');
+            // US layout key codes.
+            let code = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.".find(c).unwrap_or(0) as u16;
+            (c, code)
+        }
+    };
+    key_event(c, flags, code);
+}
+
 fn key_event(key: char, flags: objc2_app_kit::NSEventModifierFlags, code: u16) {
     use objc2_app_kit::{NSEvent, NSEventType};
     use objc2_foundation::{NSPoint, NSString};
     let mtm = objc2::MainThreadMarker::new().unwrap();
     let app = objc2_app_kit::NSApp(mtm);
-    let Some(window) = app.keyWindow().or_else(|| app.windows().iter().find(|w| w.isVisible())) else { return };
+    let Some(window) = app.keyWindow().or_else(|| main_window(mtm)) else { return };
+    // Kite may be in the background (the driver never brings it forward): its window is made key so the
+    // responder chain and the menu bar's key equivalents (the Edit menu) behave as when it is in front.
+    window.makeKeyWindow();
     let text = NSString::from_str(&key.to_string());
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
@@ -276,10 +308,46 @@ fn key_event(key: char, flags: objc2_app_kit::NSEventModifierFlags, code: u16) {
             false,
             code,
         );
-        if let Some(event) = event {
-            app.sendEvent(&event);
+        let Some(event) = event else { continue };
+        // A ⌘ key goes to the menu bar first, as AppKit does for the app in front: an item with that key
+        // equivalent sends its action to the window's first responder (Kite in the background has no key window,
+        // so this is done by hand).
+        let menu = flags.contains(objc2_app_kit::NSEventModifierFlags::Command) && kind == NSEventType::KeyDown;
+        if menu && menu_key(&app, &window, key, flags) {
+            continue;
         }
+        app.sendEvent(&event);
     }
+}
+
+/// The menu item for ⌘`key` (with `flags`), its action sent to `window`'s first responder; false when none.
+fn menu_key(app: &objc2_app_kit::NSApplication, window: &objc2_app_kit::NSWindow, key: char, flags: objc2_app_kit::NSEventModifierFlags) -> bool {
+    use objc2_app_kit::{NSEventModifierFlags as M, NSMenu};
+    use objc2_foundation::NSObjectProtocol;
+    fn find(menu: &NSMenu, key: &str, flags: M) -> Option<objc2::rc::Retained<objc2_app_kit::NSMenuItem>> {
+        for item in menu.itemArray().iter() {
+            let mask = item.keyEquivalentModifierMask() & (M::Command | M::Shift | M::Option | M::Control);
+            if item.keyEquivalent().to_string().to_lowercase() == key && mask == flags & (M::Command | M::Shift | M::Option | M::Control) {
+                return Some(item);
+            }
+            if let Some(sub) = item.submenu().and_then(|m| find(&m, key, flags)) {
+                return Some(sub);
+            }
+        }
+        None
+    }
+    let Some(item) = app.mainMenu().and_then(|m| find(&m, &key.to_string(), flags)) else { return false };
+    let Some(action) = item.action() else { return false };
+    // Who would take it: the first in the responder chain that answers the action; nobody: the key goes on as
+    // a key event (zgx's own fields take ⌘A, ⌘C, ... that way).
+    let mut responder = window.firstResponder();
+    while let Some(r) = responder.as_ref().filter(|r| !r.respondsToSelector(action)) {
+        responder = unsafe { r.nextResponder() };
+    }
+    let Some(target) = item.target().or_else(|| responder.map(|r| r.into_super().into_super())) else { return false };
+    eprintln!("kite debug: menu {:?} ⌘{key}", item.title().to_string());
+    let target: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = Some(target);
+    unsafe { app.sendAction_to_from(action, target.as_deref(), Some(&item)) }
 }
 
 fn describe(view: &objc2_app_kit::NSView, depth: usize, out: &mut String) {
@@ -317,7 +385,7 @@ type CFTypeRef = *const c_void;
 #[allow(clashing_extern_declarations)]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGWindowListCreateImage(bounds: CGRect, option: u32, window: u32, image_option: u32) -> CFTypeRef;
+    fn CGWindowListCreateImageFromArray(bounds: CGRect, windows: CFTypeRef, image_option: u32) -> CFTypeRef;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayIsAsleep(display: u32) -> u32;
 }
@@ -332,6 +400,7 @@ unsafe extern "C" {
     fn CFURLCreateFromFileSystemRepresentation(alloc: CFTypeRef, path: *const u8, len: isize, dir: bool) -> CFTypeRef;
     fn CFStringCreateWithCString(alloc: CFTypeRef, s: *const u8, encoding: u32) -> CFTypeRef;
     fn CFRelease(value: CFTypeRef);
+    fn CFArrayCreate(alloc: CFTypeRef, values: *const CFTypeRef, count: isize, callbacks: CFTypeRef) -> CFTypeRef;
 }
 
 fn snapshot(path: &str) {
@@ -340,14 +409,21 @@ fn snapshot(path: &str) {
         eprintln!("kite debug: no window to snap");
         return;
     };
-    let number = window.windowNumber() as u32;
-    // The window and what is above it in its frame (Kite's popups and menus are windows of their own); CG's
-    // global coordinates start at the top left of the main screen.
+    // Kite's windows only, front to back (its popups and menus are windows of their own), over the main window's
+    // frame; CG's global coordinates start at the top left of the main screen.
     let f = window.frame();
     let screen_h = objc2_app_kit::NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
     let rect = CGRect { x: f.origin.x, y: screen_h - f.origin.y - f.size.height, w: f.size.width, h: f.size.height };
+    let ids: Vec<CFTypeRef> = objc2_app_kit::NSApp(mtm)
+        .orderedWindows()
+        .iter()
+        .filter(|w| w.isVisible())
+        .map(|w| w.windowNumber() as usize as CFTypeRef)
+        .collect();
     unsafe {
-        let image = CGWindowListCreateImage(rect, (1 << 1) | (1 << 3), number, 1 << 0);
+        let list = CFArrayCreate(std::ptr::null(), ids.as_ptr(), ids.len() as isize, std::ptr::null());
+        let image = CGWindowListCreateImageFromArray(rect, list, 1 << 0);
+        CFRelease(list);
         if image.is_null() {
             eprintln!("kite debug: window capture failed");
             return;

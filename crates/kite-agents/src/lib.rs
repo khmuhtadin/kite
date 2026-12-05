@@ -12,11 +12,13 @@ mod claude;
 mod codex;
 mod detect;
 mod mcp;
+mod oneshot;
 mod openai;
 mod proc;
 
 pub use codex::models as codex_models;
 pub use detect::detect;
+pub use oneshot::one_shot;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentKind {

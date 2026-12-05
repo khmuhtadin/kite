@@ -12,6 +12,8 @@ mod main_thread;
 mod mcp_host;
 mod providers;
 mod store_glue;
+mod tab_actions;
+mod tab_model;
 mod tabs;
 
 use cef::{args::Args, *};
@@ -110,6 +112,7 @@ fn main() {
 
             actions(&host);
             agent_runner::install(&host);
+            tab_actions::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

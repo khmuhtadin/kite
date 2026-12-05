@@ -8,6 +8,7 @@ local Panel = require("./features/agent")
 local Settings = require("./features/settings")
 local Toast = require("./kit/toast")
 local Sh = require("./kit/shaders")
+local Tabtools = require("./features/tabtools")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -32,6 +33,7 @@ function Shell.commands()
 		H.act("forward")
 	end }
 	Panel.commands()
+	Tabtools.commands()
 end
 
 -- The load bar along the card's top edge: its width eases to the progress, and it fades once loaded.
@@ -114,6 +116,7 @@ function Shell.page(): any
 		shadow = T.shadow.card,
 		progressBar(),
 		ui.host_view { name = "web", grow = 1 },
+		Tabtools.overlay(),
 		if H.live then nil else standIn(),
 	}
 end

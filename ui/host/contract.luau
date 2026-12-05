@@ -115,9 +115,84 @@ export type Suggestion = { title: string, url: string, kind: string } -- kind: "
 -- Actions: set_permission_mode arg: "guard" | "full";  toggle_sidebar no arg.
 -- Commands: toggle_sidebar (⌘S)
 
+-- ── Spaces, pins, folders, archive, split, peek, switcher, tidy (feat/tabs) ─────────────────────────────────────
+-- More `kite.tabs` fields (Tab above):
+--   space    number, the space the tab belongs to (a pinned tab shows in every space)
+--   pinned   boolean
+--   folder   number?, the Folder it is in
+--   visible  boolean, shown in the current space (pinned, or the space's own)
+--   folded   boolean, a closed folder above it hides it
+--   used     number, unix seconds it was last shown (auto-archive counts from it)
+--   preview  "host:prev<id>": the page's last screenshot, for a hover card (any tab not active that was shown once)
+-- `kite.tabs` is in sidebar order: pinned tabs first.
+export type TabPlace = {
+	space: number,
+	pinned: boolean,
+	folder: number?,
+	visible: boolean,
+	folded: boolean,
+	used: number,
+	preview: string?,
+}
+-- `kite.spaces`: { Space }; `kite.space`: number, the current space's id.
+export type Space = { id: number, name: string, icon: string, color: string }
+-- `kite.folders`: { Folder }. space nil: the pinned area (every space). color set: a tab group (tinted).
+export type Folder = { id: number, name: string, space: number?, parent: number?, color: string?, open: boolean }
+-- `kite.archive`: { Archived }, newest first: unpinned tabs closed after `kite.archive_hours` (number, 0 = never;
+--   default 12) unused. Separate from sleep.
+export type Archived = { url: string, title: string, closed: number }
+-- `kite.split`: { tabs: { number }, ratios: { number }, shown: boolean, gap: number } tabs side by side (2..4) with
+--   their shares of the width; shown while the active tab is one of them. Panes are `gap` points apart; a divider
+--   between pane i and i+1 sits at the sum of ratios[1..i] of the (width - gaps).
+export type Split = { tabs: { number }, ratios: { number }, shown: boolean, gap: number }
+-- `kite.peek`: { id: number, url: string, title: string, loading: boolean }? a link ⇧-clicked, shown over the page
+--   (the page itself is hidden meanwhile); Rust insets it 32 points from the content's edges and 44 from its top,
+--   where the UI puts the peek's bar. Esc in it closes it.
+export type Peek = { id: number, url: string, title: string, loading: boolean }
+-- `kite.switcher`: { tabs: { number }, index: number }? the ⌃Tab switcher (tabs in MRU order, index 0-based is the
+--   pick). While it is up the pages are hidden so the UI can draw it over the content; releasing ⌃ picks.
+export type Switcher = { tabs: { number }, index: number }
+-- `kite.tidying`: boolean, tidy_tabs is waiting for the agent.
+
+-- Actions:
+--   new_space        arg: { name: string?, icon: string?, color: string? } (switches to it)
+--   edit_space       arg: { id: number, name: string?, icon: string?, color: string? }
+--   delete_space     arg: number (its unpinned tabs close; never the last space)
+--   switch_space     arg: number (selects its most recent tab, or opens one)
+--   space_step       arg: 1 | -1 (next / previous space, wrapping; the sidebar's swipe)
+--   space_index      arg: number 1..9 (⌃1–9)
+--   move_to_space    arg: { tab: number, space: number }
+--   pin_tab          arg: { id: number?, pinned: boolean? } (nil id: the active tab; nil pinned: toggle)
+--   new_folder       arg: { name: string?, pinned: boolean?, parent: number?, color: string?, tabs: { number }? }
+--                    pinned: in the pinned area, else in the current space; color makes it a tab group
+--   edit_folder      arg: { id: number, name: string?, color: string | false | nil, open: boolean? } (open: fold)
+--   delete_folder    arg: number (its tabs and folders go to its parent)
+--   move_to_folder   arg: { tab: number, folder: number? } (a pinned-area folder pins the tab; nil: out of folders)
+--   move_tab         arg: { tab: number, index: number } (0-based index in the model's order)
+--   restore_archived arg: number (0-based index in `kite.archive`; reopens it as a tab)
+--   clear_archive    no arg
+--   set_archive_hours arg: number (0 = never)
+--   split_tabs       arg: { number }? (2..4 tab ids; nil: the active tab and the most recent other one)
+--   close_split      no arg
+--   set_divider      arg: { index: number, at: number } (0-based divider; at: 0..1 of the content width)
+--   open_peek        arg: string (URL)
+--   close_peek, peek_to_tab   no arg (peek_to_tab keeps the page: it becomes the active tab)
+--   switch_tab, switch_tab_back   no arg (⌃Tab / ⌃⇧Tab: open or move the switcher)
+--   switcher_pick    arg: number (tab id; closes the switcher on it)
+--   switcher_cancel  no arg
+--   tidy_tabs        no arg: the default agent (Claude Code's cheapest model, else the first OpenAI-compatible
+--                    provider) groups the current space's loose tabs into tab groups; ends with a `kite.notice`
+-- Commands Rust runs from a page's keys: switch_tab (⌃Tab), switch_tab_back (⌃⇧Tab), space_1 … space_9 (⌃1–9).
+
 local M = {}
 M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward", "reload", "stop", "focus_page",
 	"toggle_panel", "new_chat", "open_chat", "send_message", "stop_agent", "answer_approval", "pick_folder",
-	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest" }
-M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar" }
+	"save_provider", "remove_provider", "set_write_in_project", "set_permission_mode", "toggle_sidebar", "set_model", "import_browser", "suggest",
+	"new_space", "edit_space", "delete_space", "switch_space", "space_step", "space_index", "move_to_space", "pin_tab",
+	"new_folder", "edit_folder", "delete_folder", "move_to_folder", "move_tab", "restore_archived", "clear_archive",
+	"set_archive_hours", "split_tabs", "close_split", "set_divider", "open_peek", "close_peek", "peek_to_tab",
+	"switch_tab", "switch_tab_back", "switcher_pick", "switcher_cancel", "tidy_tabs" }
+M.commands = { "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward", "toggle_panel", "new_chat", "toggle_sidebar",
+	"switch_tab", "switch_tab_back", "space_1", "space_2", "space_3", "space_4", "space_5", "space_6", "space_7", "space_8",
+	"space_9" }
 return M

@@ -7,6 +7,7 @@ local Icons = require("../kit/icons")
 local Orb = require("../kit/orb")
 local Sh = require("../kit/shaders")
 local Menu = require("../kit/menu")
+local Tabtools = require("./tabtools")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -339,6 +340,9 @@ local function tabRow(id: number)
 		on_press = function()
 			H.act("select_tab", id)
 		end,
+		context_menu = function()
+			return Tabtools.tabMenu(id)
+		end,
 		favicon(tab),
 		ui.text {
 			function()
@@ -421,11 +425,12 @@ function Sidebar.view(): any
 		toolbar(),
 		ui.column { gap = 4, omnibox() },
 		ui.div { h = 4 },
+		Tabtools.spaces(),
 		newTabRow(),
 		ui.scroll {
 			grow = 1,
-			ui.each(H.tabIds, tabRow, {
-				key = function(id: number)
+			ui.each(H.rows, Tabtools.row(tabRow), {
+				key = function(id: any)
 					return id
 				end,
 				gap = 2,

@@ -185,6 +185,7 @@ impl Page<'_> {
     /// scripts can't see or call either. Again after each load. The binding only lands in a world made while the
     /// Runtime domain is on; Runtime goes off again after, so console messages don't stream to the client.
     pub fn install_selection_popup(&self) -> anyhow::Result<()> {
+        let _on = crate::RUNTIME_ON.lock().unwrap_or_else(|e| e.into_inner());
         self.cdp.send("Runtime.enable", json!({}))?;
         let installed = self.selection_world();
         self.cdp.send("Runtime.disable", json!({}))?;

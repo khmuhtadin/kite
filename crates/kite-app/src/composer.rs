@@ -90,7 +90,11 @@ fn read_tab(id: &str) -> anyhow::Result<Part> {
     if !tabs::SNAPSHOT.lock().unwrap().iter().any(|t| t.id == id) {
         anyhow::bail!("the tab is closed");
     }
-    Ok(Part::Page(kite_automation::Page::new(&crate::cdp::TabCdp { tab: id }).readable()?))
+    let mut page = kite_automation::Page::new(&crate::cdp::TabCdp { tab: id }).readable()?;
+    // Saved passwords of the site never go to the agent (vault.rs).
+    page.text = crate::vault::scrub(id, page.text);
+    page.selection = crate::vault::scrub(id, page.selection);
+    Ok(Part::Page(page))
 }
 
 /// A history page, fetched again (no cookies).

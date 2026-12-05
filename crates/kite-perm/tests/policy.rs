@@ -494,3 +494,59 @@ fn memory_and_history_search_are_reads() {
         assert_eq!(p.decide(&from("Claude Code", tool, json!({"query": "seat"}))), (Category::Read, Decision::Allow), "{tool}");
     }
 }
+
+#[test]
+fn autofill_asks_per_site_for_the_session_and_shows_only_site_and_username() {
+    let a = act("mcp__kite__autofill", json!({"url": "https://mail.a.com/login?x=1", "ref": "e4", "username": "ann@a.com"}));
+    let mut p = Policy::default();
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Ask));
+    assert!(Policy::rememberable(&a));
+    let card = describe(&a);
+    assert_eq!(card.headline, "Fill your saved login");
+    assert_eq!(
+        card.rows,
+        vec![
+            ("Agent".to_string(), "claude".to_string()),
+            ("Site".to_string(), "https://mail.a.com".to_string()),
+            ("Username".to_string(), "ann@a.com".to_string()),
+        ]
+    );
+    // "Remember for the project" is kept for the session only, and only for that site.
+    p.remember(&a, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Allow));
+    let other = act("autofill", json!({"url": "https://evil.com/", "username": "ann@a.com"}));
+    assert_eq!(p.decide(&other), (Category::Signin, Decision::Ask));
+    let path = tmp_file("autofill");
+    p.save(&path).unwrap();
+    assert_eq!(Policy::load(&path).unwrap().decide(&a), (Category::Signin, Decision::Ask));
+}
+
+#[test]
+fn a_remembered_sign_in_click_does_not_allow_autofill() {
+    let mut p = Policy::default();
+    let click = act("click", json!({"url": "https://github.com/login", "label": "Sign in"}));
+    assert_eq!(p.decide(&click).0, Category::Signin);
+    p.remember(&click, true, Scope::Project);
+    assert_eq!(p.decide(&click).1, Decision::Allow);
+    let fill = act("autofill", json!({"url": "https://github.com/login", "username": "ann"}));
+    assert_eq!(p.decide(&fill), (Category::Signin, Decision::Ask));
+}
+
+#[test]
+fn page_scripts_where_a_password_is_saved_always_ask() {
+    let mut p = Policy::default();
+    let eval = act("eval", json!({"expression": "1", "url": "https://a.com/"}));
+    p.remember(&eval, true, Scope::Project);
+    assert_eq!(p.decide(&eval).1, Decision::Allow);
+    let guarded = act("eval", json!({"expression": "1", "url": "https://a.com/", "saved_login": true}));
+    assert_eq!(p.decide(&guarded), (Category::Script, Decision::Ask));
+    assert!(!Policy::rememberable(&guarded));
+    p.checks.insert(Category::Script, kite_perm::Check::Never);
+    assert_eq!(p.decide(&guarded).1, Decision::Ask);
+    let net = act("network", json!({"url": "https://a.com/", "saved_login": true}));
+    assert_eq!(p.decide(&net), (Category::Script, Decision::Ask));
+    let get = act("request", json!({"url": "https://a.com/api", "method": "GET", "saved_login": true}));
+    assert_eq!(p.decide(&get), (Category::Script, Decision::Ask));
+    assert!(describe(&guarded).rows.iter().any(|(k, _)| k == "Saved password"));
+}

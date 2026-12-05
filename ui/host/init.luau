@@ -69,6 +69,10 @@ H.activity = ui.shared("kite.activity", {} :: { contract.ActivityTab })
 H.activity_open = ui.shared("kite.activity_open", false)
 H.timeline = ui.shared("kite.timeline", {} :: { contract.TimelineStep })
 H.mentions = ui.shared("kite.mentions", { q = "", items = {} } :: { q: string, items: { contract.Attachment } })
+H.autofill = ui.shared("kite.autofill", {} :: { contract.AutofillTab })
+H.save_login = ui.shared("kite.save_login", nil :: { tab: number, origin: string, username: string, update: boolean }?)
+H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true } :: { entries: { contract.SavedLogin }, never: { string }, touch_id: boolean })
+H.password_revealed = ui.shared("kite.password_revealed", nil :: { id: number, secret: string }?)
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

@@ -4,7 +4,7 @@ use crate::proc::{self, Proc};
 use crate::{action, Event, Session, SessionConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -34,8 +34,16 @@ impl CodexSession {
         proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
         proc::wait_result(&mut stdout, 1).map_err(|e| anyhow::anyhow!("codex: {e} {}", proc::exit_error(&stderr)))?;
         proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "method": "initialized"}))?;
-        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": "thread/start", "params": thread_params(&cfg)}))?;
-        let res = proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("codex thread/start: {e}"))?;
+        let (method, mut params) = ("thread/start", thread_params(&cfg));
+        let method = match &cfg.resume {
+            Some(id) => {
+                params["threadId"] = json!(id);
+                "thread/resume"
+            }
+            None => method,
+        };
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}))?;
+        let res = proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("codex {method}: {e}"))?;
         let thread_id = res["thread"]["id"].as_str().unwrap_or("").to_string();
 
         let (tx, rx) = channel();
@@ -113,12 +121,42 @@ impl Session for CodexSession {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+
+    fn resume_id(&self) -> Option<String> {
+        Some(self.thread_id.clone()).filter(|id| !id.is_empty())
+    }
 }
 
 impl Drop for CodexSession {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The models `codex app-server` offers (`model/list`), default first.
+pub fn models() -> anyhow::Result<Vec<String>> {
+    let cmd = vec!["codex".to_string(), "app-server".into()];
+    let home = PathBuf::from(std::env::var("HOME")?);
+    let Proc { mut child, stdin, mut stdout, stderr } = proc::spawn(&cmd, &home, &[])?;
+    let init = json!({"clientInfo": {"name": "kite", "title": "Kite", "version": env!("CARGO_PKG_VERSION")}});
+    let result = (|| {
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
+        proc::wait_result(&mut stdout, 1).map_err(|e| anyhow::anyhow!("codex: {e} {}", proc::exit_error(&stderr)))?;
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "method": "initialized"}))?;
+        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": "model/list", "params": {}}))?;
+        proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("codex model/list: {e}"))
+    })();
+    proc::kill_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut list: Vec<(bool, String)> = result?["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| Some((!m["isDefault"].as_bool().unwrap_or(false), m["model"].as_str()?.to_string())))
+        .collect();
+    list.sort_by_key(|(not_default, _)| *not_default);
+    Ok(list.into_iter().map(|(_, m)| m).collect())
 }
 
 /// Ask for everything that is not a known-safe read; sandbox writes to the project.

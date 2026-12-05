@@ -5,7 +5,7 @@
 //! The chat model lives on the main thread. A turn runs on a worker thread
 //! that owns the agent session while it runs; its events come back to the
 //! main thread (main_thread::run) and are published whole.
-use crate::{approvals, main_thread, mcp_host, providers, store_glue, tabs};
+use crate::{approvals, library, main_thread, mcp_host, providers, store_glue, tabs};
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -14,6 +14,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use zgx_script::{ScriptHost, Value};
 
@@ -48,6 +49,8 @@ struct Chat {
     calls: HashMap<String, usize>,
     session: Option<SharedSession>,
     stopper: Option<Box<dyn Fn() + Send>>,
+    /// When the last turn ended while the agent process lives (idle agents are stopped, see `reap_idle`).
+    idle: Option<Instant>,
 }
 
 struct State {
@@ -58,6 +61,13 @@ struct State {
     /// Picked before any chat was open: the next new chat's folder.
     next_cwd: Option<PathBuf>,
     next_msg: u64,
+    /// What `codex app-server` lists (model/list), default first.
+    codex_models: Vec<String>,
+    /// Chat id -> the model picked for it (none: the agent's default). Kept while Kite runs.
+    chat_models: HashMap<i64, String>,
+    /// Chat id -> the agent's session/thread id, to resume after its process stopped. Kept while Kite runs.
+    resumes: HashMap<i64, String>,
+    notices: u64,
 }
 
 thread_local! {
@@ -79,12 +89,26 @@ pub const ACTIONS: &[&str] = &[
     "save_provider",
     "remove_provider",
     "set_write_in_project",
+    "set_model",
+    "import_browser",
+    "suggest",
 ];
 
 pub fn install(host: &ScriptHost) {
     STATE.with(|s| {
         *s.borrow_mut() =
-            Some(State { host: host.clone(), chat: None, agents: Vec::new(), panel: false, next_cwd: None, next_msg: 1 })
+            Some(State {
+                host: host.clone(),
+                chat: None,
+                agents: Vec::new(),
+                panel: false,
+                next_cwd: None,
+                next_msg: 1,
+                codex_models: Vec::new(),
+                chat_models: HashMap::new(),
+                resumes: HashMap::new(),
+                notices: 0,
+            })
     });
     for name in ACTIONS {
         host.action(*name, move |arg| invoke(name, &arg));
@@ -94,12 +118,51 @@ pub fn install(host: &ScriptHost) {
     publish();
     publish_chats();
     publish_settings();
+    library::install_skills();
+    library::publish_browsers();
+    set_shared("kite.suggestions", json!([]));
     std::thread::spawn(|| {
         let found = kite_agents::detect();
+        let codex = found.iter().any(|i| i.kind == AgentKind::Codex);
         main_thread::run(move || {
             with(|st| st.agents = found);
             publish_settings();
         });
+        if codex {
+            let models = kite_agents::codex_models().unwrap_or_else(|e| {
+                eprintln!("kite: codex models: {e:#}");
+                Vec::new()
+            });
+            main_thread::run(move || {
+                with(|st| st.codex_models = models);
+                publish_settings();
+            });
+        }
+    });
+    let limit = idle_limit();
+    std::thread::spawn(move || loop {
+        std::thread::sleep((limit / 10).max(Duration::from_secs(1)));
+        main_thread::run(reap_idle);
+    });
+}
+
+/// Agents idle this long are stopped (5 minutes; `KITE_AGENT_IDLE_SECS` to try it quicker).
+fn idle_limit() -> Duration {
+    let secs = std::env::var("KITE_AGENT_IDLE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    Duration::from_secs(secs)
+}
+
+/// Stop the open chat's agent process when it has been idle too long. The
+/// next message starts a new one that resumes the conversation.
+fn reap_idle() {
+    let limit = idle_limit();
+    with(|st| {
+        let Some(c) = st.chat.as_mut() else { return };
+        if c.session.is_some() && c.status != "working" && c.idle.is_some_and(|t| t.elapsed() >= limit) {
+            eprintln!("kite: chat {}: agent idle for {}s, stopping it", c.id, limit.as_secs());
+            c.stop_session();
+            c.idle = None;
+        }
     });
 }
 
@@ -154,6 +217,13 @@ pub fn invoke(name: &str, arg: &Value) {
                 publish_settings();
             }
         }
+        "set_model" => set_model(s(&arg)),
+        "import_browser" => {
+            if let Some(from) = s(&arg["from"]) {
+                library::import(from);
+            }
+        }
+        "suggest" => library::suggest(arg.as_str().unwrap_or("")),
         _ => eprintln!("kite: unknown action {name}"),
     }
 }
@@ -197,7 +267,19 @@ fn open_chat(id: i64) {
 impl Chat {
     fn new(id: i64, title: String, agent: String, cwd: PathBuf) -> Chat {
         *approvals::PROJECT.lock().unwrap() = Some(cwd.clone());
-        Chat { id, title, agent, cwd, status: "idle", messages: Vec::new(), saved: 0, calls: HashMap::new(), session: None, stopper: None }
+        Chat {
+            id,
+            title,
+            agent,
+            cwd,
+            status: "idle",
+            messages: Vec::new(),
+            saved: 0,
+            calls: HashMap::new(),
+            session: None,
+            stopper: None,
+            idle: None,
+        }
     }
 
     fn push(&mut self, next_msg: &mut u64, m: Msg) -> usize {
@@ -234,11 +316,30 @@ fn set_folder(dir: PathBuf) {
     with(|st| match st.chat.as_mut() {
         Some(c) => {
             c.stop_session();
+            // Sessions belong to their folder: the next agent starts fresh with the transcript.
+            st.resumes.remove(&c.id);
             c.cwd = dir.clone();
             *approvals::PROJECT.lock().unwrap() = Some(dir);
             store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
         }
         None => st.next_cwd = Some(dir),
+    });
+    publish();
+}
+
+/// The open chat's model (None: the agent's default). The agent restarts with it at the next message.
+fn set_model(model: Option<String>) {
+    with(|st| {
+        let Some(c) = st.chat.as_mut() else { return };
+        if c.status == "working" {
+            eprintln!("kite: the agent is still working");
+            return;
+        }
+        c.stop_session();
+        match model.filter(|m| !m.is_empty()) {
+            Some(m) => st.chat_models.insert(c.id, m),
+            None => st.chat_models.remove(&c.id),
+        };
     });
     publish();
 }
@@ -275,6 +376,7 @@ fn send_message(prompt: String) {
             eprintln!("kite: the agent is still working");
             return None;
         }
+        let earlier = c.messages.clone();
         c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), ..Default::default() });
         if c.title == "New chat" {
             c.title = clip(prompt.lines().next().unwrap_or(""), 60);
@@ -290,15 +392,34 @@ fn send_message(prompt: String) {
             }
         };
         c.status = "working";
+        c.idle = None;
         let (mcp_url, mcp_token) = mcp_host::endpoint();
-        let cfg = SessionConfig { cwd: c.cwd.clone(), mcp_url, mcp_token, model: None, api_key };
-        Some((c.id, c.session.clone(), kind, cfg))
+        // A new agent process: resume the conversation where the agent can, else tell it what was said.
+        let fresh = c.session.is_none();
+        let resume = st.resumes.get(&c.id).cloned().filter(|_| fresh);
+        let mut preface = String::new();
+        if fresh && kind != AgentKind::ClaudeCode {
+            preface.push_str(&library::skills_index());
+        }
+        if fresh && resume.is_none() {
+            preface.push_str(&transcript(&earlier));
+        }
+        let cfg = SessionConfig {
+            cwd: c.cwd.clone(),
+            mcp_url,
+            mcp_token,
+            model: st.chat_models.get(&c.id).cloned(),
+            api_key,
+            resume,
+            plugin_dir: Some(library::plugin_dir()),
+        };
+        Some((c.id, c.session.clone(), kind, cfg, preface))
     })
     .flatten();
     publish();
     publish_chats();
-    if let Some((chat, session, kind, cfg)) = turn {
-        let prompt = format!("{}{prompt}", context());
+    if let Some((chat, session, kind, cfg, preface)) = turn {
+        let prompt = format!("{}{preface}{prompt}", context());
         std::thread::spawn(move || run_turn(chat, session, kind, cfg, prompt));
     }
 }
@@ -338,6 +459,12 @@ fn run_turn(chat: i64, session: Option<SharedSession>, kind: AgentKind, cfg: Ses
             }
             Some(e) => {
                 let done = matches!(e, Event::Done { .. });
+                if done {
+                    let id = s.resume_id();
+                    main_thread::run(move || {
+                        with(|st| id.map(|id| st.resumes.insert(chat, id)));
+                    });
+                }
                 deliver(chat, Some(e));
                 if done {
                     return;
@@ -397,6 +524,7 @@ fn deliver(chat: i64, event: Option<Event>) {
                     c.status = "error";
                 }
                 Some(Event::Done { .. }) => {
+                    c.idle = Some(Instant::now());
                     c.end_stream();
                     if c.status == "working" {
                         c.status = "idle";
@@ -434,6 +562,16 @@ fn context() -> String {
     }
     s.push_str("</kite_context>\n\n");
     s
+}
+
+/// What was said before, for an agent that starts without the conversation (no resume).
+fn transcript(messages: &[Msg]) -> String {
+    let said: Vec<&Msg> = messages.iter().filter(|m| m.role == "user" || m.role == "assistant").collect();
+    if said.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = said[said.len().saturating_sub(20)..].iter().map(|m| format!("{}: {}", m.role, clip(&m.text, 600))).collect();
+    format!("<earlier_conversation>\nThis chat continues an earlier conversation. What was said:\n{}\n</earlier_conversation>\n\n", lines.join("\n"))
 }
 
 fn agent_kind(agent: &str, agents: &[Installed]) -> anyhow::Result<(AgentKind, Option<String>)> {
@@ -483,6 +621,20 @@ fn set(host: &ScriptHost, key: &str, value: Json) {
     host.shared(key, Value::Nil).set(Value::from_json(&value.to_string()).unwrap_or(Value::Nil));
 }
 
+/// Publish a shared key (contract.luau).
+pub fn set_shared(key: &str, value: Json) {
+    with(|st| set(&st.host, key, value));
+}
+
+/// `kite.notice`: a toast. `value`: { text, kind }; each gets a new id.
+pub fn notice(mut value: Json) {
+    with(|st| {
+        st.notices += 1;
+        value["id"] = json!(st.notices);
+        set(&st.host, "kite.notice", value);
+    });
+}
+
 /// `kite.chat` and `kite.panel`. An approval opens the panel; with no chat
 /// open (an outside agent through `kite mcp`) it shows on its own.
 pub fn publish() {
@@ -497,6 +649,7 @@ pub fn publish() {
                 "title": c.title,
                 "agent": c.agent,
                 "cwd": c.cwd.to_string_lossy(),
+                "model": st.chat_models.get(&c.id),
                 "status": if pending.is_some() { "waiting" } else { c.status },
                 "messages": c.messages,
                 "pending": pending,
@@ -536,11 +689,16 @@ fn publish_settings() {
                     AgentKind::Acp { name, .. } => (name.clone(), "acp"),
                     AgentKind::OpenAi { .. } => (String::new(), "openai"),
                 };
-                json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind})
+                let models = match &i.kind {
+                    AgentKind::ClaudeCode => vec!["opus".to_string(), "sonnet".into(), "haiku".into()],
+                    AgentKind::Codex => st.codex_models.clone(),
+                    _ => Vec::new(),
+                };
+                json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models})
             })
             .collect();
         agents.extend(providers.iter().map(|p| {
-            json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai"})
+            json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model]})
         }));
         set(&st.host, "kite.agents", Json::Array(agents));
         let list: Vec<Json> = providers

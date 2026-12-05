@@ -6,6 +6,7 @@ mod browser_api;
 mod cdp;
 mod debug;
 mod engine;
+mod library;
 mod mac_app;
 mod main_thread;
 mod mcp_host;

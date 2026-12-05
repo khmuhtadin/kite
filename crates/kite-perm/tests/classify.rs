@@ -24,6 +24,7 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("WebSearch", json!({"query": "git push --force"}), Read),
         ("LS", json!({"path": "/"}), Read),
         ("TodoWrite", json!({"todos": []}), Read),
+        ("Skill", json!({"skill": "Kite:kite-browser"}), Read),
         // Claude Code writes
         ("Write", json!({"file_path": "src/new.rs", "content": "x"}), WriteInProject),
         ("Write", json!({"file_path": abs_in, "content": "x"}), WriteInProject),

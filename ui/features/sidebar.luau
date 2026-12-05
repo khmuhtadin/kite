@@ -6,6 +6,7 @@ local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Orb = require("../kit/orb")
 local Sh = require("../kit/shaders")
+local Menu = require("../kit/menu")
 local H = require("../host")
 local contract = require("../host/contract")
 type Tab = contract.Tab
@@ -77,9 +78,87 @@ local function toolbar()
 	}
 end
 
+-- The active tab's URL, untracked.
+local function activeUrl(): string
+	for _, t in H.tabs:peek() do
+		if t.active then
+			return t.url
+		end
+	end
+	return ""
+end
+
+-- Suggestions under the omnibox while typing (bookmarks and history, `kite.suggestions`); `sel` is the highlighted
+-- row (0: none, Enter goes to what was typed).
+local function suggestions(shown: any, sel: any, go: (url: string) -> ())
+	local function row(s: any, i: number): any
+		local selected = ui.computed(function()
+			return sel:get() == i
+		end)
+		return B.pressable {
+			press_scale = 1,
+			h = 40,
+			px = 8,
+			gap = 9,
+			rounded = T.radius.sm,
+			role = "option",
+			label = s.title,
+			bg = ui.tween(selected, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
+			hover = { bg = C.raised },
+			on_press = function()
+				go(s.url)
+			end,
+			ui.div { color = C.text_muted, Icons.icon(if s.kind == "bookmark" then "star" else "clock", 14) },
+			ui.column {
+				grow = 1,
+				min_w = 0,
+				gap = 1,
+				ui.text { s.title, truncate = true, text_size = T.type.body.size },
+				ui.text { (string.gsub(s.url, "^https?://", "")), truncate = true, color = C.text_muted, text_size = T.type.small.size },
+			},
+		}
+	end
+	return ui.show(shown, function()
+		return ui.column(Menu.panel {
+			mx = 8,
+			p = 4,
+			gap = 0,
+			role = "listbox",
+			ui.each(H.suggestions, row, {
+				key = function(s: any)
+					return s.url
+				end,
+				enter = { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
+				exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+			}),
+		})
+	end)
+end
+
 local function omnibox()
 	local text = ui.state("omnibox_text", "")
 	local focused = ui.state("omnibox_focused", false)
+	local sel = ui.state("omnibox_sel", 0)
+	local shown = ui.state("omnibox_suggest", false)
+	-- Ask for suggestions as the text changes while editing (not when it follows the tab's URL).
+	ui.effect(function()
+		local typed = text:get()
+		sel:set(0)
+		H.act("suggest", if focused:peek() and typed ~= activeUrl() then typed else "")
+	end)
+	ui.effect(function()
+		local any = #H.suggestions:get() > 0
+		if any and focused:peek() then
+			shown:set(true)
+		elseif not any then
+			shown:set(false)
+		end
+	end)
+	local function go(url: string)
+		focused:set(false)
+		shown:set(false)
+		H.act("navigate", url)
+	end
 	-- Follow the active tab's URL while the field isn't being edited; switching tabs always shows the new one's.
 	local shownTab: number? = nil
 	ui.effect(function()
@@ -124,25 +203,41 @@ local function omnibox()
 			end,
 			on_blur = function()
 				focused:set(false)
-				local t = H.active()
-				text:set(if t then t.url else "")
+				text:set(activeUrl())
+				-- After a press on a suggestion lands.
+				ui.after(150, function()
+					shown:set(false)
+				end)
 			end,
 			on_key = function(e)
-				if e.key == "Enter" then
+				local n = #H.suggestions:peek()
+				if e.key == "ArrowDown" and shown:peek() then
+					sel:set(math.min(sel:peek() + 1, n))
+					return true
+				elseif e.key == "ArrowUp" and shown:peek() then
+					sel:set(math.max(sel:peek() - 1, 0))
+					return true
+				elseif e.key == "Enter" then
+					local pick = H.suggestions:peek()[sel:peek()]
 					local typed = text:peek()
-					if typed ~= "" then
-						focused:set(false)
-						H.act("navigate", typed)
+					if shown:peek() and pick then
+						go(pick.url)
+					elseif typed ~= "" then
+						go(typed)
 					end
 					return true
 				elseif e.key == "Escape" then
-					H.act("focus_page")
+					if shown:peek() then
+						shown:set(false)
+					else
+						H.act("focus_page")
+					end
 					return true
 				end
 				return false
 			end,
 		},
-	}
+	}, suggestions(shown, sel, go)
 end
 
 local function favicon(tab: () -> Tab?)
@@ -318,7 +413,7 @@ function Sidebar.view(): any
 		h_full = true,
 		gap = 6,
 		toolbar(),
-		omnibox(),
+		ui.column { gap = 4, omnibox() },
 		ui.div { h = 4 },
 		newTabRow(),
 		ui.scroll {

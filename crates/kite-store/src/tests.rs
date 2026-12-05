@@ -84,6 +84,19 @@ fn bookmarks_add_list_remove() {
 }
 
 #[test]
+fn bookmarks_search() {
+    let (_d, s) = store();
+    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Bar").unwrap();
+    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Other").unwrap();
+    s.add_bookmark("https://docs.rs", "Docs", "Bar").unwrap();
+    let found = s.search_bookmarks("RUST git", 10).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "Rust repo");
+    assert!(s.search_bookmarks("  ", 10).unwrap().is_empty());
+    assert!(s.search_bookmarks("nothing", 10).unwrap().is_empty());
+}
+
+#[test]
 fn import_chrome_bookmarks_file() {
     let (d, mut s) = store();
     let file = d.path().join("Bookmarks");

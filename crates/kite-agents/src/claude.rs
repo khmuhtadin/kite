@@ -13,6 +13,7 @@ pub struct ClaudeSession {
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
     rx: Receiver<Event>,
+    session_id: Arc<Mutex<Option<String>>>,
 }
 
 pub fn args(cfg: &SessionConfig) -> Vec<String> {
@@ -43,6 +44,12 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);
     }
+    if let Some(id) = &cfg.resume {
+        a.extend(["--resume".into(), id.clone()]);
+    }
+    if let Some(dir) = &cfg.plugin_dir {
+        a.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]);
+    }
     a
 }
 
@@ -56,9 +63,14 @@ impl ClaudeSession {
         }
         let Proc { child, stdin, mut stdout, stderr } = proc::spawn(&cmd, &cfg.cwd, &env)?;
         let (tx, rx) = channel();
+        let session_id = Arc::new(Mutex::new(cfg.resume.clone()));
+        let id = session_id.clone();
         std::thread::spawn(move || {
             let mut last_done = true;
             while let Some(v) = proc::read_json(&mut stdout) {
+                if let Some(s) = v["session_id"].as_str() {
+                    *id.lock().unwrap() = Some(s.to_string());
+                }
                 for e in parse_line(&v) {
                     last_done = matches!(e, Event::Done { .. });
                     if tx.send(e).is_err() {
@@ -70,7 +82,7 @@ impl ClaudeSession {
                 let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
             }
         });
-        Ok(ClaudeSession { child, stdin, rx })
+        Ok(ClaudeSession { child, stdin, rx, session_id })
     }
 }
 
@@ -96,6 +108,10 @@ impl Session for ClaudeSession {
         proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+
+    fn resume_id(&self) -> Option<String> {
+        self.session_id.lock().unwrap().clone()
     }
 }
 
@@ -228,5 +244,9 @@ mod tests {
         assert!(a.contains("--permission-prompt-tool mcp__kite__approve"));
         assert!(a.contains("--add-dir /p"));
         assert!(!a.contains("bypass") && !a.contains("dangerously"));
+        assert!(!a.contains("--resume"));
+        let cfg = SessionConfig { cwd: "/p".into(), model: Some("haiku".into()), resume: Some("abc".into()), plugin_dir: Some("/k".into()), ..Default::default() };
+        let a = args(&cfg).join(" ");
+        assert!(a.contains("--model haiku") && a.contains("--resume abc") && a.contains("--plugin-dir /k"), "{a}");
     }
 }

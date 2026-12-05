@@ -110,7 +110,7 @@ fn run(host: &ScriptHost, line: &str) {
             crate::agent_runner::invoke(name, &value);
         }
         "state" => {
-            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project"];
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.browsers", "kite.suggestions", "kite.notice"];
             let parts: Vec<String> = keys
                 .iter()
                 .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))

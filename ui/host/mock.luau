@@ -67,11 +67,11 @@ return function(H: any): { [string]: any }
 
 	-- ── Sample data ─────────────────────────────────────────────────────────────────────────────────────────────
 	H.agents:set({
-		{ id = "claude-code", name = "Claude Code", version = "2.1.4", signed_in = true, kind = "claude" },
-		{ id = "codex", name = "Codex", version = "0.48.0", signed_in = true, kind = "codex" },
-		{ id = "acp:gemini", name = "Gemini CLI", version = "0.9.1", signed_in = false, kind = "acp" },
-		{ id = "acp:opencode", name = "OpenCode", version = "0.15.2", signed_in = true, kind = "acp" },
-		{ id = "openai:OpenRouter", name = "OpenRouter", version = nil, signed_in = true, kind = "openai" },
+		{ id = "claude-code", name = "Claude Code", version = "2.1.4", signed_in = true, kind = "claude", models = { "opus", "sonnet", "haiku" } },
+		{ id = "codex", name = "Codex", version = "0.48.0", signed_in = true, kind = "codex", models = { "gpt-5-codex", "gpt-5", "gpt-5-mini" } },
+		{ id = "acp:gemini", name = "Gemini CLI", version = "0.9.1", signed_in = false, kind = "acp", models = {} },
+		{ id = "acp:opencode", name = "OpenCode", version = "0.15.2", signed_in = true, kind = "acp", models = {} },
+		{ id = "openai:OpenRouter", name = "OpenRouter", version = nil, signed_in = true, kind = "openai", models = { "anthropic/claude-sonnet-4.5" } },
 	})
 	H.providers:set({
 		{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", has_key = true },
@@ -79,6 +79,7 @@ return function(H: any): { [string]: any }
 	})
 	H.mcp:set({ port = 47615, running = true })
 	H.write_in_project:set("allow")
+	H.browsers:set({ { id = "chrome", name = "Chrome" }, { id = "arc", name = "Arc" }, { id = "aside", name = "Aside" } })
 
 	local REPORT = table.concat({
 		"Here's the summary of **Q3-report.pdf** (14 pages):",
@@ -412,6 +413,40 @@ return function(H: any): { [string]: any }
 	end
 	mock.set_write_in_project = function(v: string)
 		H.write_in_project:set(v)
+	end
+	mock.set_model = function(model: string?)
+		edit(function(chat)
+			chat.model = model
+		end)
+	end
+	local notices = 0
+	mock.import_browser = function(arg: { from: string })
+		ui.after(600, function()
+			notices += 1
+			H.notice:set({ id = notices, text = "Imported 214 bookmarks and 8,412 history entries from " .. arg.from, kind = "success" })
+		end)
+	end
+
+	-- ── Omnibox suggestions ─────────────────────────────────────────────────────────────────────────────────────
+	local LIBRARY = {
+		{ title = "GitHub", url = "https://github.com/", kind = "bookmark" },
+		{ title = "anthropics/claude-code: Claude Code", url = "https://github.com/anthropics/claude-code", kind = "history" },
+		{ title = "Hacker News", url = "https://news.ycombinator.com/", kind = "bookmark" },
+		{ title = "Rust Documentation", url = "https://doc.rust-lang.org/", kind = "history" },
+		{ title = "Kite — a light AI browser", url = "https://kite.dev/", kind = "history" },
+		{ title = "Google Flights", url = "https://www.google.com/travel/flights", kind = "history" },
+	}
+	mock.suggest = function(text: string)
+		local found = {}
+		local t = string.lower(text)
+		if t ~= "" then
+			for _, s in LIBRARY do
+				if string.find(string.lower(s.title .. " " .. s.url), t, 1, true) then
+					table.insert(found, table.clone(s))
+				end
+			end
+		end
+		H.suggestions:set(found)
 	end
 
 	-- ── Scenarios (gallery, snapshots) ──────────────────────────────────────────────────────────────────────────

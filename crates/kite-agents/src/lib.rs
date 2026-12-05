@@ -15,6 +15,7 @@ mod mcp;
 mod openai;
 mod proc;
 
+pub use codex::models as codex_models;
 pub use detect::detect;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +43,10 @@ pub struct SessionConfig {
     pub mcp_token: String,
     pub model: Option<String>,
     pub api_key: Option<String>,
+    /// Continue this conversation (`Session::resume_id` of an earlier process).
+    pub resume: Option<String>,
+    /// A Claude Code plugin folder (Kite's `~/Kite` with `skills/<name>/SKILL.md`), passed as `--plugin-dir`.
+    pub plugin_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +69,10 @@ pub trait Session: Send {
     fn stop(&mut self);
     /// Stops the session from another thread while `next_event` blocks.
     fn stopper(&self) -> Box<dyn Fn() + Send>;
+    /// The id a later process can resume this conversation with (Claude session, Codex thread), once known.
+    fn resume_id(&self) -> Option<String> {
+        None
+    }
 }
 
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {

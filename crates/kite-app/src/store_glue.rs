@@ -23,6 +23,18 @@ pub fn with<R>(f: impl FnOnce(&Store) -> anyhow::Result<R>) -> Option<R> {
     }
 }
 
+/// `with` for the calls that need `&mut Store` (imports, in one transaction).
+pub fn with_mut<R>(f: impl FnOnce(&mut Store) -> anyhow::Result<R>) -> Option<R> {
+    let mut guard = STORE.lock().unwrap();
+    match f(guard.as_mut()?) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            eprintln!("kite: store: {e:#}");
+            None
+        }
+    }
+}
+
 /// A committed navigation (the page finished loading).
 pub fn visit(url: &str, title: &str) {
     if url.starts_with("http") {

@@ -7,6 +7,7 @@ local H = require("./host")
 local Sidebar = require("./features/sidebar")
 local Panel = require("./features/agent")
 local Settings = require("./features/settings")
+local Pages = require("./features/pages")
 local Toast = require("./kit/toast")
 local Sh = require("./kit/shaders")
 
@@ -34,6 +35,7 @@ function Shell.commands()
 	end }
 	ui.command { id = "toggle_sidebar", title = "Toggle Sidebar", menu = "View", key = "cmd+s", reserved = true, run = Sidebar.toggle }
 	Panel.commands()
+	Pages.commands()
 end
 
 -- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
@@ -129,6 +131,7 @@ function Shell.page(): any
 		border_color = C.line_subtle,
 		shadow = T.shadow.card,
 		progressBar(),
+		Pages.bar(),
 		ui.host_view { name = "web", grow = 1 },
 		if H.live then nil else standIn(),
 	}

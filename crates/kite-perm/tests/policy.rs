@@ -33,6 +33,7 @@ fn defaults() {
         (act("navigate", json!({"url": "https://x.com"})), Category::Browse, Decision::Allow),
         (act("memory_search", json!({"query": "seat"})), Category::Read, Decision::Allow),
         (act("mcp__kite__memory_write", json!({"text": "Likes window seats"})), Category::WriteInProject, Decision::Allow),
+        (act("mcp__kite__boost_save", json!({"host": "x.com", "js": "alert(1)"})), Category::WriteConfig, Decision::Ask),
     ];
     for (a, c, d) in cases {
         assert_eq!(p.decide(&a), (c, d), "{} {}", a.tool, a.args);

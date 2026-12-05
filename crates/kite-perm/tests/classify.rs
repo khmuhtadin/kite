@@ -207,6 +207,9 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("board_post", json!({"text": "found it", "to": 5}), Browse),
         ("tabs_handoff", json!({"tab": 2}), Browse),
         ("mcp__kite__project_note_add", json!({"text": "Reports go in ~/Reports"}), WriteInProject),
+        // Boosts and page dialogs
+        ("mcp__kite__boost_save", json!({"host": "example.com", "css": "body{}"}), WriteConfig),
+        ("dialog", json!({"accept": true}), Browse),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
         // `kind` from a non-ACP agent is ignored

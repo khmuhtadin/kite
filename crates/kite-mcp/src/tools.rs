@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 const TAB: &str = "Tab id from `tabs`. Default: the tab you last opened or used.";
 const REF: &str = "Element ref from a snapshot, like e12.";
 
-fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+pub(crate) fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
     let mut props = props;
-    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write") && !name.starts_with("kite_") {
+    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write" | "boost_save") && !name.starts_with("kite_") {
         props["tab"] = json!({"type": "integer", "description": TAB});
     }
     json!({
@@ -24,6 +24,7 @@ fn tool(name: &str, description: &str, props: Value, required: &[&str], read_onl
 pub fn list() -> Value {
     let mut all = browser_tools();
     all.as_array_mut().unwrap().extend(crate::agents::list());
+    all.as_array_mut().unwrap().extend(crate::pages::list());
     all
 }
 
@@ -106,11 +107,11 @@ fn browser_tools() -> Value {
     ])
 }
 
-fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
+pub(crate) fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
     args[key].as_str().with_context(|| format!("missing string argument `{key}`"))
 }
 
-fn text(t: impl Into<String>) -> Value {
+pub(crate) fn text(t: impl Into<String>) -> Value {
     json!([{"type": "text", "text": t.into()}])
 }
 
@@ -157,6 +158,9 @@ impl Server {
             self.check(name, args.clone(), chat)?;
             self.memory.write(s(&args, "text")?, args["tags"].as_str().unwrap_or(""))?;
             return Ok(text("Saved to memory."));
+        }
+        if let Some(out) = self.page_tool(name, &args, chat)? {
+            return Ok(out);
         }
         if name == "open" {
             self.check(name, args.clone(), chat)?;

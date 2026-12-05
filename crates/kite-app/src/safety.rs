@@ -58,7 +58,7 @@ pub fn invoke(name: &str, arg: &Value) {
                 cookies_import::import(from.to_string(), arg["profile"].as_str().unwrap_or(crate::profiles::DEFAULT).to_string());
             }
         }
-        "dictation_start" => dictation::start(),
+        "dictation_start" => dictation::start(arg["target"].as_str().unwrap_or("composer")),
         "dictation_stop" => dictation::stop(),
         "set_notifications" => crate::notify::set_enabled(arg.as_bool().unwrap_or(true)),
         _ => eprintln!("kite: unknown action {name}"),

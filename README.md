@@ -7,7 +7,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload.
 - Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
 - Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
-- Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.
+- Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat. The title menu switches chats (thin history lines at the panel's edge preview them) and reopening a chat shows its whole conversation. The composer has a per-chat confirmation toggle (red: Full Access for this chat), dictation (click or hold the mic), and loadouts: named agent + model + reasoning effort presets (⌥1..⌥9, ⌥⇥ cycles; Settings › Models), with effort passed to Claude Code (`--effort`) and Codex (`model_reasoning_effort`).
 - Detects Claude Code, Codex and ACP agents. OpenAI-compatible providers (base URL, model, API key in the Keychain) use a small built-in loop with `read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` and the browser tools.
 - A message sent while the agent works steers it; Queue (⌥↵) runs it after the current turn instead.
 - Automations can have a trigger: a page change (public or with your session) or a yes/no check, polled on the schedule.

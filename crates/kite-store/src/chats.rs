@@ -62,6 +62,25 @@ impl Store {
         Ok(())
     }
 
+    /// The agent a chat runs with (a loadout of another agent was picked in it).
+    pub fn set_chat_agent(&self, chat_id: i64, agent: &str) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE chats SET agent = ?1 WHERE id = ?2", params![agent, chat_id])?;
+        Ok(())
+    }
+
+    /// The first thing the agent said in a chat (a non-empty `text`), for the chat list's hover card.
+    pub fn chat_preview(&self, chat_id: i64) -> anyhow::Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT json FROM messages WHERE chat_id = ?1 AND role = 'assistant' ORDER BY id LIMIT 8")?;
+        let rows = stmt.query_map(params![chat_id], |r| r.get::<_, String>(0))?;
+        for json in rows {
+            let v: Value = serde_json::from_str(&json?).unwrap_or_default();
+            if let Some(text) = v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                return Ok(Some(text.to_string()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Add a message to a chat and return its id.
     pub fn add_message(&self, chat_id: i64, role: &str, json: &Value) -> anyhow::Result<i64> {
         self.conn.execute(

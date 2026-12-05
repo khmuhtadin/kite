@@ -48,6 +48,9 @@ pub struct SessionConfig {
     pub mcp_url: String,
     pub mcp_token: String,
     pub model: Option<String>,
+    /// Reasoning effort: "low" | "medium" | "high" | "max" (a loadout's). Claude `--effort`, Codex
+    /// `model_reasoning_effort` ("max" is its "xhigh"); other agents ignore it. None: the agent's default.
+    pub effort: Option<String>,
     pub api_key: Option<String>,
     /// Continue this conversation (`Session::resume_id` of an earlier process).
     pub resume: Option<String>,
@@ -111,6 +114,14 @@ pub trait Session: Send {
     /// The id a later process can resume this conversation with (Claude session, Codex thread), once known.
     fn resume_id(&self) -> Option<String> {
         None
+    }
+}
+
+/// The efforts an agent kind takes (`SessionConfig.effort`); empty: none.
+pub fn efforts(kind: &AgentKind) -> &'static [&'static str] {
+    match kind {
+        AgentKind::ClaudeCode | AgentKind::Codex => &["low", "medium", "high", "max"],
+        _ => &[],
     }
 }
 

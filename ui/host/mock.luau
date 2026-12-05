@@ -559,12 +559,14 @@ return function(H: any): { [string]: any }
 	end
 	local SPOKEN = "Find me a window seat on the Friday flight to Lisbon"
 	local stopListening: (() -> ())? = nil
-	mock.dictation_start = function()
+	local dictationTarget = "composer"
+	mock.dictation_start = function(arg: any?)
 		local at = 0
-		H.dictation:set({ state = "listening", text = "", final = false, error = nil })
+		dictationTarget = if arg and arg.target then arg.target else "composer"
+		H.dictation:set({ state = "listening", text = "", final = false, error = nil, target = dictationTarget })
 		stopListening = ui.every(120, function()
 			at = math.min(#SPOKEN, at + 6)
-			H.dictation:set({ state = "listening", text = string.sub(SPOKEN, 1, at), final = false, error = nil })
+			H.dictation:set({ state = "listening", text = string.sub(SPOKEN, 1, at), final = false, error = nil, target = dictationTarget })
 		end)
 	end
 	mock.dictation_stop = function()
@@ -572,7 +574,7 @@ return function(H: any): { [string]: any }
 			stopListening()
 			stopListening = nil
 		end
-		H.dictation:set({ state = "idle", text = SPOKEN, final = true, error = nil })
+		H.dictation:set({ state = "idle", text = SPOKEN, final = true, error = nil, target = dictationTarget })
 	end
 
 	-- ── Omnibox suggestions ─────────────────────────────────────────────────────────────────────────────────────
@@ -1606,7 +1608,7 @@ return function(H: any): { [string]: any }
 			return
 		elseif name == "dictation" then
 			baseScenario("empty")
-			H.dictation:set({ state = "listening", text = "Find me a window seat on the Friday", final = false, error = nil })
+			H.dictation:set({ state = "listening", text = "Find me a window seat on the Friday", final = false, error = nil, target = "composer" } :: any)
 			return
 		end
 		baseScenario(name)
@@ -2114,5 +2116,6 @@ return function(H: any): { [string]: any }
 		end
 	end
 	require("./mock_computer")(H, mock)
+	require("./mock_panel")(H, mock)
 	return mock
 end

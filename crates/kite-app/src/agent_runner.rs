@@ -188,6 +188,8 @@ pub fn install(host: &ScriptHost) {
     let port = if ai::enabled() { mcp_host::start() } else { 0 };
     host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
     agentux::install(host);
+    crate::activity::install(host);
+    std::thread::spawn(crate::timeline::prune);
     composer::install(host);
     publish();
     publish_chats();
@@ -343,6 +345,7 @@ pub fn invoke(name: &str, arg: &Value) {
         "hand_back" => hand_back(arg.as_str().unwrap_or("")),
         _ if projects::invoke(name, &arg) => {}
         _ if composer::invoke(name, &arg) => {}
+        _ if crate::activity::invoke(name, &arg) => {}
         _ => agentux::invoke(name, &arg),
     }
 }
@@ -506,6 +509,9 @@ pub fn stop_chat(id: i64) {
     let stopped = orchestra::stop(id);
     approvals::deny(&stopped);
     SESSIONS.stop(id);
+    for chat in stopped.iter().chain([&id]) {
+        orchestra::chat_done(*chat);
+    }
     with(|st| {
         if let Some(c) = st.chats.get_mut(&id) {
             c.end_stream();
@@ -753,6 +759,10 @@ pub fn task_message(id: i64, message: String, queue: bool) -> anyhow::Result<()>
 
 /// An agent event of chat `chat` (None: its process ended), on any thread.
 fn deliver(chat: i64, event: Option<Event>) {
+    // Here, not on the main thread: the step is there before kite-mcp pictures it.
+    if let Some(Event::ToolCall { name, input, .. }) = &event {
+        crate::timeline::record(chat, name, &summary(name, input));
+    }
     main_thread::run(move || {
         // More after a Done (a steer started another turn) for a chat that was put away.
         if event.is_some() && with(|st| st.chats.contains_key(&chat)) == Some(false) && SESSIONS.working(chat) {
@@ -825,6 +835,7 @@ fn take_over() {
     })
     .flatten();
     if let Some(tab) = tab {
+        crate::activity::drop_cursor(tab);
         tabs::with(|t| {
             t.select(tab);
             t.focus_page();
@@ -1088,6 +1099,18 @@ pub fn publish() {
         set(&st.host, "kite.running", running);
         set(&st.host, "kite.pending_count", json!(approvals::count()));
     });
+    crate::activity::changed();
+}
+
+/// A chat's status for the Activity view: "waiting" (an approval), "working" or "idle".
+pub fn status_of(chat: i64) -> &'static str {
+    if approvals::waiting(chat) {
+        "waiting"
+    } else if SESSIONS.working(chat) || orchestra::status(chat) == Some("working") {
+        "working"
+    } else {
+        "idle"
+    }
 }
 
 /// `kite.running`: chats whose agent works or waits for an approval, subagents included.

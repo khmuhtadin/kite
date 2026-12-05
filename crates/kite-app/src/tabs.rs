@@ -208,6 +208,16 @@ impl Tab {
     }
 }
 
+/// A tab an agent controls: its chat, whether that chat finished, and whether the tab has a page (is awake)
+/// and is on screen.
+pub struct AgentTab {
+    pub id: TabId,
+    pub chat: i64,
+    pub done: bool,
+    pub awake: bool,
+    pub shown: bool,
+}
+
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
@@ -395,6 +405,16 @@ impl Tabs {
             let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": crate::profiles::of_tab(t.id)})).collect();
             *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active});
         }
+        crate::activity::changed();
+    }
+
+    /// The tabs agents control (activity.rs).
+    pub fn agent_tabs(&self) -> Vec<AgentTab> {
+        let tab = |t: &Tab| {
+            let (chat, done) = crate::orchestra::tab_owner(t.id);
+            Some(AgentTab { id: t.id, chat: chat?, done, awake: t.live.is_some(), shown: self.shown(t.id) })
+        };
+        self.tabs.iter().filter_map(tab).collect()
     }
 
     /// Push everything but the tabs: spaces, folders, archive, split, peek, switcher.
@@ -535,6 +555,7 @@ impl Tabs {
         if !self.wake(id) {
             return;
         }
+        crate::activity::close();
         if self.model.split.contains(&id) {
             for pane in self.model.split.clone() {
                 self.wake(pane);
@@ -569,12 +590,13 @@ impl Tabs {
     /// Show what should be: the active tab full size, or its split's panes
     /// side by side; the peek over it (hiding the page); nothing while the
     /// switcher is up.
-    fn layout(&self) {
+    pub fn layout(&self) {
         let bounds = self.container.bounds();
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
         let rects = split_rects(w, &self.model.ratios, SPLIT_GAP);
-        let covered = self.switcher.is_some();
+        // The switcher and the Activity view are drawn where the pages are.
+        let covered = self.switcher.is_some() || crate::activity::open();
         for tab in &self.tabs {
             let Some(live) = &tab.live else { continue };
             let pane = if split { self.model.split.iter().position(|&t| t == tab.id) } else { None };
@@ -583,12 +605,12 @@ impl Tabs {
                 None => bounds,
             };
             let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active);
-            show(live, frame, shown);
+            show(live, frame, shown, shown || crate::activity::casting(tab.id));
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
             let (x, y) = PEEK_INSET;
             let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
-            show(live, frame, !covered);
+            show(live, frame, !covered, !covered);
         }
     }
 
@@ -930,10 +952,11 @@ fn now() -> u64 {
 }
 
 /// Place a browser's view and tell CEF whether it shows.
-fn show(live: &Live, frame: NSRect, shown: bool) {
+/// `drawing`: the page keeps rendering (a screencast needs it) even when not `shown`.
+fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool) {
     live.view.setFrame(frame);
     live.view.setHidden(!shown);
-    live.browser.host().unwrap().was_hidden(!shown as i32);
+    live.browser.host().unwrap().was_hidden(!drawing as i32);
 }
 
 /// While the switcher is up: once ⌃ is no longer held, it picks.

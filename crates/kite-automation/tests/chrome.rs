@@ -16,7 +16,15 @@ fn setup(page: &str) -> Option<(Chrome, WsCdp)> {
     let chrome = Chrome::launch(&bin).unwrap();
     let (_, ws) = chrome.new_tab(&fixture(page)).unwrap();
     let cdp = WsCdp::connect(&ws).unwrap();
-    Page::new(&cdp).wait(&Wait { load: true, ..Default::default() }).unwrap();
+    // The load wait alone can pass on the tab's first about:blank: wait for the fixture's URL too.
+    let page = Page::new(&cdp);
+    for _ in 0..100 {
+        if page.eval("location.protocol").unwrap() == "file:" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    page.wait(&Wait { load: true, ..Default::default() }).unwrap();
     Some((chrome, cdp))
 }
 
@@ -213,4 +221,70 @@ fn selection_popup_calls_its_binding() {
     // Again after the next load (Kite installs it on every load end).
     page.navigate(&fixture("article.html")).unwrap();
     page.install_selection_popup().unwrap();
+}
+
+#[test]
+fn agent_cursor_moves_to_the_target_without_touching_the_page() {
+    let Some((_chrome, cdp)) = setup("form.html") else { return };
+    let page = Page::new(&cdp);
+    let snap = page.snapshot().unwrap();
+    let size = "[document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.body.innerText.length]";
+    let before = page.eval(size).unwrap();
+    assert_eq!(page.cursor_position().unwrap(), None);
+
+    // A click: the cursor ends on the button's middle, and the click still lands.
+    let button = find(&snap, "button", "Dismiss banner");
+    let middle = page.eval("(b => [b.x + b.width / 2, b.y + b.height / 2])(document.getElementById('dismiss').getBoundingClientRect())").unwrap();
+    assert!(page.click(&button).unwrap().contains("is gone"));
+    let (x, y) = page.cursor_position().unwrap().expect("a cursor");
+    assert!((x - middle[0].as_f64().unwrap()).abs() < 1.0 && (y - middle[1].as_f64().unwrap()).abs() < 1.0, "{x},{y} vs {middle}");
+
+    // Typing moves the same cursor on (one element, in a closed shadow root) and keeps the focus in the field.
+    page.type_text(&find(&snap, "textbox", "Notes"), "hi").unwrap();
+    let moved = page.cursor_position().unwrap().unwrap();
+    assert_ne!(moved, (x, y));
+    let facts = page.eval("(c => [document.querySelectorAll('kite-cursor').length, c.shadowRoot === null, getComputedStyle(c).pointerEvents, getComputedStyle(c).position, document.activeElement.id])(document.querySelector('kite-cursor'))").unwrap();
+    assert_eq!(facts, serde_json::json!([1, true, "none", "fixed", "notes"]));
+    page.hover(&find(&snap, "combobox", "Country")).unwrap();
+    page.select(&find(&snap, "combobox", "Country"), "Japan").unwrap();
+
+    // No layout shift: the document is as large as before, and the snapshot does not list the cursor.
+    let mut after = page.eval(size).unwrap();
+    after[2] = before[2].clone(); // (the banner's text went with it)
+    assert_eq!(after, before);
+    assert!(!page.snapshot().unwrap().contains("kite-cursor"));
+
+    page.remove_cursor().unwrap();
+    assert_eq!(page.cursor_position().unwrap(), None);
+    assert_eq!(page.eval("document.querySelectorAll('kite-cursor').length").unwrap(), 0);
+}
+
+#[test]
+fn screencast_frames_arrive_and_thumbnail_is_small() {
+    use kite_automation::screencast;
+    use std::sync::{Arc, Mutex};
+    let Some((_chrome, cdp)) = setup("form.html") else { return };
+    let frames: Arc<Mutex<Vec<(Vec<u8>, i64)>>> = Default::default();
+    let seen = frames.clone();
+    cdp.subscribe(screencast::FRAME, Box::new(move |params| seen.lock().unwrap().extend(screencast::frame(params))));
+    cdp.send("Page.startScreencast", screencast::params()).unwrap();
+    let page = Page::new(&cdp);
+    // Events are read while a call waits: change the page until a frame came.
+    for i in 0..50 {
+        if !frames.lock().unwrap().is_empty() {
+            break;
+        }
+        page.eval(&format!("document.title = 'tick {i}'; document.body.append('tick {i} ')")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let (jpeg, session) = frames.lock().unwrap().first().cloned().expect("a screencast frame");
+    assert_eq!(&jpeg[..2], &[0xff, 0xd8], "a JPEG");
+    cdp.send("Page.screencastFrameAck", serde_json::json!({"sessionId": session})).unwrap();
+    cdp.send("Page.stopScreencast", serde_json::json!({})).unwrap();
+
+    let small = page.thumbnail(320.0).unwrap();
+    assert_eq!(&small[..2], &[0xff, 0xd8], "a JPEG");
+    // A JPEG's size is in its SOF0 marker: ff c0, length, precision, height, width.
+    let sof = small.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+    assert_eq!(u16::from_be_bytes([small[sof + 7], small[sof + 8]]), 320);
 }

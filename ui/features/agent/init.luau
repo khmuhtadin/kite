@@ -11,6 +11,7 @@ local Composer = require("@self/composer")
 local Running = require("@self/running")
 local Subagents = require("@self/subagents")
 local Origin = require("@self/origin")
+local Timeline = require("@self/timeline")
 local Projects = require("@self/projects")
 local Page = require("@self/pagecard")
 local Settings = require("./settings")
@@ -62,6 +63,7 @@ function Panel.content(): any
 				min_h = 0,
 				Origin.view(),
 				Subagents.view(),
+				Timeline.view(),
 				Messages.view(),
 				Page.summary(),
 				Approval.view(),

@@ -65,6 +65,9 @@ H.cli_installed = ui.shared("kite.cli_installed", false)
 H.open_settings = ui.shared("kite.open_settings", nil :: { id: number, section: string, provider: string? }?)
 H.profiles = ui.shared("kite.profiles", {} :: { contract.Profile })
 H.board = ui.shared("kite.board", { project = nil, posts = {} } :: { project: number?, posts: { contract.BoardPost } })
+H.activity = ui.shared("kite.activity", {} :: { contract.ActivityTab })
+H.activity_open = ui.shared("kite.activity_open", false)
+H.timeline = ui.shared("kite.timeline", {} :: { contract.TimelineStep })
 H.mentions = ui.shared("kite.mentions", { q = "", items = {} } :: { q: string, items: { contract.Attachment } })
 
 -- The project with id `id` (tracked), or nil.

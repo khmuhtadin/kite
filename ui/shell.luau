@@ -13,6 +13,7 @@ local Sh = require("./kit/shaders")
 local Tabtools = require("./features/tabtools")
 local Activity = require("./features/activity")
 local Computer = require("./features/computer")
+local Full = require("./features/agent_full")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -41,6 +42,7 @@ function Shell.commands()
 	Pages.commands()
 	Tabtools.commands()
 	Activity.commands()
+	Full.commands()
 end
 
 -- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
@@ -273,6 +275,42 @@ local function strip(): any
 	}
 end
 
+-- The page card with the agent panel beside it, or, while the open chat is full-screen, the conversation.
+local function content(): any
+	return ui.presence(function()
+		return if Full.on:get() then "full" else "browse"
+	end, function(mode: string)
+		if mode == "full" then
+			return Full.view(Shell.page)
+		end
+		return ui.row {
+			w_full = true,
+			h_full = true,
+			ui.column {
+				grow = 1,
+				min_w = 0,
+				pt = S.gap,
+				pr = function()
+					return if H.panel:get() then 0 else S.gap
+				end,
+				pl = ui.tween(H.sidebar, { from = S.gap, to = 0, duration = M.sidebar, ease = M.ease.move }),
+				pb = S.gap,
+				strip(),
+				Computer.banner(),
+				Shell.page(),
+			},
+			Panel.view(),
+		}
+	end, {
+		grow = 1,
+		min_w = 0,
+		h_full = true,
+		mode = "wait",
+		enter = { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.enter },
+		exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+	})
+end
+
 function Shell.view(): any
 	local spacer, edge, sidebar = Sidebar.dock()
 	return ui.row {
@@ -280,20 +318,7 @@ function Shell.view(): any
 		h_full = true,
 		relative = true,
 		spacer,
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			pt = S.gap,
-			pr = function()
-				return if H.panel:get() then 0 else S.gap
-			end,
-			pl = ui.tween(H.sidebar, { from = S.gap, to = 0, duration = M.sidebar, ease = M.ease.move }),
-			pb = S.gap,
-			strip(),
-			Computer.banner(),
-			Shell.page(),
-		},
-		Panel.view(),
+		content(),
 		edge,
 		sidebar,
 	}

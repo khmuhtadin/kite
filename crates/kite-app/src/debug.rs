@@ -133,12 +133,19 @@ fn run(host: &ScriptHost, line: &str) {
             let value = zgx_script::Value::from_json(json).unwrap_or(zgx_script::Value::Nil);
             if crate::safety::ACTIONS.contains(&name) {
                 crate::safety::invoke(name, &value);
+            } else if crate::pages::ACTIONS.contains(&name) {
+                crate::pages::invoke(name, &value);
+            } else if crate::tab_actions::ACTIONS.contains(&name) {
+                let json = serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null);
+                crate::tab_actions::invoke(name, &json);
+            } else if name == "toggle_sidebar" {
+                host.run_command(name);
             } else {
                 crate::agent_runner::invoke(name, &value);
             }
         }
         "state" => {
-            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private"];
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project", "kite.permission_mode", "kite.browsers", "kite.suggestions", "kite.notice", "kite.adblock", "kite.boosts", "kite.downloads", "kite.dialogs", "kite.zoom", "kite.private", "kite.running", "kite.pending_count", "kite.board", "kite.projects", "kite.automations", "kite.memory", "kite.ai_enabled", "kite.spaces", "kite.space", "kite.folders", "kite.archive", "kite.split", "kite.peek", "kite.switcher", "kite.checks", "kite.bin", "kite.appearance", "kite.sidebar"];
             let parts: Vec<String> = keys
                 .iter()
                 .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))

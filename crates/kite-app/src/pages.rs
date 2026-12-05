@@ -110,78 +110,88 @@ pub fn jsdialog_handler(tab: TabId) -> JsdialogHandler {
 
 // --- Actions (contract.luau "Pages"). ---
 
+pub const ACTIONS: &[&str] = &[
+    "toggle_adblock",
+    "save_boost",
+    "remove_boost",
+    "toggle_boost",
+    "cancel_download",
+    "open_download",
+    "reveal_download",
+    "clear_downloads",
+    "respond_dialog",
+    "zoom_in",
+    "zoom_out",
+    "zoom_reset",
+    "set_ui_zoom",
+    "new_private_tab",
+    "unlock_private",
+];
+
 fn actions(host: &ScriptHost) {
-    fn text(arg: &Value) -> Option<String> {
-        match arg {
-            Value::Str(s) => Some(s.to_string()),
-            _ => None,
-        }
+    for name in ACTIONS {
+        host.action(*name, move |arg| invoke(name, &arg));
     }
-    fn json_of(arg: &Value) -> serde_json::Value {
-        serde_json::from_str(&arg.to_json()).unwrap_or(serde_json::Value::Null)
-    }
-    host.action("toggle_adblock", |arg| {
-        let site = text(&arg).or_else(|| active_url().map(|u| site(&u))).unwrap_or_default();
-        if !site.is_empty() {
-            crate::adblock::toggle_site(&site);
+}
+
+pub fn invoke(name: &str, arg: &Value) {
+    let text = match arg {
+        Value::Str(s) => Some(s.to_string()),
+        _ => None,
+    };
+    let v: serde_json::Value = serde_json::from_str(&arg.to_json()).unwrap_or(serde_json::Value::Null);
+    let id = arg.as_f64().map(|id| id as u32);
+    match name {
+        "toggle_adblock" => {
+            let site = text.or_else(|| active_url().map(|u| site(&u))).unwrap_or_default();
+            if !site.is_empty() {
+                crate::adblock::toggle_site(&site);
+            }
         }
-    });
-    host.action("save_boost", |arg| {
-        let v = json_of(&arg);
-        let host = v["host"].as_str().unwrap_or("");
-        let result = crate::boosts::save(&crate::boosts::dir(), host, v["css"].as_str().unwrap_or(""), v["js"].as_str().unwrap_or(""));
-        if let Err(e) = result {
-            crate::agent_runner::notice(json!({"text": format!("Boost not saved: {e}"), "kind": "error"}));
-        }
-        crate::boosts::publish();
-    });
-    host.action("remove_boost", |arg| {
-        if let Some(host) = text(&arg) {
-            crate::boosts::remove(&crate::boosts::dir(), &host);
+        "save_boost" => {
+            let host = v["host"].as_str().unwrap_or("");
+            let result = crate::boosts::save(&crate::boosts::dir(), host, v["css"].as_str().unwrap_or(""), v["js"].as_str().unwrap_or(""));
+            if let Err(e) = result {
+                crate::agent_runner::notice(json!({"text": format!("Boost not saved: {e}"), "kind": "error"}));
+            }
             crate::boosts::publish();
         }
-    });
-    host.action("toggle_boost", |arg| {
-        if let Some(host) = text(&arg) {
-            crate::boosts::toggle(&crate::boosts::dir(), &host);
-            crate::boosts::publish();
+        "remove_boost" => {
+            if let Some(host) = text {
+                crate::boosts::remove(&crate::boosts::dir(), &host);
+                crate::boosts::publish();
+            }
         }
-    });
-    host.action("cancel_download", |arg| {
-        if let Some(id) = arg.as_f64() {
-            crate::downloads::cancel(id as u32);
+        "toggle_boost" => {
+            if let Some(host) = text {
+                crate::boosts::toggle(&crate::boosts::dir(), &host);
+                crate::boosts::publish();
+            }
         }
-    });
-    host.action("open_download", |arg| {
-        if let Some(id) = arg.as_f64() {
-            crate::downloads::open(id as u32, false);
+        "cancel_download" => id.into_iter().for_each(crate::downloads::cancel),
+        "open_download" => id.into_iter().for_each(|id| crate::downloads::open(id, false)),
+        "reveal_download" => id.into_iter().for_each(|id| crate::downloads::open(id, true)),
+        "clear_downloads" => crate::downloads::clear(),
+        "respond_dialog" => {
+            if let Some(tab) = v["tab"].as_u64() {
+                crate::dialogs::respond(tab, v["accept"].as_bool().unwrap_or(false), v["text"].as_str().map(str::to_string));
+            }
         }
-    });
-    host.action("reveal_download", |arg| {
-        if let Some(id) = arg.as_f64() {
-            crate::downloads::open(id as u32, true);
+        "zoom_in" => crate::zoom::step(1),
+        "zoom_out" => crate::zoom::step(-1),
+        "zoom_reset" => crate::zoom::step(0),
+        "set_ui_zoom" => {
+            if let Some(z) = arg.as_f64() {
+                crate::zoom::set_ui(z);
+            }
         }
-    });
-    host.action("clear_downloads", |_| crate::downloads::clear());
-    host.action("respond_dialog", |arg| {
-        let v = json_of(&arg);
-        if let Some(tab) = v["tab"].as_u64() {
-            crate::dialogs::respond(tab, v["accept"].as_bool().unwrap_or(false), v["text"].as_str().map(str::to_string));
+        "new_private_tab" => {
+            let url = text.map(|t| crate::tabs::fix_url(&t)).unwrap_or_else(|| crate::tabs::NEW_TAB_URL.to_string());
+            crate::private::open(&url);
         }
-    });
-    host.action("zoom_in", |_| crate::zoom::step(1));
-    host.action("zoom_out", |_| crate::zoom::step(-1));
-    host.action("zoom_reset", |_| crate::zoom::step(0));
-    host.action("set_ui_zoom", |arg| {
-        if let Some(z) = arg.as_f64() {
-            crate::zoom::set_ui(z);
-        }
-    });
-    host.action("new_private_tab", |arg| {
-        let url = text(&arg).map(|t| crate::tabs::fix_url(&t)).unwrap_or_else(|| crate::tabs::NEW_TAB_URL.to_string());
-        crate::private::open(&url);
-    });
-    host.action("unlock_private", |_| crate::private::unlock());
+        "unlock_private" => crate::private::unlock(),
+        _ => {}
+    }
 }
 
 #[cfg(test)]

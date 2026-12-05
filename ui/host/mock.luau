@@ -1164,6 +1164,72 @@ return function(H: any): { [string]: any }
 		memoryState.retention = days
 		showMemory()
 	end
+	-- Context awareness: on in the gallery's "settings:awareness", off in "settings:awareness-off".
+	local awareness = {
+		enabled = false, paused_until = 0, desktop = false, accessibility = "not_asked", summary = false, retention = 7,
+		blocklist = { "bca.co.id", "klikbca.com", "bni.co.id", "bri.co.id", "*mandiri*", "paypal.com", "dashboard.stripe.com",
+			"accounts.google.com", "*.bank", "localhost", "127.0.0.1", "0.0.0.0", "[::1]", "*.local" },
+		skip_profiles = {}, today = 0, bytes = 0,
+	}
+	local capturesDeleted = false
+	local function showAwareness()
+		local some = awareness.enabled and not capturesDeleted
+		awareness.today = if some then 48 else 0
+		awareness.bytes = if some then 218_400 else 0
+		H.awareness:set(table.clone(awareness))
+	end
+	showAwareness()
+	mock.set_awareness = function(on: boolean)
+		awareness.enabled = on
+		awareness.paused_until = 0
+		awareness.desktop = on
+		showAwareness()
+	end
+	mock.pause_awareness = function(secs: number)
+		awareness.paused_until = if secs > 0 then os.time() + secs else 0
+		showAwareness()
+	end
+	mock.set_awareness_desktop = function(on: boolean)
+		awareness.desktop = on
+		showAwareness()
+	end
+	mock.request_accessibility = function()
+		awareness.accessibility = "denied"
+		showAwareness()
+	end
+	mock.open_accessibility_settings = function()
+		awareness.accessibility = "granted"
+		showAwareness()
+	end
+	mock.set_awareness_summary = function(on: boolean)
+		awareness.summary = on
+		showAwareness()
+	end
+	mock.set_awareness_retention = function(days: number)
+		awareness.retention = days
+		showAwareness()
+	end
+	mock.set_awareness_blocklist = function(list: { string })
+		awareness.blocklist = list
+		showAwareness()
+	end
+	mock.set_awareness_profile = function(arg: { profile: string, capture: boolean })
+		local skip = {}
+		for _, p in awareness.skip_profiles do
+			if p ~= arg.profile then
+				table.insert(skip, p)
+			end
+		end
+		if not arg.capture then
+			table.insert(skip, arg.profile)
+		end
+		awareness.skip_profiles = skip
+		showAwareness()
+	end
+	mock.delete_all_captures = function()
+		capturesDeleted = true
+		showAwareness()
+	end
 	mock.set_chat_memory = function(remember: boolean)
 		H.chat:update(function(c: any)
 			if c then

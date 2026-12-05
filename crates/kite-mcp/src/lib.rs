@@ -95,6 +95,15 @@ pub trait Memory: Send + Sync {
     fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String, String)>>;
     /// Append `text` to `file`, a path under the memory folder (None: preferences.md). `chat`: the chat it came from.
     fn write(&self, text: &str, file: Option<&str>, chat: Option<&str>) -> anyhow::Result<()>;
+    /// `history_search`: browsing history, plus context-awareness captures while capture is on, matching `query`
+    /// at or after `since` (unix seconds), best first: {id? (captures only), kind: page|app|visit, title, url, at, snippet?}.
+    fn history_search(&self, _query: &str, _since: i64) -> anyhow::Result<Vec<Value>> {
+        anyhow::bail!("history is not available here")
+    }
+    /// `history_read`: capture `id` as {kind, url, title, at, text}. Fails while capture is off.
+    fn history_read(&self, _id: i64) -> anyhow::Result<Value> {
+        anyhow::bail!("context awareness is off (Settings > Memory > Awareness)")
+    }
 }
 
 /// Kite itself, for the `kite_*` tools: `tool` is one of them (already approved), `args` its arguments.

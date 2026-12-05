@@ -130,6 +130,7 @@ pub const ACTIONS: &[&str] = &[
     "send_message",
     "stop_agent",
     "cancel_subagent",
+    "take_tab",
     "answer_approval",
     "pick_folder",
     "save_provider",
@@ -238,6 +239,11 @@ pub fn invoke(name: &str, arg: &Value) {
             }
         }
         "stop_agent" => stop_agent(),
+        "take_tab" => {
+            if let Some(tab) = arg["tab"].as_u64() {
+                orchestra::take_tab(tab);
+            }
+        }
         "cancel_subagent" => {
             if let Some(chat) = arg["chat"].as_i64() {
                 cancel_subagent(chat);

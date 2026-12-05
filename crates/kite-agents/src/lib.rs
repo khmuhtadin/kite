@@ -11,6 +11,7 @@ mod acp;
 mod claude;
 mod codex;
 mod detect;
+pub mod external;
 mod mcp;
 mod openai;
 mod proc;

@@ -181,6 +181,18 @@ fn cases() -> Vec<(&'static str, Value, Category)> {
         ("mcp__kite__memory_search", json!({"query": "rm -rf"}), Read),
         ("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}), WriteInProject),
         ("mcp__kite__memory_write", json!({"text": "Ships to /etc/hosts"}), WriteInProject),
+        // Kite's self-control tools
+        ("kite_status", json!({}), Read),
+        ("mcp__kite__kite_list_providers", json!({}), Read),
+        ("kite_list_importable", json!({}), Read),
+        ("kite_open_settings", json!({"section": "providers"}), Read),
+        ("kite_bookmarks", json!({"query": "rm -rf"}), Read),
+        ("kite_history_search", json!({"query": "sudo"}), Read),
+        ("mcp__kite__kite_add_provider", json!({"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "x"}), KiteSettings),
+        ("kite_remove_provider", json!({"name": "OpenRouter"}), KiteSettings),
+        ("kite_import_browser", json!({"from": "chrome"}), KiteSettings),
+        ("kite_set_write_in_project", json!({"value": "allow"}), KiteSettings),
+        ("kite_unknown", json!({}), KiteSettings),
         // Unknown tools ask
         ("mcp__other__do_thing", json!({}), Shell),
         // `kind` from a non-ACP agent is ignored

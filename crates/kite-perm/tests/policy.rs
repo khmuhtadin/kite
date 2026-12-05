@@ -282,3 +282,32 @@ fn describe_new_categories() {
     let c = describe(&act("Write", json!({"file_path": ".git/config"})));
     assert_eq!(c.headline, "Change agent, git or shell settings");
 }
+
+#[test]
+fn kite_settings_ask_and_are_remembered_per_tool_for_the_session() {
+    let add = act("mcp__kite__kite_add_provider", json!({"name": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "model": "m"}));
+    let mut p = Policy::default();
+    assert_eq!(p.decide(&add), (Category::KiteSettings, Decision::Ask));
+    assert_eq!(p.decide(&act("kite_status", json!({}))), (Category::Read, Decision::Allow));
+    assert!(Policy::rememberable(&add));
+    // "Project" is kept for the session only: never saved to rules.json.
+    p.remember(&add, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    let other = act("kite_add_provider", json!({"name": "Groq", "base_url": "https://api.groq.com/openai/v1", "model": "m"}));
+    assert_eq!(p.decide(&other).1, Decision::Allow);
+    assert_eq!(p.decide(&act("kite_remove_provider", json!({"name": "Groq"}))).1, Decision::Ask);
+    let card = describe(&add);
+    assert_eq!(card.headline, "Add a provider to Kite");
+    assert_eq!(row(&card.rows, "base_url"), Some("https://openrouter.ai/api/v1"));
+}
+
+#[test]
+fn kite_permission_changes_are_never_remembered() {
+    let a = act("kite_set_write_in_project", json!({"value": "allow"}));
+    let mut p = Policy::default();
+    assert_eq!(p.decide(&a), (Category::KiteSettings, Decision::Ask));
+    assert!(!Policy::rememberable(&a));
+    p.remember(&a, true, Scope::Session);
+    assert!(p.session.is_empty());
+    assert_eq!(p.decide(&a).1, Decision::Ask);
+}

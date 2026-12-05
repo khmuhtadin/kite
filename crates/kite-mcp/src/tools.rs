@@ -10,7 +10,7 @@ const REF: &str = "Element ref from a snapshot, like e12.";
 
 fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
     let mut props = props;
-    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write") {
+    if !matches!(name, "tabs" | "open" | "approve" | "memory_search" | "memory_write") && !name.starts_with("kite_") {
         props["tab"] = json!({"type": "integer", "description": TAB});
     }
     json!({
@@ -67,6 +67,29 @@ pub fn list() -> Value {
                 "text": {"type": "string", "description": "The note, e.g. \"The user prefers window seats.\""},
                 "tags": {"type": "string", "description": "Optional words to find it by, space separated."}
             }), &["text"], false),
+        // Kite itself. No tool changes the permission mode or rules, or reads API keys.
+        tool("kite_status", "Kite's state: version, open tab count, detected agents, providers (names, URLs, models, whether a key is set; never the key), permission mode, write_in_project, MCP port, Claude Code / Codex connections.",
+            json!({}), &[], true),
+        tool("kite_list_providers", "OpenAI-compatible providers configured in Kite: name, base_url, model, has_key. Keys are never shown.", json!({}), &[], true),
+        tool("kite_add_provider", "Add (or replace) an OpenAI-compatible provider in Kite and open Settings → Providers on it. Takes no API key: tell the user to paste the key there themselves, never in chat. The user approves this.",
+            json!({
+                "name": {"type": "string", "description": "Display name, e.g. \"OpenRouter\"."},
+                "base_url": {"type": "string", "description": "OpenAI-compatible base URL, e.g. https://openrouter.ai/api/v1"},
+                "model": {"type": "string", "description": "Model id at that provider, e.g. openai/gpt-5"}
+            }), &["name", "base_url", "model"], false),
+        tool("kite_remove_provider", "Remove a provider (and its key in the Keychain) from Kite. The user approves this.",
+            json!({"name": {"type": "string"}}), &["name"], false),
+        tool("kite_list_importable", "Browsers on this Mac Kite can import bookmarks and history from, with their profiles.", json!({}), &[], true),
+        tool("kite_import_browser", "Import bookmarks and history from every profile of another browser (ids from kite_list_importable). Cookies and passwords are never imported. The user approves this.",
+            json!({"from": {"type": "string", "description": "Browser id: chrome, arc, aside, ask or brave."}}), &["from"], false),
+        tool("kite_open_settings", "Open Kite's Settings on a section, so the user can do what only they may (paste an API key, change permissions).",
+            json!({"section": {"type": "string", "enum": ["providers", "agents", "mcp", "permissions", "import"]}}), &["section"], true),
+        tool("kite_set_write_in_project", "Whether agents may write files in the chat's project folder without asking (\"allow\") or must ask (\"ask\"). The user approves this every time.",
+            json!({"value": {"type": "string", "enum": ["allow", "ask"]}}), &["value"], false),
+        tool("kite_bookmarks", "The user's Kite bookmarks: those matching `query` (every word), or the first 50 without one.",
+            json!({"query": {"type": "string"}}), &[], true),
+        tool("kite_history_search", "Search the user's Kite browsing history (title and URL); without `query`, the most recent visits. At most 50, best first.",
+            json!({"query": {"type": "string"}}), &[], true),
         tool("approve", "Permission prompt handler for Claude Code's --permission-prompt-tool. Asks the Kite user to allow a tool call. Not for direct use.",
             json!({
                 "tool_name": {"type": "string"},
@@ -92,6 +115,10 @@ impl Server {
         }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");
+        }
+        if name.starts_with("kite_") {
+            self.check(name, args.clone(), chat)?;
+            return Ok(text(self.control.run(name, &args)?));
         }
         if name == "tabs" {
             self.check(name, args, chat)?;

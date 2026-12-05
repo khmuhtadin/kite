@@ -16,7 +16,7 @@ impl kite_mcp::Approver for LogApprover {
 
 fn main() -> anyhow::Result<()> {
     let browser = Arc::new(common::ChromeBrowser::launch().ok_or_else(|| anyhow::anyhow!("chrome-headless-shell not found"))?);
-    let result = kite_mcp::serve_stdio(browser.clone(), Arc::new(LogApprover), Arc::new(common::Notes::default()));
+    let result = kite_mcp::serve_stdio(browser.clone(), Arc::new(LogApprover), Arc::new(common::Notes::default()), Arc::new(common::Kite::default()));
     browser.chrome.kill(); // stdin closed: the agent is done
     result
 }

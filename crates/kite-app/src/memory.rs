@@ -149,6 +149,10 @@ fn tick() {
         let dir = dir();
         if let Some(Some((prompt, upto))) = store_glue::with(|s| s.memory_distill_prompt(&dir, chat, &local_date(self::now()))) {
             match page_summary::one_shot(agent, &prompt) {
+                // Switched off or told not to remember while the model worked: the reply is dropped.
+                Ok(_) if !enabled() || !remembers(chat) => {
+                    store_glue::with(|s| s.memory_mark_distilled(chat));
+                }
                 Ok(reply) => {
                     store_glue::with(|s| s.memory_distill_apply(&dir, chat, upto, &reply));
                 }
@@ -176,7 +180,8 @@ impl kite_mcp::Memory for KiteMemory {
         // A plain sentence becomes a list item.
         let text = if text.contains('\n') || text.starts_with(['-', '#']) { text.to_string() } else { format!("- {text}") };
         let edit = MemoryEdit { file: file.unwrap_or("preferences.md").to_string(), op: "append".into(), text };
-        let chat = chat.and_then(|c| c.parse().ok());
+        let chat: Option<i64> = chat.and_then(|c| c.parse().ok());
+        anyhow::ensure!(chat.is_none_or(remembers), "The user asked not to remember this chat");
         store_glue::with(|s| Ok(s.memory_apply(&dir(), &edit, chat))).ok_or_else(|| anyhow::anyhow!("memory write failed"))??;
         main_thread::run(publish);
         Ok(())
@@ -212,6 +217,8 @@ pub fn invoke(name: &str, arg: &Json) -> bool {
             store_glue::with(|s| Ok(s.memory_set(&dir, file, "", None)))
         }
         "memory_revert" => store_glue::with(|s| Ok(s.memory_revert(&dir, arg.as_i64().unwrap_or(0)))),
+        // A chat is being distilled right now: its edits would land in the emptied folder.
+        "memory_forget_all" if BUSY.load(Ordering::Relaxed) => Some(Err(anyhow::anyhow!("Memory is being updated. Try again in a moment."))),
         "memory_forget_all" => {
             OPEN.lock().unwrap().clear();
             store_glue::with(|s| Ok(s.memory_forget(&dir)))

@@ -90,6 +90,9 @@ impl Server {
         if name == "approve" {
             return Ok(text(self.approve(&args, chat).to_string()));
         }
+        if crate::net::NAMES.contains(&name) {
+            return self.call_net(name, args, chat);
+        }
         if !list().as_array().unwrap().iter().any(|t| t["name"] == name) {
             bail!("unknown tool {name}");
         }
@@ -171,7 +174,7 @@ impl Server {
     }
 
     /// Ask the Approver before a browser action.
-    fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
+    pub(crate) fn check(&self, tool: &str, args: Value, chat: Option<&str>) -> anyhow::Result<()> {
         let action = kite_perm::Action { agent: self.agent(), tool: tool.into(), args, project_root: None };
         if !self.approver.approve(chat, action) {
             bail!("the user denied {tool}");
@@ -194,7 +197,7 @@ impl Server {
         }
     }
 
-    fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
+    pub(crate) fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
         if let Some(t) = args["tab"].as_u64() {
             self.set_current(t);
             return Ok(t);

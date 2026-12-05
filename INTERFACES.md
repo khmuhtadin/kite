@@ -13,7 +13,7 @@ kite-app ──> kite-agents ──> kite-perm
 
 ## kite-perm (pure, no I/O except rules file)
 ```rust
-pub enum Category { Read, ReadOutside, WriteInProject, WriteOutside, WriteConfig, Shell, ShellDestructive, Send, Pay, Signin, Browse, Script }
+pub enum Category { Read, ReadOutside, WriteInProject, WriteOutside, WriteConfig, Shell, ShellDestructive, Send, Pay, Signin, Browse, Script, Request }
 pub struct Action { pub agent: String, pub tool: String, pub args: serde_json::Value, pub project_root: Option<PathBuf> }
 pub enum Decision { Allow, Ask, Deny }
 pub enum Scope { Once, Session, Project }          // what "remember" means
@@ -35,6 +35,7 @@ Categories and defaults:
 - `write_config` (always ask, never remembered): any path with a `.claude/`, `.git/`, `.codex/`, `.gemini/`, `.opencode/`, `.vscode/` or `LaunchAgents/` component, `.mcp.json`, shell rc files, sensitive files. A shell redirect into one is `shell_destructive`.
 - `shell_destructive`, `send`, `pay` (always ask, never remembered). The destructive check also runs on the command with all quotes and backslashes stripped and splits on subshells/substitutions.
 - `browse` (allow; WebFetch and ACP fetch too), `script` (`eval`, ask), `signin` (ask): rules match the site origin of the action's `url` (kite-mcp adds the tab's url), never the element label. Enter / submit in a message, comment, reply, post, tweet or chat field is `send`.
+- `request` (kite-mcp `request`, HTTP with the user's session): GET/HEAD (or no method) is `browse`; any other method is `request` (ask, remembered per site origin + method, e.g. `https://a.com POST`); a non-GET to a path with a word like checkout, pay, payment(s), order(s), purchase or billing is `pay`. `network` is `read`, `web_read` is `browse`. kite-mcp passes `url` and the upper-cased `method` in args.
 - Rules with an empty subject are never made, and stored rules are ignored for actions that are not rememberable. ACP's `kind` in args is only honoured for agents named `acp:<name>`.
 - Paths: `~` expanded, relative to the project (or the command's `cwd`), symlinks resolved by canonicalizing the deepest existing ancestor; a `..` after it means outside.
 
@@ -46,6 +47,11 @@ pub trait Cdp: Send + Sync { fn send(&self, method: &str, params: Value) -> anyh
 pub struct Page<'a> { cdp: &'a dyn Cdp, refs: RefMap }
 // snapshot (Accessibility.getFullAXTree -> compact text tree with refs "e12"), click/type/fill/select/press/
 // scroll/hover/wait/eval/text/screenshot/navigate(with load wait + one retry). Input via Input.dispatch* (trusted).
+// net.rs: request(&net::Request) -> Value  // fetch(url, {credentials:"include"}) in the page via Runtime.evaluate:
+//          {status, url, redirected, headers, body (json | text | base64, cut at 100 KB), truncated}
+//          network(seconds, reload) -> Vec<Value> // hooks fetch/XHR in the page (Cdp has no events), returns and
+//          clears {type, method, url, status, content_type, request_headers (Authorization/Cookie redacted),
+//          request_body, response} (bodies cut at 2000 chars). reload: hook via addScriptToEvaluateOnNewDocument, reload, remove.
 ```
 Integration tests run against a real Chrome/Chromium launched headless with `--remote-debugging-port` (websocket Cdp impl in tests or behind a `ws` feature).
 
@@ -62,7 +68,8 @@ pub trait Memory: Send + Sync { fn search(&self, q: &str) -> anyhow::Result<Vec<
 pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memory>) -> anyhow::Result<()>;
 pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: ..) -> anyhow::Result<()>; // Streamable HTTP, Bearer token, already bound
 ```
-Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write` (kite-store memory; kite-perm: Read / WriteInProject),
+payload tools in `net.rs`: `request` {url, method?, headers?, body? (string or JSON), as?: text|json|base64, tab?} runs in `tab`, else a tab already on the url's origin (current first), else a new tab opened on that origin; `network` {seconds? (default 2), reload?, tab?}; `web_read` {url} (ureq GET, no cookies, title + JSON-LD + text from HTML, cut at 50 KB), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.
 Also a `kite mcp` stdio→HTTP bridge mode so external agents can use a running Kite (port+token read from `~/Library/Application Support/Kite/mcp.json`).
 

@@ -28,18 +28,30 @@ pub struct OpenAiSession {
 impl OpenAiSession {
     pub fn start(base_url: &str, model: &str, cfg: SessionConfig) -> anyhow::Result<Self> {
         let mut tools = builtin_tools();
-        let mut mcp = None;
+        // Kite's server ("": its tools keep their names), then the user's (tools named `<server>__<tool>`).
+        let mut mcps = Vec::new();
         if !cfg.mcp_url.is_empty() {
-            let mut m = Mcp::connect(&cfg.mcp_url, &cfg.mcp_token)?;
+            mcps.push((String::new(), Mcp::connect(&cfg.mcp_url, &cfg.mcp_token)?));
+        }
+        for server in cfg.mcp_servers.iter().filter(|m| m.name != "kite") {
+            match Mcp::connect_server(server, &cfg.cwd) {
+                Ok(m) => mcps.push((server.name.clone(), m)),
+                Err(e) => eprintln!("kite-agents: mcp server {}: {e:#}", server.name),
+            }
+        }
+        for (server, m) in &mut mcps {
             for t in m.tools()? {
-                if t["name"] == "approve" {
+                if server.is_empty() && t["name"] == "approve" {
                     continue; // Claude Code's permission hook, not a browser tool
                 }
+                let name = match server.as_str() {
+                    "" => t["name"].as_str().unwrap_or("").to_string(),
+                    s => format!("{s}__{}", t["name"].as_str().unwrap_or("")),
+                };
                 tools.push(json!({"type": "function", "function": {
-                    "name": t["name"], "description": t["description"], "parameters": t["inputSchema"],
+                    "name": name, "description": t["description"], "parameters": t["inputSchema"],
                 }}));
             }
-            mcp = Some(m);
         }
         let (cmd_tx, cmd_rx) = channel();
         let (tx, rx) = channel();
@@ -49,7 +61,7 @@ impl OpenAiSession {
             http: ureq::Agent::config_builder().http_status_as_error(false).build().into(),
             messages: vec![json!({"role": "system", "content": system_prompt(&cfg.cwd)})],
             tools,
-            mcp,
+            mcps,
             cfg,
             cmds: cmd_rx,
             events: tx,
@@ -83,6 +95,11 @@ impl Session for OpenAiSession {
             let _ = cmds.send(Cmd::Stop);
         })
     }
+
+    fn sender(&self) -> crate::Sender {
+        let cmds = self.cmds.clone();
+        Box::new(move |prompt| cmds.send(Cmd::Prompt(prompt.into())).map_err(|_| anyhow::anyhow!("agent loop ended")))
+    }
 }
 
 fn system_prompt(cwd: &Path) -> String {
@@ -99,7 +116,7 @@ struct Loop {
     http: ureq::Agent,
     messages: Vec<Value>,
     tools: Vec<Value>,
-    mcp: Option<Mcp>,
+    mcps: Vec<(String, Mcp)>,
     cfg: SessionConfig,
     cmds: Receiver<Cmd>,
     events: Sender<Event>,
@@ -171,6 +188,9 @@ impl Loop {
     /// Returns false when the session was stopped.
     fn turn(&mut self) -> bool {
         for _ in 0..MAX_ROUNDS {
+            if !self.take_steers() {
+                return false;
+            }
             let reply = match self.complete() {
                 Ok(r) => r,
                 Err(e) => {
@@ -193,7 +213,9 @@ impl Loop {
             for (id, name, args) in reply.calls {
                 let input: Value = serde_json::from_str(&args).unwrap_or(json!({}));
                 self.emit(Event::ToolCall { id: id.clone(), name: name.clone(), input: input.clone() });
-                self.emit(Event::Permission { id: id.clone(), action: action("openai", &name, input.clone(), &self.cfg) });
+                // A user server's tool asks as `mcp__<server>__<tool>` (kite-perm: unknown, remembered per tool).
+                let tool = if name.contains("__") { format!("mcp__{name}") } else { name.clone() };
+                self.emit(Event::Permission { id: id.clone(), action: action("openai", &tool, input.clone(), &self.cfg) });
                 let Some(allow) = self.wait_respond(&id) else { return false };
                 let (mut output, is_error) = if allow { self.run_tool(&name, &input) } else { ("denied by user".into(), true) };
                 truncate(&mut output);
@@ -205,7 +227,23 @@ impl Loop {
         self.emit(Event::Done { cost_usd: None })
     }
 
-    /// None when stopped. Prompts sent meanwhile run after this turn.
+    /// Prompts sent while the turn runs join it before the next round. False when stopped.
+    fn take_steers(&mut self) -> bool {
+        loop {
+            match self.cmds.try_recv() {
+                Ok(Cmd::Prompt(p)) => self.queued.push_back(p),
+                Ok(Cmd::Respond(..)) => {}
+                Ok(Cmd::Stop) => return false,
+                Err(_) => break,
+            }
+        }
+        for p in self.queued.drain(..) {
+            self.messages.push(json!({"role": "user", "content": p}));
+        }
+        true
+    }
+
+    /// None when stopped. Prompts sent meanwhile join the turn (`take_steers`).
     fn wait_respond(&mut self, id: &str) -> Option<bool> {
         loop {
             match self.cmds.recv() {
@@ -251,8 +289,9 @@ impl Loop {
         let r = if BUILTIN.contains(&name) {
             builtin(&self.cfg.cwd, name, input)
         } else {
-            match &mut self.mcp {
-                Some(m) => return m.call_tool(name, input).unwrap_or_else(|e| (e.to_string(), true)),
+            let (server, tool) = name.split_once("__").unwrap_or(("", name));
+            match self.mcps.iter_mut().find(|(s, _)| s == server) {
+                Some((_, m)) => return m.call_tool(tool, input).unwrap_or_else(|e| (e.to_string(), true)),
                 None => Err(format!("unknown tool {name}")),
             }
         };
@@ -388,6 +427,30 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert_eq!(r.text, "Hello");
         assert_eq!(r.calls, vec![("call_a".to_string(), "read_file".to_string(), r#"{"path":"a.txt"}"#.to_string())]);
+    }
+
+    #[test]
+    fn steer_joins_the_turn() {
+        let (cmd_tx, cmd_rx) = channel();
+        let (tx, _rx) = channel();
+        let mut lp = Loop {
+            url: String::new(),
+            model: String::new(),
+            http: ureq::Agent::config_builder().build().into(),
+            messages: vec![json!({"role": "user", "content": "first"})],
+            tools: Vec::new(),
+            mcps: Vec::new(),
+            cfg: SessionConfig::default(),
+            cmds: cmd_rx,
+            events: tx,
+            queued: VecDeque::new(),
+        };
+        let session = OpenAiSession { cmds: cmd_tx, rx: channel().1 };
+        (session.sender())("go left").unwrap();
+        assert!(lp.take_steers());
+        assert_eq!(lp.messages[1], json!({"role": "user", "content": "go left"}));
+        (session.stopper())();
+        assert!(!lp.take_steers());
     }
 
     #[test]

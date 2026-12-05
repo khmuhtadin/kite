@@ -318,3 +318,15 @@ fn mode_is_saved() {
     std::fs::write(&path, r#"{"write_in_project": "allow", "rules": []}"#).unwrap();
     assert_eq!(Policy::load(&path).unwrap().mode, Mode::Guard);
 }
+
+#[test]
+fn user_mcp_tools_ask_and_remember_per_tool() {
+    let mut p = Policy::default();
+    let a = act("mcp__notes__create", json!({"command": "anything", "title": "x"}));
+    assert_eq!(p.decide(&a), (Category::Shell, Decision::Ask));
+    assert!(Policy::rememberable(&a));
+    p.remember(&a, true, Scope::Session);
+    assert_eq!(p.decide(&act("mcp__notes__create", json!({"title": "y"}))).1, Decision::Allow);
+    assert_eq!(p.decide(&act("mcp__notes__delete", json!({}))).1, Decision::Ask);
+    assert_eq!(p.decide(&act("mcp__kite__show", json!({"kind": "table"}))), (Category::Read, Decision::Allow));
+}

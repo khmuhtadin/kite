@@ -6,39 +6,50 @@ use cef::*;
 use kite_store::cookies::{read_chrome_cookies, ChromeCookie};
 use serde_json::json;
 
-/// The Keychain service holding a browser's cookie password.
-pub(crate) fn service(id: &str, name: &str) -> String {
+/// The Keychain item (service, account) holding a browser's cookie and password key. Most are found by service
+/// alone; Ask keeps two items under its service, the key under the account "Chromium".
+pub(crate) fn keychain_item(id: &str, name: &str) -> (String, Option<&'static str>) {
     match id {
-        "chrome" => "Chrome Safe Storage".into(),
-        "edge" => "Microsoft Edge Safe Storage".into(),
-        _ => format!("{name} Safe Storage"),
+        "chrome" => ("Chrome Safe Storage".into(), None),
+        "edge" => ("Microsoft Edge Safe Storage".into(), None),
+        "ask" => ("Ask Safe Storage Keys".into(), Some("Chromium")),
+        _ => (format!("{name} Safe Storage"), None),
     }
 }
 
-/// `security find-generic-password -w -s <service>` (by service only: account names differ).
-pub(crate) fn keychain_password(service: &str) -> anyhow::Result<String> {
-    let out = std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-w", "-s", service]).output()?;
+/// `security find-generic-password -w -s <service> [-a <account>]`. macOS asks the user once (the item is the
+/// other browser's). The value never leaves this process.
+pub(crate) fn keychain_password(id: &str, name: &str) -> anyhow::Result<String> {
+    let (service, account) = keychain_item(id, name);
+    let mut cmd = std::process::Command::new("/usr/bin/security");
+    cmd.args(["find-generic-password", "-w", "-s", &service]);
+    if let Some(account) = account {
+        cmd.args(["-a", account]);
+    }
+    let out = cmd.output()?;
     if !out.status.success() {
-        anyhow::bail!("no Keychain item {service:?} (or access was refused)");
+        anyhow::bail!("macOS didn't give Kite the Keychain password ({service}). Import again and choose Allow.");
     }
     Ok(String::from_utf8(out.stdout)?.trim_end_matches('\n').to_string())
+}
+
+/// Every profile's cookies, decrypted with the browser's key (a worker thread).
+pub(crate) fn read_all(id: &str, password: &str) -> anyhow::Result<Vec<ChromeCookie>> {
+    let mut all = Vec::new();
+    for dir in library::profiles(id) {
+        let file = [dir.join("Network/Cookies"), dir.join("Cookies")].into_iter().find(|p| p.exists());
+        if let Some(file) = file {
+            all.extend(read_chrome_cookies(&file, password)?);
+        }
+    }
+    Ok(all)
 }
 
 /// Read every profile's cookies on a worker thread, then set them in Kite profile `into` on the main thread.
 pub fn import(from: String, into: String) {
     let Some(&(id, name, _)) = library::BROWSERS.iter().find(|b| b.0 == from) else { return };
     std::thread::spawn(move || {
-        let result = (|| -> anyhow::Result<Vec<ChromeCookie>> {
-            let password = keychain_password(&service(id, name))?;
-            let mut all = Vec::new();
-            for dir in library::profiles(id) {
-                let file = [dir.join("Network/Cookies"), dir.join("Cookies")].into_iter().find(|p| p.exists());
-                if let Some(file) = file {
-                    all.extend(read_chrome_cookies(&file, &password)?);
-                }
-            }
-            Ok(all)
-        })();
+        let result = keychain_password(id, name).and_then(|password| read_all(id, &password));
         main_thread::run(move || match result {
             Ok(cookies) => {
                 let n = set_all(&cookies, &into);
@@ -56,7 +67,7 @@ fn now_1601() -> i64 {
 }
 
 /// Main thread. Returns how many CEF accepted. Expired cookies are skipped.
-fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
+pub(crate) fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
     let Some(manager) = crate::profiles::cookie_manager(into) else { return 0 };
     let now = now_1601();
     let mut n = 0;

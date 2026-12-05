@@ -22,6 +22,7 @@ pub fn install(host: &ScriptHost) {
     crate::zoom::publish();
     crate::private::install();
     crate::vault::install(host);
+    crate::permissions::install();
     actions(host);
 }
 
@@ -63,10 +64,11 @@ pub fn active_browser() -> Option<Browser> {
 
 // --- Hooks from tabs.rs's load handler (main thread). ---
 
-pub fn on_load_start(_tab: TabId, browser: &Browser, frame: &Frame) {
+pub fn on_load_start(tab: TabId, browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    crate::permissions::forget_tab(tab);
     crate::zoom::apply(browser, &CefString::from(&frame.url()).to_string());
 }
 
@@ -135,6 +137,8 @@ pub const ACTIONS: &[&str] = &[
     "set_ui_zoom",
     "new_private_tab",
     "unlock_private",
+    "answer_permission",
+    "reset_site_permission",
 ];
 
 fn actions(host: &ScriptHost) {
@@ -199,6 +203,16 @@ pub fn invoke(name: &str, arg: &Value) {
             crate::private::open(&url);
         }
         "unlock_private" => crate::private::unlock(),
+        "answer_permission" => {
+            if let Some(id) = v["id"].as_u64() {
+                crate::permissions::answer(id, v["allow"].as_bool().unwrap_or(false), v["remember"].as_bool().unwrap_or(true));
+            }
+        }
+        "reset_site_permission" => {
+            if let Some(site) = v["site"].as_str() {
+                crate::permissions::reset_site(site, v["kind"].as_str());
+            }
+        }
         _ => {}
     }
 }

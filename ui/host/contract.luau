@@ -703,4 +703,74 @@ for _, name in { "computer_set_enabled", "computer_permission", "computer_stop",
 	"computer_refresh" } do
 	table.insert(M.actions, name)
 end
+-- ── Site permissions (fx/platform) ──────────────────────────────────────────────────────────────────────────────
+-- A page asks for the camera, microphone, screen, location, notifications or the clipboard (CEF's permission
+-- handler). With no saved answer for its site, Kite asks over the page (`kite.permission_prompt`); Allow and Block are
+-- kept per site in permissions.json (a block of any kind asked blocks the request). Camera and microphone also need
+-- macOS's consent: Kite asks for it before the site gets them (refused: a notice and the System Settings pane).
+export type PermissionPrompt = {
+	id: number,
+	tab: number,
+	site: string,      -- host without www. ("meet.google.com")
+	kinds: { string }, -- "camera" | "microphone" | "screen" | "location" | "notifications" | "clipboard"
+}
+export type SitePermission = { site: string, kind: string, allow: boolean }
+-- `kite.permission_prompt`: { PermissionPrompt } open questions, at most one per tab.
+-- `kite.site_permissions`: { SitePermission } the saved answers (site info lists the active site's).
+-- Actions:
+--   answer_permission      arg: { id: number, allow: boolean, remember: boolean? } (remember defaults to true)
+--   reset_site_permission  arg: { site: string, kind: string? } forget one kind, or all of the site's (kind nil)
+for _, name in { "answer_permission", "reset_site_permission" } do
+	table.insert(M.actions, name)
+end
+
+-- ── Import everything (fx/platform) ─────────────────────────────────────────────────────────────────────────────
+-- `import_all`: every profile of a browser: bookmarks (Arc: pinned tabs and Favorites from StorableSidebar.json; Ask:
+-- app.json), history (copied first, with the WAL; visits already there are skipped), saved passwords (into the vault)
+-- and sign-ins (cookies, into a Kite profile) with one Keychain question for that browser's key, and the list of its
+-- extensions. Safari, Firefox and Zen: bookmarks and history. Values are never shown, only counts.
+export type ImportProgress = {
+	from: string,
+	name: string,
+	running: boolean,
+	step: string, -- "bookmarks" | "history" | "extensions" | "passwords" | "cookies" ("" when done)
+	counts: { bookmarks: number?, history: number?, passwords: number?, cookies: number?, extensions: number? }, -- new ones
+	errors: { [string]: string }, -- kind -> why it was not imported
+	extensions: { { id: string, name: string } },
+}
+-- `kite.import`: ImportProgress? the running or last import (a notice also says the summary when it ends).
+-- Actions:
+--   import_all  arg: { from: string, profile: string? } (`kite.browsers` id; profile: where sign-ins go, nil = "default")
+for _, name in { "import_all" } do
+	table.insert(M.actions, name)
+end
+
+-- ── Assistant and capabilities (fx/platform) ────────────────────────────────────────────────────────────────────
+-- Settings › Assistant: what goes before every agent's first prompt (chats, subagents, automations): its name, the
+-- language of answers ("system": the Mac's first language), a tone and the user's own instructions; and the agent
+-- and folder new chats start with ("" = Kite's choice: the first agent found, ~/Kite).
+export type Assistant = {
+	name: string,
+	language: string,        -- "system" | a `languages` code
+	system_language: string, -- the Mac's, by name ("Indonesian")
+	tone: string,            -- "balanced" | "concise" | "friendly" | "formal"
+	instructions: string,
+	default_agent: string,   -- an agent id (`kite.agents`) or ""
+	default_folder: string,  -- an absolute folder or ""
+	languages: { { code: string, name: string } },
+}
+-- Settings › Capabilities. Off, a capability's Kite tools are hidden from every agent (tools/list) and refused;
+-- `outside_files` off refuses reads and writes outside the chat's folder without asking. Memory, computer use,
+-- context awareness and notifications are switched with their own actions (set_memory_enabled,
+-- computer_set_enabled, set_awareness, set_notifications); memory and computer use off hide their tools too.
+export type Capabilities = { browser: boolean, web: boolean, subagents: boolean, outside_files: boolean }
+-- `kite.assistant`: Assistant.  `kite.capabilities`: Capabilities.
+-- Actions:
+--   set_assistant          arg: { name: string?, language: string?, tone: string?, instructions: string?,
+--                          default_agent: string?, default_folder: string? } (the fields given change)
+--   pick_assistant_folder  no arg; a folder picker for default_folder
+--   set_capability         arg: { name: "browser" | "web" | "subagents" | "outside_files", on: boolean }
+for _, name in { "set_assistant", "pick_assistant_folder", "set_capability" } do
+	table.insert(M.actions, name)
+end
 return M

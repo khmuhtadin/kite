@@ -35,21 +35,50 @@ pub fn profiles(id: &str) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
-            (name == "Default" || name.starts_with("Profile ")) && p.join("History").exists()
+            (name == "Default" || name.starts_with("Profile ")) && has_data(p)
         })
         .collect();
     found.sort();
-    if root.join("History").exists() {
+    if has_data(&root) {
         found.push(root);
     }
     found
+}
+
+/// A profile folder Kite can import from: some profiles keep bookmarks or logins but no history yet.
+fn has_data(dir: &Path) -> bool {
+    ["History", "Bookmarks", "Login Data", "Cookies", "Network/Cookies"].iter().any(|f| dir.join(f).exists())
+}
+
+/// A Chromium browser's app folder (`~/Library/Application Support/<dir>`): Arc's sidebar and Ask's app.json
+/// are next to (or above) its profiles.
+pub fn root(id: &str) -> Option<PathBuf> {
+    let (_, _, dir) = BROWSERS.iter().find(|b| b.0 == id)?;
+    Some(home().join("Library/Application Support").join(dir))
+}
+
+/// Its folder is there but macOS keeps it from Kite (Chrome, Brave and Edge ask for Full Disk Access).
+fn locked(id: &str) -> bool {
+    root(id).is_some_and(|r| std::fs::read_dir(r).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied))
+}
+
+/// Profiles to import from, or why there are none.
+fn found(id: &str, name: &str) -> anyhow::Result<Vec<PathBuf>> {
+    if locked(id) {
+        anyhow::bail!("macOS keeps {name}'s folder from Kite. Turn on Kite in System Settings › Privacy & Security › Full Disk Access, then import again.");
+    }
+    let list = profiles(id);
+    if list.is_empty() {
+        anyhow::bail!("No {name} profile on this Mac");
+    }
+    Ok(list)
 }
 
 /// `kite.browsers`: the browsers with a profile on disk.
 pub fn publish_browsers() {
     let list: Vec<Json> = BROWSERS
         .iter()
-        .filter(|(id, ..)| !profiles(id).is_empty())
+        .filter(|(id, ..)| !profiles(id).is_empty() || locked(id))
         .map(|(id, name, _)| json!({"id": id, "name": name, "cookies": true}))
         .chain(crate::import_more::browsers())
         .collect();
@@ -87,18 +116,48 @@ pub fn import(from: String) {
 /// Import now (a worker thread). Returns "Imported N bookmarks and M history entries from <name>".
 pub fn import_now(from: &str) -> anyhow::Result<String> {
     let Some((_, name, _)) = BROWSERS.iter().find(|b| b.0 == from) else { anyhow::bail!("Kite cannot import from {from}") };
-    let (mut bookmarks, mut visits) = (0, 0);
-    for dir in profiles(from) {
+    let bookmarks = import_bookmarks(from)?;
+    let visits = import_history(from)?;
+    Ok(format!("Imported {bookmarks} bookmarks and {visits} history entries from {name}"))
+}
+
+/// Every profile's Bookmarks file, plus Arc's pinned tabs and Favorites and Ask's own bookmarks (neither keeps
+/// them in a Bookmarks file). Returns how many were new.
+pub fn import_bookmarks(from: &str) -> anyhow::Result<usize> {
+    let name = BROWSERS.iter().find(|b| b.0 == from).map_or(from, |b| b.1);
+    let mut n = 0;
+    for dir in found(from, name)? {
         let marks = dir.join("Bookmarks");
         if marks.exists() {
-            bookmarks += store_glue::with_mut(|s| s.import_chrome_bookmarks(&marks))
+            n += store_glue::with_mut(|s| s.import_chrome_bookmarks(&marks))
                 .ok_or_else(|| anyhow::anyhow!("Could not import {}", marks.display()))?;
         }
-        let history = dir.join("History");
-        visits += store_glue::with_mut(|s| s.import_chrome_history(&history))
-            .ok_or_else(|| anyhow::anyhow!("Could not import {}", history.display()))?;
     }
-    Ok(format!("Imported {bookmarks} bookmarks and {visits} history entries from {name}"))
+    let extra = match from {
+        "arc" => root(from).map(|r| r.parent().unwrap().join("StorableSidebar.json")),
+        "ask" => root(from).map(|r| r.join("app.json")),
+        _ => None,
+    };
+    if let Some(file) = extra.filter(|f| f.exists()) {
+        let text = std::fs::read_to_string(&file)?;
+        let list = if from == "arc" { kite_store::import_more::arc_sidebar(&text) } else { kite_store::import_more::ask_bookmarks(&text) };
+        n += store_glue::with_mut(|s| s.import_bookmark_list(&list)).ok_or_else(|| anyhow::anyhow!("Could not import {}", file.display()))?;
+    }
+    Ok(n)
+}
+
+/// Every profile's History. Returns how many visits were new.
+pub fn import_history(from: &str) -> anyhow::Result<usize> {
+    let name = BROWSERS.iter().find(|b| b.0 == from).map_or(from, |b| b.1);
+    let mut n = 0;
+    for dir in found(from, name)? {
+        let history = dir.join("History");
+        if history.exists() {
+            n += store_glue::with_mut(|s| s.import_chrome_history(&history))
+                .ok_or_else(|| anyhow::anyhow!("Could not import {}", history.display()))?;
+        }
+    }
+    Ok(n)
 }
 
 /// `kite.suggestions` for what is typed in the omnibox: bookmarks, then history, one row per URL.

@@ -6,7 +6,9 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 
 - Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload.
 - Tab sleep: a tab that has not been shown for 20 minutes (`KITE_TAB_SLEEP_MINUTES`) closes its browser and keeps a screenshot. Tabs playing audio or using the camera or microphone stay awake.
-- Imports bookmarks and history from Chrome, Arc, Brave, Aside and Ask.
+- Imports from Chrome, Arc, Brave, Aside, Ask, Dia and other Chromium browsers (every profile: bookmarks, Arc's pinned tabs, history, saved passwords, sign-ins, the list of extensions), and bookmarks and history from Safari, Firefox and Zen (Settings › Import).
+- Sites ask before using the camera, microphone, screen, location, notifications or clipboard; the answer is kept per site.
+- Settings › Assistant (name, language, tone, instructions for every agent, default agent and folder) and Settings › Capabilities (browser use, web requests, subagents, files outside projects, ...: off hides their tools).
 - Agent side panel (⌘E, new chat ⌘⇧E): streaming replies, tool rows, status, stop, a project folder per chat, and a model picker per chat.
 - Detects Claude Code, Codex and ACP agents. OpenAI-compatible providers (base URL, model, API key in the Keychain) use a small built-in loop with `read_file`, `write_file`, `edit_file`, `list`, `grep`, `bash` and the browser tools.
 - A message sent while the agent works steers it; Queue (⌥↵) runs it after the current turn instead.
@@ -172,6 +174,7 @@ Kite never starts an agent in a bypass mode (`bypassPermissions`, `--dangerously
 - `~/Library/Logs/Kite/`: `kite-<time>.log` and `cef.log`, pruned to 20 MB.
 - Keychain: provider API keys (service "Kite") and "Kite Safe Storage", the cookie encryption key.
 - `/tmp/kite.log`: output of `scripts/run-dev.sh`.
+- `KITE_DATA_DIR=<folder>` uses that folder instead of `~/Library/Application Support/Kite` (trials, such as an import, that must not touch your data).
 
 ## Architecture
 
@@ -200,5 +203,5 @@ kite-app ──> kite-agents ──> kite-perm
 - With ad-hoc signing (the default), macOS asks once per build whether Kite may read its "Kite Safe Storage" keychain item. Click Always Allow. With a real `SIGN_ID` it asks at most once.
 - Builds are not notarized and there is no auto-update.
 - Only one Kite can run at a time.
-- Cookies and passwords are not imported from other browsers, only bookmarks and history.
+- Extensions from other browsers are listed, not installed: Kite cannot run them yet.
 - macOS on Apple Silicon only.

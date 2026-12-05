@@ -251,7 +251,7 @@ pub fn invoke(name: &str, arg: &Value) {
             with(|st| st.panel = !st.panel && ai::enabled());
             publish();
         }
-        "new_chat" => new_chat(s(&arg["agent"]).unwrap_or("claude-code".into()), s(&arg["cwd"]).map(PathBuf::from)),
+        "new_chat" => new_chat(s(&arg["agent"]).unwrap_or_else(crate::assistant::default_agent), s(&arg["cwd"]).map(PathBuf::from)),
         "open_chat" => {
             if let Some(id) = arg.as_i64() {
                 open_chat(id);
@@ -351,7 +351,7 @@ pub fn invoke(name: &str, arg: &Value) {
 }
 
 fn default_cwd() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap()).join("Kite")
+    crate::assistant::default_folder()
 }
 
 fn new_chat(agent: String, cwd: Option<PathBuf>) {
@@ -649,6 +649,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         let mut preface = String::new();
         if fresh {
             preface.push_str(PREAMBLE);
+            preface.push_str(&crate::assistant::preamble());
             preface.push_str(&memory::preamble());
         }
         if fresh && kind != AgentKind::ClaudeCode {

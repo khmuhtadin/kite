@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::params;
 
 use crate::{fts_query, now, Store};
 
@@ -91,13 +91,10 @@ impl Store {
         Ok(n)
     }
 
-    /// Import the `urls` table of a Chromium "History" sqlite file.
-    /// The file is copied to a temp file first because the browser may hold a lock on it.
-    /// Returns how many visits were imported.
+    /// Import the `urls` table of a Chromium "History" sqlite file (copied first, with its WAL: the browser may
+    /// hold a lock and keep its newest pages there). Returns how many visits were new.
     pub fn import_chrome_history(&mut self, path: &Path) -> anyhow::Result<usize> {
-        let tmp = tempfile::NamedTempFile::new()?;
-        std::fs::copy(path, tmp.path())?;
-        let src = Connection::open_with_flags(tmp.path(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let (_dir, src) = crate::import_more::open_copy(path)?;
         let mut stmt =
             src.prepare("SELECT url, title, last_visit_time FROM urls WHERE last_visit_time > 0")?;
         let rows = stmt.query_map([], |r| {
@@ -109,20 +106,7 @@ impl Store {
             })
         })?;
         let visits: Vec<Visit> = rows.collect::<Result<_, _>>()?;
-
-        let tx = self.conn.transaction()?;
-        for v in &visits {
-            tx.execute(
-                "INSERT INTO history (url, title, visited_at) VALUES (?1, ?2, ?3)",
-                params![v.url, v.title, v.visited_at],
-            )?;
-            tx.execute(
-                "INSERT INTO history_fts (rowid, title, url) VALUES (?1, ?2, ?3)",
-                params![tx.last_insert_rowid(), v.title, v.url],
-            )?;
-        }
-        tx.commit()?;
-        Ok(visits.len())
+        self.import_visits(&visits)
     }
 }
 

@@ -16,6 +16,8 @@ local Memory = require("./settings_memory")
 local Profiles = require("./profiles")
 local Passwords = require("./passwords")
 local ComputerPage = require("./settings_computer")
+local Assistant = require("./settings_assistant")
+local Models = require("./settings_models")
 
 local C, M = T.color, T.motion
 local Settings = {}
@@ -35,9 +37,12 @@ local GROUPS = {
 		{ id = "profiles", label = "Profiles", icon = "layers", build = Profiles.page },
 	} },
 	{ label = "Agents", pages = {
-		{ id = "agents", label = "Agents & providers", icon = "sparkle", build = Agents.page },
+		{ id = "assistant", label = "Assistant", icon = "sparkle", build = Assistant.assistant },
+		{ id = "agents", label = "Providers", icon = "plug", build = Agents.page },
+		{ id = "models", label = "Models", icon = "activity", build = Models.page },
+		{ id = "capabilities", label = "Capabilities", icon = "power", build = Assistant.capabilities },
 		{ id = "automations", label = "Automations", icon = "clock", build = AI.automations },
-		{ id = "mcp", label = "MCP servers", icon = "plug", build = Tools.mcp },
+		{ id = "mcp", label = "MCP servers", icon = "code", build = Tools.mcp },
 		{ id = "skills", label = "Skills", icon = "book", build = AI.skills },
 		{ id = "memory", label = "Memory", icon = "brain", build = Memory.page },
 	} },

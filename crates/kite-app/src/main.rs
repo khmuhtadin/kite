@@ -10,6 +10,7 @@ mod awareness;
 mod appearance;
 mod approval_edits;
 mod approvals;
+mod assistant;
 mod bin_ui;
 mod boosts;
 mod browser_api;
@@ -29,6 +30,7 @@ mod engine;
 mod errors;
 mod external;
 mod import_more;
+mod importer;
 mod library;
 mod mac_app;
 mod main_thread;
@@ -38,6 +40,7 @@ mod memory;
 mod orchestra;
 mod page_summary;
 mod pages;
+mod permissions;
 mod popups;
 mod prefs;
 mod previews;
@@ -170,6 +173,10 @@ fn main() {
             actions(&host);
             agent_runner::install(&host);
             safety::install(&host);
+            assistant::install();
+            for name in assistant::ACTIONS {
+                host.action(*name, move |arg| assistant::invoke(name, &serde_json::from_str(&arg.to_json()).unwrap_or_default()));
+            }
             computer::install(&host);
             pages::install(&host);
             tab_actions::install(&host);
@@ -184,7 +191,7 @@ fn main() {
             }
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             tabs::start_sleep_timer();
-            let menus = zgx_run::serve_commands(&host, cx);
+            let menus = serve_menus(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
             // The close button quits as ⌘Q does: browsers first, then the window.
@@ -288,9 +295,46 @@ fn actions(host: &ScriptHost) {
     });
 }
 
-/// `~/Library/Application Support/Kite`.
+/// zgx_run::serve_commands plus an Edit menu of AppKit's own items. Without it ⌘A, ⌘C, ⌘V, ⌘X, ⌘Z and ⇧⌘Z
+/// reached nothing: a page answers them through the responder chain (`selectAll:`, ...), and zgx hands
+/// their keys to its own text fields only when the menu bar has the items.
+fn serve_menus(host: &ScriptHost, cx: &mut zgx_desktop::WindowContext) -> zgx::reactive::Effect {
+    let (commands, reserved) = (host.commands(), host.reserved_keys());
+    let windows = cx.windows.clone();
+    let follow = cx.ui.runtime.effect(move || {
+        if let Err(e) = windows.set_menus(with_edit_menu(zgx_run::menus(&commands.get()))) {
+            eprintln!("kite: menus: {e}");
+        }
+        let keys = reserved.get().iter().filter_map(|k| zgx_run::accelerator(k)).collect();
+        if let Err(e) = windows.set_reserved_shortcuts(keys) {
+            eprintln!("kite: reserved shortcuts: {e}");
+        }
+    });
+    let run = host.clone();
+    cx.on_menu_action(move |action| {
+        run.run_command(&action.0);
+    });
+    follow
+}
+
+/// The Edit menu goes after File.
+fn with_edit_menu(mut menus: Vec<zgx_desktop::AppMenu>) -> Vec<zgx_desktop::AppMenu> {
+    use zgx_desktop::{AppMenuEntry::*, StandardItem::*};
+    let edit = zgx_desktop::AppMenu::new(
+        "Edit",
+        [Standard(Undo), Standard(Redo), Separator, Standard(Cut), Standard(Copy), Standard(Paste), Standard(SelectAll)],
+    );
+    let at = menus.iter().position(|m| m.label == "File").map_or(menus.len(), |i| i + 1);
+    menus.insert(at, edit);
+    menus
+}
+
+/// `~/Library/Application Support/Kite`, or `KITE_DATA_DIR` (a throwaway folder for tests and import trials).
 fn data_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/Kite")
+    match std::env::var_os("KITE_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/Kite"),
+    }
 }
 
 /// `~/Library/Logs/Kite`, at most 20 MB (oldest files go first). Without

@@ -1,9 +1,16 @@
 //! Kite: a light AI browser. One process: CEF (Chrome runtime) for pages,
 //! zgx + Luau (`ui/`) for the shell. See PLAN.md.
+mod agent_runner;
+mod approvals;
 mod browser_api;
+mod cdp;
 mod debug;
 mod engine;
 mod mac_app;
+mod main_thread;
+mod mcp_host;
+mod providers;
+mod store_glue;
 mod tabs;
 
 use cef::{args::Args, *};
@@ -21,6 +28,15 @@ use zgx_desktop::{Application, FontData, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 fn main() {
+    // `Kite mcp`: a stdio bridge to the running Kite's MCP server, for agents
+    // outside Kite (`claude mcp add kite -- /Applications/Kite.app/Contents/MacOS/Kite mcp`).
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        if let Err(e) = kite_mcp::bridge(&kite_mcp::config_path()) {
+            eprintln!("kite mcp: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let started = Instant::now();
     let exe = std::env::current_exe().unwrap();
     let loader = library_loader::LibraryLoader::new(&exe, false);
@@ -38,7 +54,9 @@ fn main() {
 
     eprintln!("kite: execute_process {} ms after launch", started.elapsed().as_millis());
     let data = data_dir();
-    std::fs::create_dir_all(data.join("logs")).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let logs = start_logs();
+    store_glue::open(&data.join("kite.db"));
     let settings = Settings {
         external_message_pump: 1,
         no_sandbox: 1,
@@ -49,7 +67,7 @@ fn main() {
         cache_path: CefString::from(data.join("Web/Default").to_str().unwrap()),
         persist_session_cookies: 1,
         log_severity: LogSeverity::ERROR,
-        log_file: CefString::from(data.join("logs/cef.log").to_str().unwrap()),
+        log_file: CefString::from(logs.join("cef.log").to_str().unwrap()),
         ..Default::default()
     };
     let ui_dir = ui_dir(&exe);
@@ -85,6 +103,7 @@ fn main() {
             });
 
             actions(&host);
+            agent_runner::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);
@@ -123,6 +142,8 @@ fn main() {
             });
         })
         .unwrap();
+    store_glue::save_session();
+    agent_runner::shutdown();
 
     // Browsers close asynchronously; let CEF finish before shutting down.
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -186,6 +207,27 @@ fn actions(host: &ScriptHost) {
 /// `~/Library/Application Support/Kite`.
 fn data_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Application Support/Kite")
+}
+
+/// `~/Library/Logs/Kite`, at most 20 MB (oldest files go first). Without
+/// KITE_DEBUG (whose runs log to the terminal or /tmp), stderr goes to a
+/// file there.
+fn start_logs() -> PathBuf {
+    let logs = PathBuf::from(std::env::var("HOME").unwrap()).join("Library/Logs/Kite");
+    std::fs::create_dir_all(&logs).unwrap();
+    if let Err(e) = kite_store::prune_dir(&logs, 20 << 20) {
+        eprintln!("kite: pruning logs: {e:#}");
+    }
+    if std::env::var_os("KITE_DEBUG").is_none() {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn dup2(from: i32, to: i32) -> i32;
+        }
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let file = std::fs::File::create(logs.join(format!("kite-{secs}.log"))).unwrap();
+        unsafe { dup2(file.as_raw_fd(), 2) };
+    }
+    logs
 }
 
 /// The Luau scripts: `KITE_UI` (a checkout's `ui/`, for hot reload while

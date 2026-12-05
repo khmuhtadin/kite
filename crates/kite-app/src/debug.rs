@@ -13,6 +13,8 @@
 //!   quit                  quit as ⌘Q does
 //!   cmdkey <char>         ⌘<char> sent into the active page (CEF SendKeyEvent)
 //!   pagekey <char>        ⌘<char> as typed with the page focused (an NSEvent)
+//!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
+//!   state <path.json>     the agent/chat keys as published (kite.chat, kite.agents, ...)
 use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
@@ -101,6 +103,19 @@ fn run(host: &ScriptHost, line: &str) {
                 }
             }
             let _ = std::fs::write(if arg.is_empty() { "/tmp/kite-views.txt" } else { arg }, out);
+        }
+        "invoke" => {
+            let (name, json) = arg.split_once(' ').unwrap_or((arg, "null"));
+            let value = zgx_script::Value::from_json(json).unwrap_or(zgx_script::Value::Nil);
+            crate::agent_runner::invoke(name, &value);
+        }
+        "state" => {
+            let keys = ["kite.chat", "kite.agents", "kite.chats", "kite.panel", "kite.providers", "kite.mcp", "kite.write_in_project"];
+            let parts: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{k:?}: {}", host.shared(k, zgx_script::Value::Nil).with_untracked(|v| v.to_json())))
+                .collect();
+            let _ = std::fs::write(arg, format!("{{{}}}", parts.join(",\n")));
         }
         _ => eprintln!("kite debug: unknown command {line:?}"),
     }

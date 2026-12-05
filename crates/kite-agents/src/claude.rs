@@ -87,7 +87,13 @@ impl Session for ClaudeSession {
         anyhow::bail!("Claude Code approvals go through the kite MCP approve tool")
     }
 
+    fn stopper(&self) -> Box<dyn Fn() + Send> {
+        let pid = self.child.id();
+        Box::new(move || proc::kill_group(pid))
+    }
+
     fn stop(&mut self) {
+        proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

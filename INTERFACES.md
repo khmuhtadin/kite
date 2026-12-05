@@ -66,9 +66,11 @@ pub trait Session: Send {
   fn next_event(&mut self) -> Option<Event>;           // blocking; None when process ended
   fn respond(&mut self, permission_id: &str, allow: bool) -> anyhow::Result<()>;
   fn stop(&mut self);
+  fn stopper(&self) -> Box<dyn Fn() + Send>;           // stop from another thread while next_event blocks
 }
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 ```
+Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply.
 Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). Native file/shell tools stay ON; every approval goes through `Event::Permission`.
 - Claude: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <json with kite http server> --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
 - Codex: `codex app-server` JSON-RPC (initialize, thread/start with cwd + mcp server config, turn/start); approval requests → Event::Permission.

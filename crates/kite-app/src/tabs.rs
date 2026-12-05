@@ -233,7 +233,7 @@ impl Tabs {
                         t.shot_shown = false;
                     }
                 });
-                if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading) {
+                if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading && !crate::private::is_private(t.id)) {
                     crate::store_glue::visit(&t.url, &t.title);
                 }
             }
@@ -287,9 +287,11 @@ impl Tabs {
             })
             .collect();
         self.state.set(Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap());
+        // Private tabs never reach agents (nor the saved session).
         *SNAPSHOT.lock().unwrap() = self
             .tabs
             .iter()
+            .filter(|t| !crate::private::is_private(t.id))
             .map(|t| TabInfo { id: t.id, url: t.url.clone(), title: t.title.clone(), active: Some(t.id) == self.active })
             .collect();
     }
@@ -333,7 +335,7 @@ impl Tabs {
             Some(&CefString::from(url)),
             Some(&settings),
             None,
-            None,
+            crate::private::request_context(id).as_mut(),
         ) else {
             eprintln!("kite: could not create a browser for {url}");
             return None;
@@ -611,6 +613,15 @@ wrap_client! {
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(KiteKeyboard::new())
         }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(crate::pages::request_handler(self.tab))
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(crate::pages::download_handler(self.tab))
+        }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(crate::pages::jsdialog_handler(self.tab))
+        }
     }
 }
 
@@ -663,6 +674,26 @@ wrap_load_handler! {
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: i32, can_go_back: i32, can_go_forward: i32) {
             send(Ev::Loading { tab: self.tab, loading: is_loading == 1, back: can_go_back == 1, forward: can_go_forward == 1 });
         }
+
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if let (Some(browser), Some(frame)) = (browser, frame) {
+                crate::pages::on_load_start(self.tab, browser, frame);
+            }
+        }
+
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: i32) {
+            if let (Some(browser), Some(frame)) = (browser, frame) {
+                crate::pages::on_load_end(self.tab, browser, frame);
+            }
+        }
+
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
+            if let Some(frame) = frame {
+                let text = error_text.map(|t| t.to_string()).unwrap_or_default();
+                let url = failed_url.map(|u| u.to_string()).unwrap_or_default();
+                crate::pages::on_load_error(self.tab, frame, error_code, &text, &url);
+            }
+        }
     }
 }
 
@@ -690,7 +721,13 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
             if let Some(url) = target_url {
-                send(Ev::Popup(url.to_string()));
+                // A private tab's popups stay private.
+                if crate::private::is_private(self.tab) {
+                    let url = url.to_string();
+                    crate::main_thread::run(move || crate::private::open(&url));
+                } else {
+                    send(Ev::Popup(url.to_string()));
+                }
             }
             1
         }
@@ -727,7 +764,11 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         return None;
     }
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
-        return None;
+        return match event.windows_key_code {
+            0x4E => Some("new_private_tab"), // N
+            0xBB => Some("zoom_in"),         // + (shift =)
+            _ => None,
+        };
     }
     // Windows virtual key codes, as CEF reports them on every platform.
     match event.windows_key_code {
@@ -737,6 +778,9 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0x52 => Some("reload"),        // R
         0xDB => Some("back"),          // [
         0xDD => Some("forward"),       // ]
+        0xBB => Some("zoom_in"),       // =
+        0xBD => Some("zoom_out"),      // -
+        0x30 => Some("zoom_reset"),    // 0
         _ => None,
     }
 }

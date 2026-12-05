@@ -1,0 +1,398 @@
+//! The chats' agent processes, keyed by chat id, so chats run at the same time. A turn runs on a worker
+//! thread that owns the session while it runs; events go to [`Hooks::event`]. An idle process stays alive for
+//! the next message until [`Sessions::reap`]; after that the next turn starts one that resumes.
+//!
+//! [`Sessions::stop`] ends a chat's process. A stopped process's worker is a past generation: what it still
+//! sends (late text, its exit) is dropped, so a stopped chat can start a new turn at once.
+use crate::{AgentKind, Event, Session, SessionConfig};
+use anyhow::bail;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+/// The app's side.
+pub trait Hooks: Send + Sync {
+    fn start(&self, kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
+    /// Blocks until allowed or denied.
+    fn approve(&self, chat: i64, action: kite_perm::Action) -> bool;
+    /// An event of the chat's turn (never `Permission`). None: the process ended. The turn ends at `Done` or None.
+    fn event(&self, chat: i64, event: Option<Event>);
+}
+
+type Shared = Arc<Mutex<Box<dyn Session>>>;
+
+#[derive(Default)]
+struct Entry {
+    session: Option<Shared>,
+    stopper: Option<Box<dyn Fn() + Send>>,
+    working: bool,
+    idle_since: Option<Instant>,
+    resume: Option<String>,
+    /// Bumped by every new process and every stop: workers of older ones are ignored.
+    generation: u64,
+}
+
+#[derive(Clone)]
+pub struct Sessions {
+    hooks: Arc<dyn Hooks>,
+    map: Arc<Mutex<HashMap<i64, Entry>>>,
+}
+
+impl Sessions {
+    pub fn new(hooks: Arc<dyn Hooks>) -> Sessions {
+        Sessions { hooks, map: Arc::default() }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<i64, Entry>> {
+        self.map.lock().unwrap()
+    }
+
+    /// A turn of `chat` runs.
+    pub fn working(&self, chat: i64) -> bool {
+        self.lock().get(&chat).is_some_and(|e| e.working)
+    }
+
+    /// The chat's process lives (working or idle): the next turn goes to it.
+    pub fn alive(&self, chat: i64) -> bool {
+        self.lock().get(&chat).is_some_and(|e| e.session.is_some() || e.working)
+    }
+
+    /// The id a new process resumes the conversation with.
+    pub fn resume(&self, chat: i64) -> Option<String> {
+        self.lock().get(&chat).and_then(|e| e.resume.clone())
+    }
+
+    /// Chats with a turn running.
+    pub fn running(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.lock().iter().filter(|(_, e)| e.working).map(|(id, _)| *id).collect();
+        ids.sort();
+        ids
+    }
+
+    /// Run a turn: in the chat's live process, else a new one started with `cfg` (its `resume` is filled in).
+    pub fn send(&self, chat: i64, kind: AgentKind, mut cfg: SessionConfig, prompt: String) -> anyhow::Result<()> {
+        let (session, generation) = {
+            let mut map = self.lock();
+            let e = map.entry(chat).or_default();
+            if e.working {
+                bail!("the agent is still working");
+            }
+            e.working = true;
+            e.idle_since = None;
+            if e.session.is_none() {
+                e.generation += 1;
+                cfg.resume = e.resume.clone();
+            }
+            (e.session.clone(), e.generation)
+        };
+        let me = self.clone();
+        std::thread::spawn(move || me.turn(chat, generation, session, kind, cfg, prompt));
+        Ok(())
+    }
+
+    /// End the chat's process (a turn that runs ends without more events).
+    pub fn stop(&self, chat: i64) {
+        let stopper = {
+            let mut map = self.lock();
+            let Some(e) = map.get_mut(&chat) else { return };
+            e.generation += 1;
+            e.working = false;
+            e.session = None;
+            e.idle_since = None;
+            e.stopper.take()
+        };
+        if let Some(stop) = stopper {
+            stop();
+        }
+    }
+
+    /// `stop` and forget the conversation id (the next process starts fresh).
+    pub fn forget(&self, chat: i64) {
+        self.stop(chat);
+        if let Some(e) = self.lock().get_mut(&chat) {
+            e.resume = None;
+        }
+    }
+
+    pub fn stop_all(&self) {
+        let ids: Vec<i64> = self.lock().keys().copied().collect();
+        for id in ids {
+            self.stop(id);
+        }
+    }
+
+    /// Stop processes idle for `limit`. Returns their chats.
+    pub fn reap(&self, limit: Duration) -> Vec<i64> {
+        let ids: Vec<i64> = self
+            .lock()
+            .iter()
+            .filter(|(_, e)| e.session.is_some() && !e.working && e.idle_since.is_some_and(|t| t.elapsed() >= limit))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            self.stop(*id);
+        }
+        ids
+    }
+
+    fn current(&self, chat: i64, generation: u64) -> bool {
+        self.lock().get(&chat).is_some_and(|e| e.generation == generation)
+    }
+
+    /// From the worker: an event, unless the process was stopped meanwhile.
+    fn emit(&self, chat: i64, generation: u64, event: Option<Event>) {
+        if self.current(chat, generation) {
+            self.hooks.event(chat, event);
+        }
+    }
+
+    /// The turn ends (process alive: `done`; else it ended).
+    fn end(&self, chat: i64, generation: u64, alive: bool, resume: Option<String>) -> bool {
+        let mut map = self.lock();
+        let Some(e) = map.get_mut(&chat).filter(|e| e.generation == generation) else { return false };
+        e.working = false;
+        e.resume = resume.or(e.resume.take());
+        if alive {
+            e.idle_since = Some(Instant::now());
+        } else {
+            e.session = None;
+            e.stopper = None;
+        }
+        true
+    }
+
+    fn turn(&self, chat: i64, generation: u64, session: Option<Shared>, kind: AgentKind, cfg: SessionConfig, prompt: String) {
+        let session = match session {
+            Some(s) => s,
+            None => match self.hooks.start(&kind, cfg) {
+                Ok(s) => {
+                    let stopper = s.stopper();
+                    let s = Arc::new(Mutex::new(s));
+                    let mut map = self.lock();
+                    match map.get_mut(&chat).filter(|e| e.generation == generation) {
+                        Some(e) => {
+                            e.session = Some(s.clone());
+                            e.stopper = Some(stopper);
+                        }
+                        // Stopped while it started.
+                        None => {
+                            drop(map);
+                            stopper();
+                            return;
+                        }
+                    }
+                    s
+                }
+                Err(e) => {
+                    self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
+                    if self.end(chat, generation, false, None) {
+                        self.hooks.event(chat, None);
+                    }
+                    return;
+                }
+            },
+        };
+        let mut s = session.lock().unwrap();
+        if let Err(e) = s.send(&prompt) {
+            self.emit(chat, generation, Some(Event::Error(format!("{e:#}"))));
+            if self.end(chat, generation, true, None) {
+                self.hooks.event(chat, Some(Event::Done { cost_usd: None }));
+            }
+            return;
+        }
+        loop {
+            match s.next_event() {
+                Some(Event::Permission { id, action }) => {
+                    let allow = self.hooks.approve(chat, action);
+                    if let Err(e) = s.respond(&id, allow) {
+                        eprintln!("kite: chat {chat}: respond {id}: {e:#}");
+                    }
+                }
+                Some(e @ Event::Done { .. }) => {
+                    if self.end(chat, generation, true, s.resume_id()) {
+                        self.hooks.event(chat, Some(e));
+                    }
+                    return;
+                }
+                Some(e) => self.emit(chat, generation, Some(e)),
+                None => {
+                    if self.end(chat, generation, false, s.resume_id()) {
+                        self.hooks.event(chat, None);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver, Sender};
+
+    /// Answers each prompt with "echo: <prompt>" then Done, unless the prompt is "hold" (the test pushes events).
+    struct Fake {
+        tx: Sender<Option<Event>>,
+        rx: Receiver<Option<Event>>,
+    }
+
+    impl Session for Fake {
+        fn send(&mut self, prompt: &str) -> anyhow::Result<()> {
+            if prompt != "hold" {
+                self.tx.send(Some(Event::Text(format!("echo: {prompt}")))).unwrap();
+                self.tx.send(Some(Event::Done { cost_usd: None })).unwrap();
+            }
+            Ok(())
+        }
+        fn next_event(&mut self) -> Option<Event> {
+            self.rx.recv().ok().flatten()
+        }
+        fn respond(&mut self, _: &str, _: bool) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) {}
+        fn stopper(&self) -> Box<dyn Fn() + Send> {
+            let tx = self.tx.clone();
+            Box::new(move || {
+                let _ = tx.send(None);
+            })
+        }
+        fn resume_id(&self) -> Option<String> {
+            Some("r1".into())
+        }
+    }
+
+    #[derive(Default)]
+    struct TestHooks {
+        /// Per chat: the senders of its processes, in start order, and the resume id each started with.
+        procs: Mutex<Vec<(i64, Sender<Option<Event>>, Option<String>)>>,
+        log: Mutex<Vec<(i64, String)>>,
+    }
+
+    impl Hooks for TestHooks {
+        fn start(&self, _: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {
+            let (tx, rx) = channel();
+            let chat = cfg.cwd.to_string_lossy().parse().unwrap();
+            self.procs.lock().unwrap().push((chat, tx.clone(), cfg.resume));
+            Ok(Box::new(Fake { tx, rx }))
+        }
+        fn approve(&self, chat: i64, a: kite_perm::Action) -> bool {
+            self.log.lock().unwrap().push((chat, format!("approve {}", a.tool)));
+            true
+        }
+        fn event(&self, chat: i64, e: Option<Event>) {
+            let line = match e {
+                Some(Event::Text(t)) => t,
+                Some(Event::Done { .. }) => "done".into(),
+                Some(Event::Error(e)) => format!("error {e}"),
+                Some(_) => return,
+                None => "ended".into(),
+            };
+            self.log.lock().unwrap().push((chat, line));
+        }
+    }
+
+    fn setup() -> (Sessions, Arc<TestHooks>) {
+        let hooks = Arc::new(TestHooks::default());
+        (Sessions::new(hooks.clone()), hooks)
+    }
+
+    fn send(s: &Sessions, chat: i64, prompt: &str) -> anyhow::Result<()> {
+        let cfg = SessionConfig { cwd: chat.to_string().into(), ..Default::default() };
+        s.send(chat, AgentKind::ClaudeCode, cfg, prompt.into())
+    }
+
+    fn until(f: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(5), "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn log(h: &TestHooks, chat: i64) -> Vec<String> {
+        h.log.lock().unwrap().iter().filter(|(c, _)| *c == chat).map(|(_, l)| l.clone()).collect()
+    }
+
+    fn proc(h: &TestHooks, chat: i64) -> Sender<Option<Event>> {
+        until(|| h.procs.lock().unwrap().iter().any(|p| p.0 == chat));
+        h.procs.lock().unwrap().iter().rev().find(|p| p.0 == chat).unwrap().1.clone()
+    }
+
+    #[test]
+    fn chats_run_at_the_same_time() {
+        let (s, h) = setup();
+        send(&s, 1, "hold").unwrap();
+        send(&s, 2, "hold").unwrap();
+        let (p1, p2) = (proc(&h, 1), proc(&h, 2));
+        assert_eq!(s.running(), [1, 2]);
+        assert!(send(&s, 1, "more").is_err(), "one turn at a time per chat");
+        // Each chat's events go to that chat; an approval of one doesn't hold the other.
+        let action = kite_perm::Action { agent: "fake".into(), tool: "Bash".into(), args: serde_json::json!({}), project_root: None };
+        p1.send(Some(Event::Permission { id: "p".into(), action })).unwrap();
+        p2.send(Some(Event::Text("two".into()))).unwrap();
+        p2.send(Some(Event::Done { cost_usd: None })).unwrap();
+        until(|| !s.working(2));
+        assert_eq!(log(&h, 2), ["two", "done"]);
+        assert!(s.working(1) && s.alive(2));
+        p1.send(Some(Event::Text("one".into()))).unwrap();
+        p1.send(Some(Event::Done { cost_usd: None })).unwrap();
+        until(|| !s.working(1));
+        assert_eq!(log(&h, 1), ["approve Bash", "one", "done"]);
+        assert!(s.running().is_empty());
+        // The next turn goes to the live process.
+        send(&s, 2, "again").unwrap();
+        until(|| log(&h, 2).len() == 4);
+        assert_eq!(log(&h, 2)[2], "echo: again");
+        assert_eq!(h.procs.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn stop_one_chat_only() {
+        let (s, h) = setup();
+        send(&s, 1, "hold").unwrap();
+        send(&s, 2, "hold").unwrap();
+        let (p1, p2) = (proc(&h, 1), proc(&h, 2));
+        s.stop(1);
+        assert!(!s.working(1) && !s.alive(1));
+        assert!(s.working(2));
+        // What the stopped process still sends is dropped.
+        let _ = p1.send(Some(Event::Text("late".into())));
+        p2.send(Some(Event::Text("on".into()))).unwrap();
+        until(|| log(&h, 2) == ["on"]);
+        assert!(log(&h, 1).is_empty());
+        // A new turn starts a new process that resumes nothing yet (no turn finished).
+        send(&s, 1, "fresh").unwrap();
+        until(|| log(&h, 1) == ["echo: fresh", "done"]);
+    }
+
+    #[test]
+    fn idle_processes_are_reaped_and_resumed() {
+        let (s, h) = setup();
+        send(&s, 1, "a").unwrap();
+        until(|| log(&h, 1).len() == 2);
+        assert!(s.reap(Duration::from_secs(60)).is_empty());
+        assert_eq!(s.reap(Duration::ZERO), [1]);
+        assert!(!s.alive(1));
+        assert_eq!(s.resume(1).as_deref(), Some("r1"));
+        send(&s, 1, "b").unwrap();
+        until(|| log(&h, 1).len() == 4);
+        let resumes: Vec<Option<String>> = h.procs.lock().unwrap().iter().map(|p| p.2.clone()).collect();
+        assert_eq!(resumes, [None, Some("r1".into())]);
+        s.forget(1);
+        assert_eq!(s.resume(1), None);
+    }
+
+    #[test]
+    fn a_process_that_ends_ends_the_turn() {
+        let (s, h) = setup();
+        send(&s, 1, "hold").unwrap();
+        proc(&h, 1).send(None).unwrap();
+        until(|| !s.working(1));
+        assert_eq!(log(&h, 1), ["ended"]);
+        assert!(!s.alive(1));
+    }
+}

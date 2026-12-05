@@ -1,11 +1,16 @@
 //! Chats with the agents installed on this Mac (kite-agents): the open chat
-//! (`kite.chat`), the chat list, agents, providers and settings keys, and the
-//! actions of ui/host/contract.luau's "Agent, chat, approvals, settings".
+//! (`kite.chat`), running chats (`kite.running`), the chat list, agents,
+//! providers and settings keys, and the actions of ui/host/contract.luau's
+//! "Agent, chat, approvals, settings".
 //!
-//! The chat model lives on the main thread. A turn runs on a worker thread
-//! that owns the agent session while it runs; its events come back to the
-//! main thread (main_thread::run) and are published whole.
+//! Chats run at the same time: kite-agents' `Sessions` keeps one agent process
+//! per chat. The chats' messages live on the main thread (`State.chats`: the
+//! open chat and every chat with a running turn); events come back there
+//! (main_thread::run), are saved to kite.db when a turn ends, and are
+//! published when their chat is open. Opening or closing a chat never stops
+//! an agent; Stop stops the open chat and its subagents.
 use crate::{approvals, external, library, main_thread, mcp_host, orchestra, projects, providers, store_glue, tabs};
+use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -13,12 +18,26 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::{Arc, LazyLock},
+    time::Duration,
 };
 use zgx_script::{ScriptHost, Value};
 
-type SharedSession = Arc<Mutex<Box<dyn Session>>>;
+static SESSIONS: LazyLock<Sessions> = LazyLock::new(|| Sessions::new(Arc::new(Hooks)));
+
+struct Hooks;
+
+impl kite_agents::sessions::Hooks for Hooks {
+    fn start(&self, kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>> {
+        kite_agents::start(kind, cfg)
+    }
+    fn approve(&self, chat: i64, action: kite_perm::Action) -> bool {
+        approvals::check(Some(chat), action)
+    }
+    fn event(&self, chat: i64, event: Option<Event>) {
+        deliver(chat, event);
+    }
+}
 
 /// contract.luau `Message`.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -47,17 +66,13 @@ struct Chat {
     saved: usize,
     /// Tool call id -> index of its message.
     calls: HashMap<String, usize>,
-    session: Option<SharedSession>,
-    stopper: Option<Box<dyn Fn() + Send>>,
-    /// When the last turn ended while the agent process lives (idle agents are stopped, see `reap_idle`).
-    idle: Option<Instant>,
-    /// The person pressed stop: what the killed agent still sends (text, its exit error) is dropped.
-    stopped: bool,
 }
 
 struct State {
     host: ScriptHost,
-    chat: Option<Chat>,
+    /// The open chat and every chat whose turn runs, by id.
+    chats: HashMap<i64, Chat>,
+    open: Option<i64>,
     agents: Vec<Installed>,
     panel: bool,
     /// Picked before any chat was open: the next new chat's folder.
@@ -67,8 +82,6 @@ struct State {
     codex_models: Vec<String>,
     /// Chat id -> the model picked for it (none: the agent's default). Kept while Kite runs.
     chat_models: HashMap<i64, String>,
-    /// Chat id -> the agent's session/thread id, to resume after its process stopped. Kept while Kite runs.
-    resumes: HashMap<i64, String>,
     notices: u64,
 }
 
@@ -78,6 +91,18 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+impl State {
+    fn open_chat(&mut self) -> Option<&mut Chat> {
+        self.chats.get_mut(&self.open?)
+    }
+
+    /// Drop chats that are neither open nor running (they are in kite.db).
+    fn tidy(&mut self) {
+        let open = self.open;
+        self.chats.retain(|id, _| Some(*id) == open || SESSIONS.working(*id));
+    }
 }
 
 pub const ACTIONS: &[&str] = &[
@@ -104,14 +129,14 @@ pub fn install(host: &ScriptHost) {
         *s.borrow_mut() =
             Some(State {
                 host: host.clone(),
-                chat: None,
+                chats: HashMap::new(),
+                open: None,
                 agents: Vec::new(),
                 panel: false,
                 next_cwd: None,
                 next_msg: 1,
                 codex_models: Vec::new(),
                 chat_models: HashMap::new(),
-                resumes: HashMap::new(),
                 notices: 0,
             })
     });
@@ -161,18 +186,12 @@ pub(crate) fn idle_limit() -> Duration {
     Duration::from_secs(secs)
 }
 
-/// Stop the open chat's agent process when it has been idle too long. The
-/// next message starts a new one that resumes the conversation.
+/// Stop agent processes idle too long. The next message starts a new one that resumes the conversation.
 fn reap_idle() {
     let limit = idle_limit();
-    with(|st| {
-        let Some(c) = st.chat.as_mut() else { return };
-        if c.session.is_some() && c.status != "working" && c.idle.is_some_and(|t| t.elapsed() >= limit) {
-            eprintln!("kite: chat {}: agent idle for {}s, stopping it", c.id, limit.as_secs());
-            c.stop_session();
-            c.idle = None;
-        }
-    });
+    for id in SESSIONS.reap(limit) {
+        eprintln!("kite: chat {id}: agent idle for {}s, stopping it", limit.as_secs());
+    }
 }
 
 /// Run an action by name (also the debug driver's `invoke`).
@@ -195,12 +214,7 @@ pub fn invoke(name: &str, arg: &Value) {
                 send_message(text);
             }
         }
-        "stop_agent" => {
-            if let Some(Some(id)) = with(|st| st.chat.as_ref().map(|c| c.id)) {
-                orchestra::stop_children(id);
-            }
-            stop_agent();
-        }
+        "stop_agent" => stop_agent(),
         "answer_approval" => {
             if let Some(id) = s(&arg["id"]) {
                 approvals::answer(&id, arg["allow"].as_bool().unwrap_or(false), arg["remember"].as_str());
@@ -262,32 +276,43 @@ fn default_cwd() -> PathBuf {
 }
 
 fn new_chat(agent: String, cwd: Option<PathBuf>) {
-    stop_agent();
     let cwd = cwd.or_else(|| with(|st| st.next_cwd.take()).flatten()).or_else(projects::default_cwd).unwrap_or_else(default_cwd);
     let _ = std::fs::create_dir_all(&cwd);
     let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
     projects::attach_new_chat(id);
     with(|st| {
-        st.chat = Some(Chat::new(id, "New chat".into(), agent, cwd));
+        st.chats.insert(id, Chat::new(id, "New chat".into(), agent, cwd));
+        st.open = Some(id);
         st.panel = true;
+        st.tidy();
     });
     publish();
     publish_chats();
 }
 
+/// Show chat `id`; the chat that was open keeps running.
 fn open_chat(id: i64) {
-    stop_agent();
     with(|st| st.panel = true);
-    load_chat(id);
+    if with(|st| st.chats.contains_key(&id)) != Some(true) {
+        load_chat(id);
+    }
+    with(|st| {
+        if st.chats.contains_key(&id) {
+            st.open = Some(id);
+        }
+        st.tidy();
+    });
+    publish();
 }
 
 /// A chat run elsewhere (a subagent) saved new messages: show them when it is the open chat.
 pub fn refresh(id: i64) {
-    if with(|st| st.chat.as_ref().is_some_and(|c| c.id == id && c.session.is_none())) == Some(true) {
+    if with(|st| st.open == Some(id) && !SESSIONS.working(id)) == Some(true) {
         load_chat(id);
     }
 }
 
+/// Chat `id` from kite.db into `State.chats`.
 fn load_chat(id: i64) {
     let Some((row, rows)) = store_glue::with(|s| Ok((s.chat(id)?, s.messages(id)?))) else { return };
     with(|st| {
@@ -300,7 +325,7 @@ fn load_chat(id: i64) {
             chat.messages.push(m);
         }
         chat.saved = chat.messages.len();
-        st.chat = Some(chat);
+        st.chats.insert(id, chat);
     });
     publish();
 }
@@ -316,10 +341,6 @@ impl Chat {
             messages: Vec::new(),
             saved: 0,
             calls: HashMap::new(),
-            session: None,
-            stopper: None,
-            idle: None,
-            stopped: false,
         }
     }
 
@@ -343,22 +364,17 @@ impl Chat {
         }
         self.saved = self.messages.len();
     }
-
-    /// End the agent process (a new one starts with the next message).
-    fn stop_session(&mut self) {
-        if let Some(stop) = self.stopper.take() {
-            stop();
-        }
-        self.session = None;
-    }
 }
 
 fn set_folder(dir: PathBuf) {
-    with(|st| match st.chat.as_mut() {
+    with(|st| match st.open_chat() {
         Some(c) => {
-            c.stop_session();
+            if SESSIONS.working(c.id) {
+                eprintln!("kite: the agent is still working");
+                return;
+            }
             // Sessions belong to their folder: the next agent starts fresh with the transcript.
-            st.resumes.remove(&c.id);
+            SESSIONS.forget(c.id);
             c.cwd = dir;
             store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
         }
@@ -370,26 +386,28 @@ fn set_folder(dir: PathBuf) {
 /// The open chat's model (None: the agent's default). The agent restarts with it at the next message.
 fn set_model(model: Option<String>) {
     with(|st| {
-        let Some(c) = st.chat.as_mut() else { return };
-        if c.status == "working" {
+        let Some(id) = st.open else { return };
+        if SESSIONS.working(id) {
             eprintln!("kite: the agent is still working");
             return;
         }
-        c.stop_session();
+        SESSIONS.stop(id);
         match model.filter(|m| !m.is_empty()) {
-            Some(m) => st.chat_models.insert(c.id, m),
-            None => st.chat_models.remove(&c.id),
+            Some(m) => st.chat_models.insert(id, m),
+            None => st.chat_models.remove(&id),
         };
     });
     publish();
 }
 
+/// Stop the open chat's agent and its subagents; other chats keep running.
 fn stop_agent() {
-    approvals::deny_all();
+    let Some(Some(id)) = with(|st| st.open) else { return };
+    let stopped = orchestra::stop(id);
+    approvals::deny(&stopped);
+    SESSIONS.stop(id);
     with(|st| {
-        if let Some(c) = st.chat.as_mut() {
-            c.stopped = true;
-            c.stop_session();
+        if let Some(c) = st.chats.get_mut(&id) {
             c.end_stream();
             if c.status == "working" {
                 c.status = "idle";
@@ -402,21 +420,37 @@ fn stop_agent() {
 
 /// Called at quit: no agent outlives Kite.
 pub fn shutdown() {
-    stop_agent();
+    approvals::deny_all();
+    SESSIONS.stop_all();
+    with(|st| {
+        for c in st.chats.values_mut() {
+            c.end_stream();
+            c.persist();
+        }
+    });
     mcp_host::stop();
 }
 
 fn send_message(prompt: String) {
-    if with(|st| st.chat.is_none()) == Some(true) {
+    if with(|st| st.open.is_none()) == Some(true) {
         new_chat("claude-code".into(), None);
+    }
+    let Some(Some(id)) = with(|st| st.open) else { return };
+    // A subagent's chat: the message steers it.
+    if let Some(sent) = orchestra::steer(id, &prompt) {
+        if let Err(e) = sent {
+            notice(json!({"text": format!("{e:#}"), "kind": "error"}));
+        }
+        return;
+    }
+    if SESSIONS.working(id) {
+        eprintln!("kite: the agent is still working");
+        return;
     }
     let turn = with(|st| {
         let agents = st.agents.clone();
-        let c = st.chat.as_mut()?;
-        if c.status == "working" {
-            eprintln!("kite: the agent is still working");
-            return None;
-        }
+        let model = st.chat_models.get(&id).cloned();
+        let c = st.chats.get_mut(&id)?;
         let earlier = c.messages.clone();
         c.push(&mut st.next_msg, Msg { role: "user".into(), text: prompt.clone(), ..Default::default() });
         if c.title == "New chat" {
@@ -433,14 +467,11 @@ fn send_message(prompt: String) {
             }
         };
         c.status = "working";
-        c.idle = None;
-        c.stopped = false;
         let (mcp_url, mcp_token) = mcp_host::endpoint();
         // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
-        let mcp_url = format!("{mcp_url}?chat={}", c.id);
+        let mcp_url = format!("{mcp_url}?chat={id}");
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
-        let fresh = c.session.is_none();
-        let resume = st.resumes.get(&c.id).cloned().filter(|_| fresh);
+        let fresh = !SESSIONS.alive(id);
         let mut preface = String::new();
         if fresh {
             preface.push_str(PREAMBLE);
@@ -448,105 +479,40 @@ fn send_message(prompt: String) {
         if fresh && kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());
         }
-        if fresh && resume.is_none() {
+        if fresh && SESSIONS.resume(id).is_none() {
             preface.push_str(&transcript(&earlier));
         }
         let cfg = SessionConfig {
             cwd: c.cwd.clone(),
             mcp_url,
             mcp_token,
-            model: st.chat_models.get(&c.id).cloned(),
+            model,
             api_key,
-            resume,
+            resume: None,
             plugin_dir: Some(library::plugin_dir()),
-            session_dir: crate::data_dir().join("sessions").join(c.id.to_string()),
+            session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::permission_mode() == "full",
         };
-        Some((c.id, c.session.clone(), kind, cfg, preface))
+        Some((kind, cfg, preface))
     })
     .flatten();
+    if let Some((kind, cfg, preface)) = turn {
+        let prompt = format!("{}{}{preface}{prompt}", context(), projects::context(id));
+        if let Err(e) = SESSIONS.send(id, kind, cfg, prompt) {
+            eprintln!("kite: chat {id}: {e:#}");
+        }
+    }
     publish();
     publish_chats();
-    if let Some((chat, session, kind, cfg, preface)) = turn {
-        let prompt = format!("{}{}{preface}{prompt}", context(), projects::context(chat));
-        std::thread::spawn(move || run_turn(chat, session, kind, cfg, prompt));
-    }
 }
 
-/// One turn on a worker thread. Approvals block here, never on the main thread.
-fn run_turn(chat: i64, session: Option<SharedSession>, kind: AgentKind, cfg: SessionConfig, prompt: String) {
-    let session = match session {
-        Some(s) => s,
-        None => match kite_agents::start(&kind, cfg) {
-            Ok(s) => {
-                let stopper = s.stopper();
-                let s = Arc::new(Mutex::new(s));
-                let attached = s.clone();
-                main_thread::run(move || attach(chat, attached, stopper));
-                s
-            }
-            Err(e) => {
-                deliver(chat, Some(Event::Error(format!("{e:#}"))));
-                deliver(chat, None);
-                return;
-            }
-        },
-    };
-    let mut s = session.lock().unwrap();
-    if let Err(e) = s.send(&prompt) {
-        deliver(chat, Some(Event::Error(format!("{e:#}"))));
-        deliver(chat, None);
-        return;
-    }
-    loop {
-        match s.next_event() {
-            Some(Event::Permission { id, action }) => {
-                let allow = approvals::check(action);
-                if let Err(e) = s.respond(&id, allow) {
-                    eprintln!("kite: respond {id}: {e:#}");
-                }
-            }
-            Some(e) => {
-                let done = matches!(e, Event::Done { .. });
-                if done {
-                    let id = s.resume_id();
-                    main_thread::run(move || {
-                        with(|st| id.map(|id| st.resumes.insert(chat, id)));
-                    });
-                }
-                deliver(chat, Some(e));
-                if done {
-                    return;
-                }
-            }
-            None => {
-                deliver(chat, None);
-                return;
-            }
-        }
-    }
-}
-
-fn attach(chat: i64, session: SharedSession, stopper: Box<dyn Fn() + Send>) {
-    with(|st| match st.chat.as_mut().filter(|c| c.id == chat) {
-        Some(c) => {
-            c.session = Some(session);
-            c.stopper = Some(stopper);
-        }
-        // The chat was closed while the agent started.
-        None => stopper(),
-    });
-}
-
-/// An agent event (None: the session ended) into the open chat.
+/// An agent event of chat `chat` (None: its process ended), on any thread.
 fn deliver(chat: i64, event: Option<Event>) {
     main_thread::run(move || {
         with(|st| {
-            let Some(c) = st.chat.as_mut().filter(|c| c.id == chat) else { return };
-            if c.stopped && event.is_some() {
-                return;
-            }
+            let Some(c) = st.chats.get_mut(&chat) else { return };
             let next = &mut st.next_msg;
+            let mut ended = false;
             match event {
                 Some(Event::Text(t)) => match c.messages.last_mut() {
                     Some(m) if m.role == "assistant" && m.streaming == Some(true) => m.text.push_str(&t),
@@ -577,22 +543,17 @@ fn deliver(chat: i64, event: Option<Event>) {
                 }
                 Some(Event::Done { .. }) => {
                     orchestra::chat_done(chat);
-                    c.idle = Some(Instant::now());
-                    c.end_stream();
-                    if c.status == "working" {
-                        c.status = "idle";
-                    }
-                    c.persist();
+                    ended = true;
                 }
-                None => {
-                    c.session = None;
-                    c.stopper = None;
-                    c.end_stream();
-                    if c.status == "working" {
-                        c.status = "idle";
-                    }
-                    c.persist();
+                None => ended = true,
+            }
+            if ended {
+                c.end_stream();
+                if c.status == "working" {
+                    c.status = "idle";
                 }
+                c.persist();
+                st.tidy();
             }
         });
         publish();
@@ -701,12 +662,14 @@ pub fn notice(mut value: Json) {
 /// `kite.chat` and `kite.panel`. An approval opens the panel; with no chat
 /// open (an outside agent through `kite mcp`) it shows on its own.
 pub fn publish() {
-    let pending = approvals::pending();
+    let open = with(|st| st.open).flatten();
+    let pending = approvals::pending(open);
+    let running = running();
     with(|st| {
         if pending.is_some() {
             st.panel = true;
         }
-        let chat = match &st.chat {
+        let chat = match open.and_then(|id| st.chats.get(&id)) {
             Some(c) => {
                 let row = store_glue::with(|s| s.chat(c.id));
                 json!({
@@ -731,7 +694,30 @@ pub fn publish() {
         };
         set(&st.host, "kite.chat", chat);
         set(&st.host, "kite.panel", json!(st.panel));
+        set(&st.host, "kite.running", running);
+        set(&st.host, "kite.pending_count", json!(approvals::count()));
     });
+}
+
+/// `kite.running`: chats whose agent works or waits for an approval, subagents included.
+fn running() -> Json {
+    let mut ids = SESSIONS.running();
+    ids.extend(orchestra::working());
+    let list: Vec<Json> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let row = store_glue::with(|s| s.chat(id))?;
+            let pending = approvals::waiting(id);
+            Some(json!({
+                "chat": id,
+                "title": row.title,
+                "agent": row.agent,
+                "status": if pending { "waiting" } else { "working" },
+                "pending_approval": pending,
+            }))
+        })
+        .collect();
+    Json::Array(list)
 }
 
 /// `kite.chats`, newest first.

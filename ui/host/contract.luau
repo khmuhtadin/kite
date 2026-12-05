@@ -173,4 +173,16 @@ export type TabAgent = { agent_chat: number?, agent_done: boolean? }
 for _, name in { "new_project", "open_project", "set_project_instructions", "move_chat_to_project" } do
 	table.insert(M.actions, name)
 end
+-- Chats run at the same time: opening or closing a chat never stops its agent; `stop_agent` stops only the open
+-- chat (and its subagents). An approval waits in its own chat's `kite.chat.pending` until that chat is open.
+-- `send_message` in a subagent's chat sends it a follow-up (it steers the subagent).
+-- `kite.running`: { RunningChat } chats whose agent works or waits for an approval (subagents included), oldest first.
+-- `kite.pending_count`: number, approvals waiting in all chats (a global badge).
+export type RunningChat = {
+	chat: number,
+	title: string,
+	agent: string,            -- AgentInfo.id
+	status: string,           -- "working" | "waiting"
+	pending_approval: boolean, -- open the chat to answer it
+}
 return M

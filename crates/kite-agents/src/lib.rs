@@ -16,6 +16,7 @@ mod mcp;
 mod openai;
 pub mod orchestra;
 mod proc;
+pub mod sessions;
 
 pub use codex::models as codex_models;
 pub use detect::detect;

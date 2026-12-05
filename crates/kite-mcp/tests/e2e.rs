@@ -1,7 +1,7 @@
 //! Drive the MCP server end to end over stdio, HTTP and the stdio->HTTP bridge,
 //! with a Browser backed by chrome-headless-shell.
 mod common;
-use common::{fixture, ChromeBrowser, Notes, Recorder};
+use common::{fixture, ChromeBrowser, Kite, Notes, Recorder};
 use kite_mcp::{Server, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -132,7 +132,7 @@ fn recorder() -> Arc<Recorder> {
 fn stdio() {
     let Some(browser) = ChromeBrowser::launch() else { return };
     let approver = recorder();
-    let server = Arc::new(Server::new(Arc::new(browser), approver.clone(), Arc::new(Notes::default())));
+    let server = Arc::new(Server::new(Arc::new(browser), approver.clone(), Arc::new(Notes::default()), Arc::new(Kite::default())));
     let mut c = pipes(move |r, w| kite_mcp::serve_io(server, r, w).unwrap());
     scenario(&mut c, &approver);
 }
@@ -144,7 +144,7 @@ fn start_http(token: &str, approver: Arc<Recorder>) -> Option<(u16, Arc<ChromeBr
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (token, b) = (token.to_string(), browser.clone());
-    std::thread::spawn(move || kite_mcp::serve_http(listener, token, b, approver, Arc::new(Notes::default())).unwrap());
+    std::thread::spawn(move || kite_mcp::serve_http(listener, token, b, approver, Arc::new(Notes::default()), Arc::new(Kite::default())).unwrap());
     Some((port, browser))
 }
 

@@ -12,7 +12,7 @@ if pgrep -f "$KITE_APP/Contents/MacOS/Kite" >/dev/null; then
   sleep 2
   pkill -9 -f "$KITE_APP/Contents" 2>/dev/null || true
 fi
-"$ROOT/scripts/bundle-macos.sh" >/dev/null
+DMG=0 "$ROOT/scripts/bundle-macos.sh" >/dev/null
 rm -f /tmp/kite.log
 # KITE_IN_PROCESS_GPU=1 keeps page layers in-process so `snap` captures them.
 open -n --env KITE_DEBUG=1 ${KITE_IN_PROCESS_GPU:+--env KITE_IN_PROCESS_GPU=1} --env KITE_UI="$ROOT/ui" --stdout /tmp/kite.log --stderr /tmp/kite.log "$KITE_APP"

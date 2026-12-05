@@ -193,8 +193,10 @@ pub fn invoke(name: &str, arg: &Value) {
                 publish();
             }
         }
-        // A modal panel: outside the Luau call that asked for it.
-        "pick_folder" => main_thread::run(|| {
+        // A modal panel: outside the Luau call that asked for it, and from a
+        // zgx frame, not a main-queue job (the main queue would wait out the
+        // modal, and with it CEF's pump and the debug driver).
+        "pick_folder" => zgx::native_view::post(|| {
             if let Some(dir) = choose_folder() {
                 set_folder(dir);
             }

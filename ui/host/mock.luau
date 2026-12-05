@@ -28,6 +28,7 @@ return function(H: any): { [string]: any }
 			table.insert(tabs, {
 				id = nextTab, title = title or url or "New Tab", url = url or "https://www.google.com/", favicon = nil,
 				loading = false, progress = 1, active = true, can_back = false, can_forward = false,
+				sleeping = false, screenshot = nil,
 			})
 		end)
 	end
@@ -49,6 +50,9 @@ return function(H: any): { [string]: any }
 		H.tabs:update(function(tabs)
 			for _, t in tabs do
 				t.active = t.id == id
+				if t.active then
+					t.sleeping, t.screenshot = false, nil
+				end
 			end
 		end)
 	end
@@ -145,9 +149,10 @@ return function(H: any): { [string]: any }
 		openTab("https://kite.dev/", "Kite — a light AI browser")
 		openTab("https://github.com/anthropics/claude-code", "anthropics/claude-code: Claude Code")
 		openTab("https://news.ycombinator.com/", "Hacker News")
-		-- One tab still loading, so its row's wash shows.
+		-- One tab still loading, so its row's wash shows; one asleep, so its row dims.
 		H.tabs:update(function(tabs)
 			tabs[2].loading, tabs[2].progress = true, 0.45
+			tabs[1].sleeping = true
 		end)
 	end
 

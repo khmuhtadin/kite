@@ -1,9 +1,14 @@
 //! The helper executable every Chromium child process runs (GPU, renderer,
-//! plugin, alerts): bundled four times as `Kite Helper (…).app`.
-use cef::{args::Args, *};
+//! alerts, utilities): bundled four times as `Kite Helper (…).app`.
+use cef::{args::Args, sandbox::Sandbox, *};
 
 fn main() {
     let args = Args::new();
+
+    // Enter the seatbelt sandbox the browser process chose for this child
+    // (a no-op for unsandboxed kinds), before the framework is loaded.
+    let mut sandbox = Sandbox::new();
+    sandbox.initialize(args.as_main_args());
 
     let exe = std::env::current_exe().unwrap();
     let loader = library_loader::LibraryLoader::new(&exe, true);

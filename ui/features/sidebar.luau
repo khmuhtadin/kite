@@ -245,9 +245,10 @@ local function favicon(tab: () -> Tab?)
 		local t = tab()
 		return t ~= nil and t.favicon ~= nil
 	end)
-	local loading = ui.computed(function()
+	-- Faded while loading, and while the tab sleeps.
+	local faded = ui.computed(function()
 		local t = tab()
-		return t ~= nil and t.loading
+		return t ~= nil and (t.loading or t.sleeping)
 	end)
 	return ui.div {
 		w = S.icon,
@@ -256,7 +257,7 @@ local function favicon(tab: () -> Tab?)
 		items = "center",
 		justify = "center",
 		color = C.text_muted,
-		opacity = ui.tween(loading, { from = 1, to = 0.45, duration = M.base }),
+		opacity = ui.tween(faded, { from = 1, to = 0.45, duration = M.base }),
 		ui.show(
 			hasIcon,
 			function()
@@ -292,6 +293,10 @@ local function tabRow(id: number)
 	local loading = ui.computed(function()
 		local t = tab()
 		return t ~= nil and t.loading
+	end)
+	local sleeping = ui.computed(function()
+		local t = tab()
+		return t ~= nil and t.sleeping
 	end)
 	return B.pressable {
 		press_scale = 1, -- rows select on press, they don't squish
@@ -344,6 +349,7 @@ local function tabRow(id: number)
 			truncate = true,
 			text_size = T.type.body.size,
 			color = ui.tween(active, { from = C.text_secondary, to = C.text, duration = M.fast }),
+			opacity = ui.tween(sleeping, { from = 1, to = 0.5, duration = M.base }),
 		},
 		ui.div {
 			opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),

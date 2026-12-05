@@ -52,6 +52,10 @@ pub trait Tasks: Send + Sync {
     /// A message that runs as its own turn after the running one (no turn running: now).
     fn queue(&self, id: i64, message: &str) -> anyhow::Result<()>;
     fn stop(&self, id: i64) -> anyhow::Result<()>;
+    /// The user lets the CLI ask for Full Access (asked before the user is, so a refused task asks nothing).
+    fn full_access_allowed(&self) -> bool {
+        true
+    }
 }
 
 static TASKS: OnceLock<Arc<dyn Tasks>> = OnceLock::new();
@@ -156,6 +160,9 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
             Some(_) => bail!("only the kite CLI can ask for `permission`: guard or full-access"),
         };
         let str_arg = |key: &str| args[key].as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+        if full_access && !tasks.full_access_allowed() {
+            bail!("Full Access from the CLI is off. Turn on \"Allow CLI to request Full Access\" in Kite's Settings > Permissions, or leave out --permission full-access.");
+        }
         // Checked before the user is asked: the card's folder is the one the task gets.
         if name == "run_task" && str_arg("cwd").is_some_and(|d| !d.starts_with('/')) {
             bail!("`cwd` must be an absolute path");

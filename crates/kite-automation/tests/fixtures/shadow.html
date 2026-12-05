@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><title>Shadow page</title></head>
+<body>
+<h1>Shadow test</h1>
+<x-card></x-card>
+<p id="out"></p>
+<script>
+customElements.define('x-card', class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({mode: 'closed'});
+    root.innerHTML = '<div><button>Shadow buy</button></div>';
+    root.querySelector('button').addEventListener('click', e => {
+      document.getElementById('out').textContent = 'shadow clicked, trusted=' + e.isTrusted;
+    });
+  }
+});
+</script>
+</body></html>

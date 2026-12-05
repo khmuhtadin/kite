@@ -1,0 +1,80 @@
+//! A Browser backed by chrome-headless-shell over the websocket Cdp, and a recording Approver.
+#![allow(dead_code)]
+use kite_automation::ws::{Chrome, WsCdp};
+use kite_automation::Cdp;
+use kite_mcp::{Approver, Browser, TabId, TabInfo};
+use std::sync::{Arc, Mutex};
+
+pub struct ChromeBrowser {
+    pub chrome: Chrome,
+    tabs: Mutex<Vec<(TabId, String, Arc<WsCdp>)>>,
+    next: Mutex<TabId>,
+}
+
+impl ChromeBrowser {
+    /// None (with a message) when chrome-headless-shell is missing.
+    pub fn launch() -> Option<ChromeBrowser> {
+        let Some(bin) = Chrome::binary() else {
+            eprintln!("SKIP: chrome-headless-shell not found (set KITE_CHROME)");
+            return None;
+        };
+        Some(ChromeBrowser { chrome: Chrome::launch(&bin).unwrap(), tabs: Mutex::new(vec![]), next: Mutex::new(1) })
+    }
+}
+
+impl Browser for ChromeBrowser {
+    fn tabs(&self) -> Vec<TabInfo> {
+        let targets = self.chrome.targets().unwrap_or_default();
+        let tabs = self.tabs.lock().unwrap();
+        tabs.iter()
+            .enumerate()
+            .map(|(i, (id, target, _))| {
+                let t = targets.iter().find(|t| t["id"] == target.as_str());
+                let field = |k: &str| t.and_then(|t| t[k].as_str()).unwrap_or("").to_string();
+                TabInfo { id: *id, url: field("url"), title: field("title"), active: i + 1 == tabs.len() }
+            })
+            .collect()
+    }
+
+    fn open(&self, url: &str) -> anyhow::Result<TabId> {
+        let (target, ws) = self.chrome.new_tab(url)?;
+        let mut next = self.next.lock().unwrap();
+        let id = *next;
+        *next += 1;
+        self.tabs.lock().unwrap().push((id, target, Arc::new(WsCdp::connect(&ws)?)));
+        Ok(id)
+    }
+
+    fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {
+        let tabs = self.tabs.lock().unwrap();
+        let (_, _, cdp) = tabs.iter().find(|t| t.0 == tab).ok_or_else(|| anyhow::anyhow!("no tab {tab}"))?;
+        Ok(cdp.clone())
+    }
+
+    fn close(&self, tab: TabId) -> anyhow::Result<()> {
+        let mut tabs = self.tabs.lock().unwrap();
+        let i = tabs.iter().position(|t| t.0 == tab).ok_or_else(|| anyhow::anyhow!("no tab {tab}"))?;
+        self.chrome.close_tab(&tabs[i].1)?;
+        tabs.remove(i);
+        Ok(())
+    }
+}
+
+/// Allows everything except tools named in `deny`; records every action.
+#[derive(Default)]
+pub struct Recorder {
+    pub deny: Vec<String>,
+    pub seen: Mutex<Vec<kite_perm::Action>>,
+}
+
+impl Approver for Recorder {
+    fn approve(&self, a: kite_perm::Action) -> bool {
+        let ok = !self.deny.contains(&a.tool);
+        self.seen.lock().unwrap().push(a);
+        ok
+    }
+}
+
+pub fn fixture(name: &str) -> String {
+    format!("file://{}/../kite-automation/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}

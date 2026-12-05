@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 mod keys;
+pub mod net;
 pub mod snapshot;
 #[cfg(feature = "ws")]
 pub mod ws;

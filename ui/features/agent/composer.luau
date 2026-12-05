@@ -85,6 +85,47 @@ local function sendButton(): any
 	}, "Send", "↵"))
 end
 
+local dictated = false -- the last final text is already in the draft
+
+-- Push to talk: hold to dictate (on-device); the words go into the draft when released.
+local function micButton(): any
+	local listening = ui.computed(function()
+		return H.dictation:get().state == "listening"
+	end)
+	ui.effect(function()
+		local d = H.dictation:get()
+		if d.state == "listening" then
+			dictated = false
+		elseif d.final and d.text ~= "" and not dictated then
+			dictated = true
+			local text = draft:peek()
+			draft:set(if text == "" or string.match(text, "%s$") then text .. d.text else text .. " " .. d.text)
+		end
+	end)
+	return B.pressable(Tip.add({
+		w = 28,
+		h = 28,
+		justify = "center",
+		rounded = T.radius.pill,
+		color = function()
+			return if listening:get() then C.danger else C.text_secondary
+		end,
+		bg = function()
+			return if listening:get() then C.danger_wash else C.clear
+		end,
+		hover = { bg = C.raised },
+		role = "button",
+		label = "Dictate",
+		on_press = function()
+			H.act("dictation_start")
+		end,
+		on_release = function()
+			H.act("dictation_stop")
+		end,
+		Icons.icon("mic", 15),
+	}, "Hold to dictate"))
+end
+
 local function stopButton(): any
 	return B.pressable(Tip.add({
 		w = 28,
@@ -169,6 +210,17 @@ function Composer.view(): any
 			ml = -6,
 			folderChip(),
 			ui.div { grow = 1 },
+			ui.text {
+				function()
+					local d = H.dictation:get()
+					return if d.state == "listening" then d.text elseif d.state == "error" then d.error or "" else ""
+				end,
+				color = C.text_muted,
+				text_size = T.type.small.size,
+				truncate = true,
+				max_w = 220,
+			},
+			micButton(),
 			ui.div {
 				w = 28,
 				h = 28,

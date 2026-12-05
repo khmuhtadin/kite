@@ -23,9 +23,15 @@ H.panel = ui.shared("kite.panel", false)
 H.providers = ui.shared("kite.providers", {} :: { { name: string, base_url: string, model: string, has_key: boolean } })
 H.mcp = ui.shared("kite.mcp", { port = 0, running = false })
 H.write_in_project = ui.shared("kite.write_in_project", "allow")
-H.browsers = ui.shared("kite.browsers", {} :: { { id: string, name: string } })
+H.browsers = ui.shared("kite.browsers", {} :: { { id: string, name: string, cookies: boolean? } })
 H.suggestions = ui.shared("kite.suggestions", {} :: { contract.Suggestion })
 H.notice = ui.shared("kite.notice", nil :: { id: number, text: string, kind: string }?)
+H.checks = ui.shared("kite.checks", {} :: { contract.CheckSetting })
+H.bin = ui.shared("kite.bin", {} :: { contract.BinItem })
+H.show_click_target = ui.shared("kite.show_click_target", false)
+H.appearance = ui.shared("kite.appearance", { theme = "auto", density = "comfortable", text_size = 13, dither = true, grain = true })
+H.shortcuts = ui.shared("kite.shortcuts", { preset = "kite", presets = { "kite" }, keys = {} :: { [string]: string } })
+H.dictation = ui.shared("kite.dictation", { state = "idle", text = "", final = false, error = nil :: string? })
 
 -- Tab ids in sidebar order (tracked): changes only when tabs come, go or move, so a list keyed on it rebuilds no
 -- row when a title or progress changes; rows read their tab with `H.tab(id)`.

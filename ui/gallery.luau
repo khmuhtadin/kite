@@ -28,6 +28,9 @@ local ENTRIES = {
 	"approval:shell_destructive", "approval:send", "approval:pay", "approval:signin", "approval:browse",
 	"settings", "settings:import", "sidebar", "kit",
 }
+for _, e in { "approval:click", "settings:checks", "settings:bin", "settings:appearance" } do
+	table.insert(ENTRIES, e)
+end
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -44,7 +47,7 @@ ui.effect(function()
 	else
 		H.mock.scenario("conversation")
 	end
-	Settings.page:set(if e == "settings:import" then "import" else "providers")
+	Settings.page:set(if string.sub(e, 1, 9) == "settings:" then string.sub(e, 10) else "providers")
 end)
 
 local function frame(child: any, w: number?): any
@@ -192,7 +195,7 @@ end
 local function stage(e: string): any
 	if e == "shell" then
 		return Shell.view()
-	elseif e == "settings" or e == "settings:import" then
+	elseif e == "settings" or string.sub(e, 1, 9) == "settings:" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 600, frame(Settings.content(), 720) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

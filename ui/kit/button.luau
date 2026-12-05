@@ -57,15 +57,17 @@ function B.icon(props: { icon: string, on_click: () -> (), disabled: any?, toolt
 	}, props.tooltip, props.keys))
 end
 
-local TONES = {
+local function tones(): { [string]: any }
+	return {
 	primary = { bg = C.accent, color = C.on_accent, hover = { bg = C.accent_hover } },
 	secondary = { bg = C.raised, color = C.text, hover = { bg = C.selected }, border = C.line_subtle },
 	ghost = { bg = C.clear, color = C.text_secondary, hover = { bg = C.raised, color = C.text } },
 	danger = { bg = C.danger_wash, color = C.danger_text, hover = { bg = C.danger_line } },
-}
+	}
+end
 
 function B.button(props: { [any]: any }): any
-	local tone = TONES[props.tone or "secondary"]
+	local tone = tones()[props.tone or "secondary"]
 	local small = props.size == "sm"
 	local node: { [any]: any } = {
 		h = if small then S.button_sm else S.button,

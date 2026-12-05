@@ -1315,5 +1315,224 @@ return function(H: any): { [string]: any }
 		end
 		baseScenario(name)
 	end
+
+	-- ── Browser sample (pinned grid, nested groups, private and agent tabs) and its gallery scenarios ─────────────
+	local function peekActive(): any
+		for _, t in H.tabs:peek() do
+			if t.active then
+				return t
+			end
+		end
+		return nil
+	end
+	local function sampleTab(fields: { [string]: any })
+		nextTab += 1
+		local t: { [string]: any } = {
+			id = nextTab, title = "", url = "", favicon = nil, loading = false, progress = 1, active = false,
+			can_back = false, can_forward = false, sleeping = false, screenshot = nil, space = 1, pinned = false,
+			folder = nil, visible = true, folded = false, used = now - 600, preview = nil,
+		}
+		for k, v in fields do
+			t[k] = v
+		end
+		H.tabs:update(function(tabs)
+			table.insert(tabs, t :: any)
+		end)
+		return nextTab
+	end
+	-- The mock runs again on a full reload (shared state is kept): add the sample once, and go on from its ids.
+	for _, t in H.tabs:peek() do
+		nextTab = math.max(nextTab, t.id)
+	end
+	local privateTab = 0
+	for _, t in H.tabs:peek() do
+		if t.title == "Private search" then
+			privateTab = t.id
+		end
+	end
+	if not H.folder(12) then
+		H.folders:update(function(folders)
+			table.insert(folders, { id = 12, name = "Lisbon trip", space = 1, parent = nil, color = "blue", open = true })
+			table.insert(folders, { id = 13, name = "Hotels", space = 1, parent = 12, color = nil, open = true })
+			table.insert(folders, { id = 14, name = "Later", space = 1, parent = nil, color = nil, open = false })
+		end)
+	end
+	if privateTab == 0 then
+		for _, p in {
+			{ "Gmail", "https://mail.google.com/mail/u/0/" }, { "Calendar", "https://calendar.google.com/" },
+			{ "Linear", "https://linear.app/kite/inbox" }, { "Figma", "https://www.figma.com/files" },
+			{ "Notion", "https://www.notion.so/" },
+		} do
+			sampleTab { title = p[1], url = p[2], pinned = true }
+		end
+		sampleTab { title = "TAP Air Portugal · Flights to Lisbon", url = "https://www.flytap.com/en-us/", folder = 12 }
+		sampleTab { title = "Memmo Alfama Hotel", url = "https://www.memmohotels.com/alfama/", folder = 13, sleeping = true }
+		sampleTab { title = "Trains Porto → Lisbon · CP", url = "https://www.cp.pt/", agent_chat = 11, agent_done = true }
+		sampleTab { title = "Read later: The Kite Runner", url = "https://example.com/later", folder = 14 }
+		privateTab = sampleTab { title = "Private search", url = "https://duckduckgo.com/?q=gift+ideas" }
+
+	end
+	H.private:set({ tabs = { privateTab }, locked = false })
+	H.adblock:update(function(a)
+		local t = peekActive()
+		if t then
+			table.insert(a.blocked, { tab = t.id, count = 23 })
+		end
+	end)
+
+	mock.move_tab = function(a: { tab: number, index: number })
+		H.tabs:update(function(tabs)
+			for i, t in tabs do
+				if t.id == a.tab then
+					local moved = table.remove(tabs, i)
+					table.insert(tabs, math.clamp(a.index + 1, 1, #tabs + 1), moved)
+					return
+				end
+			end
+		end)
+	end
+	local nextFolder = 20
+	mock.new_folder = function(a: any)
+		nextFolder += 1
+		local id = nextFolder
+		H.folders:update(function(folders)
+			table.insert(folders, { id = id, name = a.name or "Folder", space = if a.pinned then nil else H.space:peek(),
+				parent = a.parent, color = a.color, open = true })
+		end)
+		for _, tab in a.tabs or {} do
+			mock.move_to_folder({ tab = tab, folder = id })
+		end
+	end
+	mock.delete_folder = function(id: number)
+		local parent = nil
+		H.folders:update(function(folders)
+			for i, f in folders do
+				if f.id == id then
+					parent = f.parent
+					table.remove(folders, i)
+					break
+				end
+			end
+		end)
+		H.tabs:update(function(tabs)
+			for _, t in tabs :: { any } do
+				if t.folder == id then
+					t.folder = parent
+				end
+			end
+		end)
+	end
+	mock.split_tabs = function(ids: { number }?)
+		local list = ids
+		if not list then
+			local active = peekActive()
+			list = {}
+			if active then
+				table.insert(list :: { number }, active.id)
+			end
+			for _, t in H.tabs:peek() do
+				if #(list :: { number }) < 2 and not t.active then
+					table.insert(list :: { number }, t.id)
+				end
+			end
+		end
+		local n = #(list :: { number })
+		local ratios = {}
+		for _ = 1, n do
+			table.insert(ratios, 1 / n)
+		end
+		H.split:set({ tabs = list :: { number }, ratios = ratios, shown = true, gap = 6 })
+	end
+	mock.set_divider = function(a: { index: number, at: number })
+		H.split:update(function(s)
+			local before = 0
+			for k = 1, a.index do
+				before += s.ratios[k]
+			end
+			local pair = s.ratios[a.index + 1] + s.ratios[a.index + 2]
+			local left = math.clamp(a.at - before, 0.08, pair - 0.08)
+			s.ratios[a.index + 1], s.ratios[a.index + 2] = left, pair - left
+		end)
+	end
+	local function mru(): { number }
+		local ids = {}
+		for _, t in H.tabs:peek() do
+			if (t :: any).visible ~= false then
+				table.insert(ids, t.id)
+			end
+		end
+		return ids
+	end
+	mock.switch_tab = function()
+		local s = H.switcher:peek()
+		if s then
+			H.switcher:set({ tabs = s.tabs, index = (s.index + 1) % #s.tabs })
+		else
+			H.switcher:set({ tabs = mru(), index = 1 })
+		end
+	end
+	mock.switch_tab_back = function()
+		local s = H.switcher:peek()
+		if s then
+			H.switcher:set({ tabs = s.tabs, index = (s.index - 1) % #s.tabs })
+		end
+	end
+	mock.tidy_tabs = function()
+		H.tidying:set(true)
+		ui.after(2500, function()
+			H.tidying:set(false)
+		end)
+	end
+
+	-- A browser scenario for the gallery: "plain" clears them all.
+	function mock.browser(name: string)
+		H.dialogs:set({})
+		H.peek:set(nil)
+		H.switcher:set(nil)
+		H.tidying:set(false)
+		H.split:set({ tabs = {}, ratios = {}, shown = false, gap = 6 })
+		H.private:update(function(p)
+			p.locked = false
+		end)
+		H.zoom:update(function(z)
+			z.sites = {}
+		end)
+		for _, t in H.tabs:peek() do
+			if t.title == "Hacker News" and not t.active then
+				mock.select_tab(t.id)
+			end
+		end
+		local active = peekActive()
+		if name == "split" then
+			mock.split_tabs({ (active :: any).id, privateTab - 4, privateTab - 2 })
+		elseif name == "peek" then
+			H.peek:set({ id = 999, url = "https://en.wikipedia.org/wiki/Alfama", title = "Alfama — Wikipedia", loading = true })
+		elseif name == "switcher" then
+			H.switcher:set({ tabs = mru(), index = 2 })
+		elseif name == "locked" then
+			mock.select_tab(privateTab)
+			H.private:update(function(p)
+				p.locked = true
+			end)
+		elseif name == "private" then
+			mock.select_tab(privateTab)
+		elseif string.sub(name, 1, 7) == "dialog:" and active then
+			local kind = string.sub(name, 8)
+			local messages = {
+				alert = "Your session will expire in 5 minutes. Save your work to keep it.",
+				confirm = "Delete the draft “Offsite agenda”? This can’t be undone.",
+				prompt = "Name this board",
+				beforeunload = "",
+			}
+			H.dialogs:set({ { tab = active.id, kind = kind, message = messages[kind] or "", url = active.url,
+				default = if kind == "prompt" then "Lisbon trip" else "" } })
+		elseif name == "tidying" then
+			H.tidying:set(true)
+		elseif name == "zoom" and active then
+			H.zoom:update(function(z)
+				z.sites[(string.gsub(string.match(active.url, "^%a+://([^/?#]+)") or "", "^www%.", ""))] = 125
+			end)
+		end
+	end
 	return mock
 end

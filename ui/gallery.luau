@@ -42,6 +42,19 @@ for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich",
 	"settings:automations", "settings:skills", "settings:memory", "settings:risky" } do
 	table.insert(ENTRIES, e)
 end
+-- Browser features (sidebar, page overlays, popovers) and appearance.
+local BROWSER = {
+	"browser", "shell:light", "shell:compact", "page:split", "page:peek", "page:switcher", "page:dialog:alert",
+	"page:dialog:confirm", "page:dialog:prompt", "page:dialog:beforeunload", "page:private", "page:locked", "page:zoom",
+	"sidebar:tidying", "sidebar:light", "pop:shield", "pop:boost", "pop:downloads", "pop:archive", "pop:space", "pop:spacemenu",
+}
+for _, e in BROWSER do
+	table.insert(ENTRIES, e)
+end
+local Pages = require("./features/pages")
+local Tabtools = require("./features/tabtools")
+local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
+	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -66,6 +79,27 @@ ui.effect(function()
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
 	Sidebar.peek:set(e == "shell:peek")
+	-- Browser scenarios and appearance.
+	local page = string.match(e, "^page:(.+)$") or string.match(e, "^sidebar:(.+)$")
+	H.mock.browser(page or "plain")
+	local light = e == "shell:light" or e == "sidebar:light"
+	local compact = e == "shell:compact"
+	H.appearance:set({ theme = if light then "light" else "dark", density = if compact then "compact" else "comfortable",
+		text_size = if compact then 15 else 13, dither = true, grain = true })
+	for _, open in POPS do
+		open:set(false)
+	end
+	local pop = string.match(e, "^pop:(.+)$")
+	if pop then
+		H.panel:set(false)
+		ui.after(500, function()
+			POPS[pop]:set(true)
+		end)
+	elseif e == "browser" or string.sub(e, 1, 5) == "page:" then
+		H.panel:set(false)
+	else
+		H.panel:set(true)
+	end
 end)
 
 local function frame(child: any, w: number?): any
@@ -213,8 +247,10 @@ local function kitPage(): any
 end
 
 local function stage(e: string): any
-	if string.sub(e, 1, 5) == "shell" then
+	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser" then
 		return Shell.view()
+	elseif string.sub(e, 1, 8) == "sidebar:" then
+		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif string.sub(e, 1, 8) == "settings" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(Settings.content(), 860) } }
 	elseif e == "sidebar" then
@@ -225,9 +261,10 @@ local function stage(e: string): any
 	return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), 400) }
 end
 
-local nav = {}
-for _, e in ENTRIES do
-	table.insert(nav, B.pressable {
+local function nav(): { any }
+	local list = {}
+	for _, e in ENTRIES do
+	table.insert(list, B.pressable {
 		press_scale = 1,
 		h = 26,
 		px = 10,
@@ -245,11 +282,13 @@ for _, e in ENTRIES do
 		end,
 		ui.text { e },
 	})
+	end
+	return list
 end
 
 Shell.commands()
-return Shell.root {
-	ui.column {
+return Shell.root(function()
+	return { ui.column {
 		w = 190,
 		shrink = 0,
 		pt = 44,
@@ -258,7 +297,7 @@ return Shell.root {
 		window_drag = true,
 		border_sides = { 0, 1, 0, 0 },
 		border_color = C.line_subtle,
-		table.unpack(nav),
+		table.unpack(nav()),
 	},
 	ui.presence(entry, stage, {
 		id = "stage",
@@ -267,5 +306,5 @@ return Shell.root {
 		mode = "wait",
 		enter = { opacity = { 0, 1 }, duration = M.base },
 		exit = { opacity = { 1, 0 }, duration = M.exit },
-	}),
-}
+	}) }
+end)

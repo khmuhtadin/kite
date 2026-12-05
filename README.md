@@ -15,7 +15,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 - Chats are saved. Idle agents are stopped after 5 minutes and resume the conversation on the next message.
 - One approval card for every agent, with an option to remember the answer for the session or the project.
 - Browser tools over MCP: `tabs`, `open`, `navigate`, `snapshot`, `click`, `type`, `fill`, `select`, `press`, `upload`, `scroll`, `hover`, `wait`, `eval`, `text`, `screenshot`, `close`, `back`, `forward`. Browser automation uses CDP inside the process, with no open debugging port.
-- Memory: `memory_search` and `memory_write` MCP tools, stored in SQLite with FTS5.
+- Memory: Markdown files under `~/Kite/memory/` (`MEMORY.md` index, `preferences.md`, `people/`, `projects/`, `sites/`, `episodic/YYYY-MM-DD.md`), yours to read and edit. After a chat sits idle for two minutes the cheapest agent distills what was said into them; `MEMORY.md` goes into every agent's first prompt, and agents use the `memory_search` / `memory_write` MCP tools for the rest (SQLite FTS5 is only the index). Settings > Memory: files, change history with Revert, on/off, how long episodic files are kept, Forget everything. A chat can be kept out of memory with the memory button under its message box.
 - Skills in Claude's `SKILL.md` format under `~/Kite/skills`. The `kite-browser` and `kite` skills are installed on every launch; agents that don't read the folder get a skills index in their first prompt.
 - Agents know Kite: the `kite` skill and `kite_*` MCP tools let them check status, add or remove providers (the API key is pasted by the user in Settings, never in chat), import from other browsers, open Settings and search bookmarks and history. They cannot change the permission mode, rules or keys.
 - One click to let Claude Code or Codex outside Kite use it (`connect_external`): the MCP bridge and the `kite-browser` skill go into their own config.
@@ -108,7 +108,7 @@ Kite never starts an agent in a bypass mode (`bypassPermissions`, `--dangerously
 
 ## Data locations
 
-- `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats, messages, memory), `rules.json`, `providers.json`, `mcp.json`, and `Web/` (CEF profile and cache).
+- `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats, messages, the memory index and change log), `rules.json`, `providers.json`, `mcp.json`, and `Web/` (CEF profile and cache).
 - `~/Kite/`: the default project folder for new chats, and `skills/<name>/SKILL.md`. Claude Code loads it as a plugin directory.
 - `~/Library/Logs/Kite/`: `kite-<time>.log` and `cef.log`, pruned to 20 MB.
 - Keychain: provider API keys (service "Kite") and "Kite Safe Storage", the cookie encryption key.
@@ -130,7 +130,7 @@ kite-app ──> kite-agents ──> kite-perm
 | `kite-perm` | Classifies actions, applies the policy and remembered rules, and builds approval cards. Pure, with table tests. |
 | `kite-mcp` | MCP server (JSON-RPC 2.0, stdio and HTTP with a Bearer token): browser tools, memory, `approve`. |
 | `kite-automation` | Page automation over CDP: accessibility snapshot with refs (`e12`), trusted input events, navigation with retry. |
-| `kite-store` | SQLite (`rusqlite`, FTS5): history, bookmarks, session, chats, memory, and log pruning. |
+| `kite-store` | SQLite (`rusqlite`, FTS5): history, bookmarks, session, chats, the memory files' index and change log, and log pruning. |
 
 `ui/` holds the Luau screens: `kit/` (tokens, controls, shaders), `features/` (sidebar, agent panel, settings), and `host/contract.luau`, the list of state keys and actions shared between Rust and Luau. `INTERFACES.md` has the crate contracts and `PLAN.md` has the plan.
 

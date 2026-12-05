@@ -267,7 +267,9 @@ pub fn classify(a: &Action) -> Category {
         "send" => Category::Send,
         "upload" => classify_upload(&a.args, root),
         "pay" => Category::Pay,
-        // Kite's memory (kite.db): reading it is a read; a note is a local write like one in the project.
+        // Kite's memory tools (kite-mcp keeps them inside ~/Kite/memory): a search is a read; a note is a local
+        // write like one in the project. The files themselves, through an agent's own file tools, follow the
+        // normal path rules.
         "memory_search" => Category::Read,
         "memory_write" => Category::WriteInProject,
         // Agents working together (kite-mcp agents.rs). Nothing here changes permissions: a subagent's own

@@ -315,8 +315,7 @@ export type Trigger = { kind: string, url: string?, selector: string?, login: bo
 --   (rememberable per tool).
 -- `kite.skills`: { { name: string, description: string, enabled: boolean, builtin: boolean } } ~/Kite/skills
 --   (enabled) and ~/Kite/skills-disabled.
--- `kite.memory`: { query: string, entries: { { id: number, text: string, tags: string, created: number } } }
---   after memory_list (newest first, or search results for query).
+-- `kite.memory`: see "Memory files" at the end.
 -- `kite.ai_enabled`: boolean (default true). Off: no agent starts, the MCP server is off (`kite.mcp.running`
 --   false), automations wait, `kite.panel` stays false; the UI hides the panel and AI entry points.
 -- Actions:
@@ -335,10 +334,6 @@ export type Trigger = { kind: string, url: string?, selector: string?, login: bo
 --                      (command split on spaces; name: letters, digits, - and _; same name replaces)
 --   remove_mcp_server  arg: string (name)
 --   set_skill_enabled  arg: { name: string, enabled: boolean }
---   memory_list        arg: string? (search words; "" or nil = newest)
---   memory_add         arg: { text: string, tags: string? }
---   memory_edit        arg: { id: number, text: string, tags: string }
---   memory_delete      arg: number (id)
 --   set_ai_enabled     arg: boolean
 
 local M = {}
@@ -349,7 +344,7 @@ M.actions = { "new_tab", "close_tab", "select_tab", "navigate", "back", "forward
 for _, name in {
 	"take_over", "hand_back", "summarize_page", "ask_about_page", "create_automation", "update_automation",
 	"pause_automation", "run_automation_now", "delete_automation", "confirm_automation", "save_mcp_server",
-	"remove_mcp_server", "set_skill_enabled", "memory_list", "memory_add", "memory_edit", "memory_delete",
+	"remove_mcp_server", "set_skill_enabled",
 	"set_ai_enabled",
 } do
 	table.insert(M.actions, name)
@@ -488,9 +483,9 @@ end
 -- sent (readable text, url, selection) and reach the agent fenced as untrusted page content.
 export type Attachment = {
 	kind: string,     -- "tab" | "history" | "memory" | "file"
-	ref: string,      -- tab: the tab id; history: the url; memory: the entry's text; file: its absolute path
+	ref: string,      -- tab: the tab id; history: the url; memory: the matching text; file: its absolute path
 	title: string,
-	detail: string?,  -- host, tags, or the path in the chat's folder
+	detail: string?,  -- host, the memory file and heading, or the path in the chat's folder
 }
 -- `kite.mentions`: { q: string, items: { Attachment } } for the last `mention_search` (open tabs, history, memory,
 --   then files of the chat's folder by name; files only when q is not empty).
@@ -505,4 +500,43 @@ export type Attachment = {
 -- The composer keeps one draft per tab, in memory (UI only).
 table.insert(M.actions, "mention_search")
 table.insert(M.actions, "selection_action")
+-- ── Memory files (wb/memory) ────────────────────────────────────────────────────────────────────────────────────
+-- Memory is Markdown files under ~/Kite/memory: MEMORY.md (a short index that goes into every agent's first
+-- prompt), preferences.md, people/*.md, projects/*.md, sites/*.md, episodic/YYYY-MM-DD.md. After a chat sits idle
+-- for two minutes (or the user leaves it) the cheapest agent distills what was said into edits of these files; lines
+-- that look like secrets are dropped. This replaces the old note list (memory_list / memory_add / memory_edit).
+export type MemoryFile = { file: string, size: number, modified: number } -- path under the folder; bytes; unix seconds
+export type MemoryChange = {
+	id: number,
+	file: string,
+	kind: string,          -- "created" | "edited" | "deleted"
+	at: number,            -- unix seconds
+	chat: number?,         -- the chat it was distilled from (or whose agent wrote it); nil: edited in Settings
+	chat_title: string?,
+	removed: { string },   -- lines the change took out and put in (at most 12 each; `more`: how many are not listed)
+	added: { string },
+	more: number,
+}
+export type Memory = {
+	enabled: boolean,      -- off: nothing is distilled, agents get no memory and their memory tools fail
+	retention: number,     -- days episodic files are kept: 0 (forever) | 30 | 90
+	files: { MemoryFile }, -- by path
+	open: { file: string, text: string }?, -- the file last asked for with memory_open (nil: none, or it is gone)
+	changes: { MemoryChange }, -- newest first
+}
+-- `kite.memory`: Memory.
+-- `kite.chat` also has `remember: boolean` (false: "don't remember this chat"; what is said in it stays out).
+-- Actions:
+--   memory_open          arg: string (file) → `kite.memory.open`
+--   memory_save          arg: { file: string, text: string } writes the file (new or not); it becomes `open`
+--   memory_delete        arg: string (file)
+--   memory_revert        arg: number (change id) the file goes back to what it was before that change
+--   memory_forget_all    no arg; deletes every memory file and the change log
+--   set_memory_enabled   arg: boolean
+--   set_memory_retention arg: number (0 | 30 | 90)
+--   set_chat_memory      arg: boolean (false: don't remember the open chat)
+for _, name in { "memory_open", "memory_save", "memory_delete", "memory_revert", "memory_forget_all", "set_memory_enabled",
+	"set_memory_retention", "set_chat_memory" } do
+	table.insert(M.actions, name)
+end
 return M

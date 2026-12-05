@@ -53,7 +53,7 @@ H.page_summary = ui.shared("kite.page_summary", nil :: { tab: number, url: strin
 H.automations = ui.shared("kite.automations", {} :: { contract.Automation })
 H.mcp_servers = ui.shared("kite.mcp_servers", {} :: { { name: string, command: string, url: string, env_keys: { string } } })
 H.skills = ui.shared("kite.skills", {} :: { { name: string, description: string, enabled: boolean, builtin: boolean } })
-H.memory = ui.shared("kite.memory", { query = "", entries = {} } :: { query: string, entries: { { id: number, text: string, tags: string, created: number } } })
+H.memory = ui.shared("kite.memory", { enabled = true, retention = 0, files = {}, open = nil, changes = {} } :: contract.Memory)
 H.ai_enabled = ui.shared("kite.ai_enabled", true)
 H.projects = ui.shared("kite.projects", {} :: { contract.Project })
 H.running = ui.shared("kite.running", {} :: { contract.RunningChat })

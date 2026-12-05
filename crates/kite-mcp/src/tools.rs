@@ -71,12 +71,12 @@ fn browser_tools() -> Value {
         tool("back", "Go back in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
         tool("forward", "Go forward in the tab's history, wait for load, and report what changed.", json!({}), &[], false),
         tool("close", "Close a tab (default: the current tab).", json!({}), &[], false),
-        tool("memory_search", "Search the user's memory: notes Kite keeps across chats (preferences, facts about the user, their accounts, projects, past decisions). Search it before tasks that depend on the user's preferences (how they like things written, which sites or accounts they use, where files go). Returns matching notes, best first.",
+        tool("memory_search", "Search the user's memory: Markdown notes Kite keeps across chats (preferences, people, projects, sites, what was done on which day). Search it before tasks that depend on the user's preferences (how they like things written, which sites or accounts they use, where files go). Returns the matching sections, best first, as file, heading and a snippet.",
             json!({"query": {"type": "string", "description": "Words to look for, e.g. \"favorite airline\"."}}), &["query"], true),
-        tool("memory_write", "Save a lasting fact to the user's memory so later chats know it: a preference, a fact about the user, a decision. One short self-contained sentence per note. Don't save secrets or passwords.",
+        tool("memory_write", "Save a lasting fact to the user's memory so later chats know it: a preference, a fact about the user, a decision. One short self-contained sentence per note. Never save secrets, passwords, keys or tokens (such lines are dropped).",
             json!({
                 "text": {"type": "string", "description": "The note, e.g. \"The user prefers window seats.\""},
-                "tags": {"type": "string", "description": "Optional words to find it by, space separated."}
+                "file": {"type": "string", "description": "Optional memory file to add it to: preferences.md (default), people/<name>.md, projects/<name>.md, sites/<host>.md."}
             }), &["text"], false),
         // Kite itself. No tool changes the permission mode or rules, or reads API keys.
         tool("kite_status", "Kite's state: version, open tab count, profiles (id, name, colour, open tabs), detected agents, providers (names, URLs, models, whether a key is set; never the key), permission mode, write_in_project, MCP port, Claude Code / Codex connections.",
@@ -174,17 +174,17 @@ impl Server {
             self.check(name, args.clone(), chat)?;
             let found = self.memory.search(s(&args, "query")?)?;
             if found.is_empty() {
-                return Ok(text("No notes match."));
+                return Ok(text("Nothing in memory matches."));
             }
             let lines: Vec<String> = found
                 .iter()
-                .map(|(t, tags)| if tags.is_empty() { format!("- {t}") } else { format!("- {t} [{tags}]") })
+                .map(|(file, heading, snippet)| if heading.is_empty() { format!("- {file}: {snippet}") } else { format!("- {file} › {heading}: {snippet}") })
                 .collect();
             return Ok(text(lines.join("\n")));
         }
         if name == "memory_write" {
             self.check(name, args.clone(), chat)?;
-            self.memory.write(s(&args, "text")?, args["tags"].as_str().unwrap_or(""))?;
+            self.memory.write(s(&args, "text")?, args["file"].as_str(), chat)?;
             return Ok(text("Saved to memory."));
         }
         if let Some(out) = self.page_tool(name, &args, chat)? {

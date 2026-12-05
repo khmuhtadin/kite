@@ -66,10 +66,10 @@ fn scenario(c: &mut Client, approver: &Recorder) {
         assert!(names.contains(&n), "missing tool {n}");
     }
 
-    let (out, err) = c.call("memory_write", json!({"text": "The user prefers window seats.", "tags": "travel"}));
+    let (out, err) = c.call("memory_write", json!({"text": "The user prefers window seats.", "file": "people/me.md"}));
     assert!(!err && out.contains("Saved"), "{out}");
     let (out, err) = c.call("memory_search", json!({"query": "window"}));
-    assert!(!err && out.contains("prefers window seats") && out.contains("[travel]"), "{out}");
+    assert!(!err && out.contains("- people/me.md: The user prefers window seats."), "{out}");
     assert!(approver.seen.lock().unwrap().iter().any(|a| a.tool == "memory_write"));
 
     let (snap, err) = c.call("open", json!({"url": fixture("form.html")}));

@@ -1,6 +1,6 @@
 //! The agent features beyond chatting (contract.luau "Agent UX"): page summary, automations, user MCP
 //! servers, skills, memory and the AI switch. Actions arrive through agent_runner::invoke.
-use crate::{ai, automations, mcp_servers, memory_ui, page_summary, skills};
+use crate::{ai, automations, mcp_servers, memory, page_summary, skills};
 use serde_json::Value as Json;
 use zgx_script::ScriptHost;
 
@@ -16,10 +16,14 @@ pub const ACTIONS: &[&str] = &[
     "save_mcp_server",
     "remove_mcp_server",
     "set_skill_enabled",
-    "memory_list",
-    "memory_add",
-    "memory_edit",
+    "memory_open",
+    "memory_save",
     "memory_delete",
+    "memory_revert",
+    "memory_forget_all",
+    "set_memory_enabled",
+    "set_memory_retention",
+    "set_chat_memory",
     "set_ai_enabled",
 ];
 
@@ -31,6 +35,7 @@ pub fn install(host: &ScriptHost) {
     skills::publish();
     mcp_servers::publish();
     automations::install();
+    memory::install();
     ai::publish();
 }
 
@@ -51,15 +56,8 @@ pub fn invoke(name: &str, arg: &Json) {
         "save_mcp_server" => mcp_servers::save(arg),
         "remove_mcp_server" => mcp_servers::remove(arg.as_str().unwrap_or("")),
         "set_skill_enabled" => skills::set_enabled(s("name"), arg["enabled"].as_bool().unwrap_or(true)),
-        "memory_list" => memory_ui::list(Some(arg.as_str().unwrap_or(""))),
-        "memory_add" => memory_ui::add(s("text"), s("tags")),
-        "memory_edit" => {
-            if let Some(id) = arg["id"].as_i64() {
-                memory_ui::edit(id, s("text"), s("tags"));
-            }
-        }
-        "memory_delete" => arg.as_i64().map(memory_ui::delete).unwrap_or_default(),
         "set_ai_enabled" => ai::set(arg.as_bool().unwrap_or(true)),
+        _ if memory::invoke(name, arg) => {}
         _ => eprintln!("kite: unknown action {name}"),
     }
 }

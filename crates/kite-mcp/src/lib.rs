@@ -69,11 +69,13 @@ pub trait Approver: Send + Sync {
     }
 }
 
-/// The user's long-term memory (kite-store's FTS5 notes), for `memory_search` / `memory_write`.
+/// The user's long-term memory (Markdown files under `~/Kite/memory`, indexed by kite-store), for
+/// `memory_search` / `memory_write`.
 pub trait Memory: Send + Sync {
-    /// Best matches first, as (text, tags).
-    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String)>>;
-    fn write(&self, text: &str, tags: &str) -> anyhow::Result<()>;
+    /// Best matches first, as (file, heading, snippet).
+    fn search(&self, query: &str) -> anyhow::Result<Vec<(String, String, String)>>;
+    /// Append `text` to `file`, a path under the memory folder (None: preferences.md). `chat`: the chat it came from.
+    fn write(&self, text: &str, file: Option<&str>, chat: Option<&str>) -> anyhow::Result<()>;
 }
 
 /// Kite itself, for the `kite_*` tools: `tool` is one of them (already approved), `args` its arguments.
@@ -97,7 +99,7 @@ pub fn config_path() -> PathBuf {
 const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot` for the current tab). \
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
-`memory_search` holds what the user told Kite to remember (preferences, facts about them, their accounts and projects): \
+`memory_search` searches what Kite remembers about the user (Markdown files: preferences, people, projects, sites, what was done on which day): \
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \
 For big tasks, run parts in parallel with `agents_start` / `agents_wait`; share findings with `board_post` / `board_read`; \

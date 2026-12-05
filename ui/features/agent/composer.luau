@@ -295,6 +295,36 @@ local function fullAccessPill(): any
 	end)
 end
 
+-- Whether this chat is remembered: a quiet button, gold once it is not. Hidden while memory is off.
+local function memoryToggle(): any
+	local forgetful = ui.computed(function()
+		local chat = H.chat:get() :: any
+		return chat ~= nil and chat.remember == false
+	end)
+	return ui.show(function()
+		return H.chat:get() ~= nil and H.memory:get().enabled
+	end, function()
+		return B.pressable(Tip.add({
+			w = 26,
+			h = 26,
+			shrink = 0,
+			justify = "center",
+			rounded = T.radius.pill,
+			color = ui.tween(forgetful, { from = C.text_muted, to = C.warning, duration = M.fast }),
+			bg = ui.tween(forgetful, { from = C.clear, to = C.warning_wash, duration = M.fast }),
+			hover = { bg = C.raised },
+			role = "switch",
+			checked = function()
+				return not forgetful:get()
+			end,
+			on_click = function()
+				H.act("set_chat_memory", forgetful:peek())
+			end,
+			Icons.icon("brain", 14),
+		}, "Remember this chat (gold: nothing said here goes into memory)"))
+	end)
+end
+
 local function round(props: { [string]: any }, tip: string, keys: string?): any
 	props.w = props.w or 32
 	props.h = props.h or 32
@@ -711,6 +741,7 @@ local function composer(): any
 				tooltip = "Profile: whose sign-ins the agent browses with",
 			},
 			modelPicker(),
+			memoryToggle(),
 			fullAccessPill(),
 			ui.div { grow = 1 },
 			ui.show(function()

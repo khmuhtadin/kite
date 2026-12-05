@@ -1,6 +1,6 @@
 //! The local MCP server (kite-mcp over Streamable HTTP) on 127.0.0.1 with a
 //! random port and token. `mcp.json` (0600) tells `kite mcp` where it is.
-use crate::{approvals::KiteApprover, browser_api::KiteBrowser, control::KiteControl, store_glue::KiteMemory};
+use crate::{approvals::KiteApprover, browser_api::KiteBrowser, control::KiteControl, memory::KiteMemory};
 use std::{io::Read, io::Write, os::unix::fs::OpenOptionsExt, sync::Arc, sync::OnceLock};
 
 static SERVER: OnceLock<(u16, String)> = OnceLock::new();

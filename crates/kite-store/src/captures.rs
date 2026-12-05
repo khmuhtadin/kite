@@ -15,7 +15,7 @@ pub const CAPTURE_MAX: usize = 8 * 1024;
 /// Sites never captured until the user edits the list: banks, payments, sign-in pages, this Mac.
 pub const DEFAULT_BLOCKLIST: &[&str] = &[
     "bca.co.id", "klikbca.com", "bni.co.id", "bri.co.id", "*mandiri*", "paypal.com", "dashboard.stripe.com",
-    "accounts.google.com", "*.bank", "localhost", "127.0.0.1",
+    "accounts.google.com", "*.bank", "localhost", "127.0.0.1", "0.0.0.0", "[::1]", "*.local",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +44,11 @@ pub fn url_host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit('@').next().unwrap_or("");
-    let host = host.split(':').next().unwrap_or("");
+    // Without the port; an IPv6 address keeps its brackets.
+    let host = match host.find(']') {
+        Some(end) if host.starts_with('[') => &host[..=end],
+        _ => host.split(':').next().unwrap_or(""),
+    };
     host.trim_start_matches("www.").to_lowercase()
 }
 
@@ -216,12 +220,13 @@ impl Store {
     }
 
     /// Append the model's `reply` to `captures_summary_prompt` to `episodic/<day>.md` (through `memory_apply`: logged,
-    /// revertable, secret lines dropped), each line led by `label` ("14:00"). Returns whether anything was added.
+    /// revertable, secret lines dropped), each line led by `label` ("14:00") and "(seen)": written by a model from
+/// pages, so agents can tell it from what the user said. Returns whether anything was added.
     pub fn captures_summary_apply(&self, dir: &Path, day: &str, label: &str, reply: &str) -> anyhow::Result<bool> {
         let lines: Vec<String> = reply
             .lines()
             .filter_map(|l| l.trim().strip_prefix("- "))
-            .map(|l| format!("- {label} {}", clip(l.trim(), 300)))
+            .map(|l| format!("- {label} (seen) {}", clip(l.trim(), 300)))
             .take(3)
             .collect();
         if lines.is_empty() {
@@ -259,6 +264,8 @@ mod tests {
             "https://online.my.bank/",
             "http://localhost:3000/admin",
             "http://user@127.0.0.1:8080/",
+            "http://[::1]:8000/",
+            "http://router.local/admin",
         ] {
             assert!(capture_blocked(url, &b), "{url} should be blocked");
         }
@@ -357,7 +364,7 @@ mod tests {
         };
         assert!(s.captures_summary_apply(dir.path(), "2026-12-05", "14:00", &one_shot(&prompt)).unwrap());
         let text = std::fs::read_to_string(dir.path().join("episodic/2026-12-05.md")).unwrap();
-        assert_eq!(text, "- 14:00 Compared flights to Berlin.\n", "secret line dropped");
+        assert_eq!(text, "- 14:00 (seen) Compared flights to Berlin.\n", "secret line dropped");
         assert_eq!(s.memory_changes(5).unwrap()[0].file, "episodic/2026-12-05.md", "logged, so it can be reverted");
         assert!(!s.captures_summary_apply(dir.path(), "2026-12-05", "15:00", "NONE").unwrap());
     }

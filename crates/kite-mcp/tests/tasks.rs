@@ -233,6 +233,12 @@ fn kite_run_without_agent_tries_the_next_one_once_and_says_who_answered() {
     let last: Value = serde_json::from_str(String::from_utf8(out).unwrap().lines().last().unwrap()).unwrap();
     assert_eq!((&last["status"], &last["agent"]), (&json!("done"), &json!("codex")));
 
+    // A model of the first agent is not handed to the next one.
+    let with_model = Run { task: "rate limited".into(), model: Some("haiku".into()), ..Run::default() };
+    assert_eq!(cli::run(&cfg, &with_model, &mut Vec::new(), &mut Vec::new()), 0);
+    let last = fake().tasks.lock().unwrap().last().map(|t| (t.agent.clone(), t.model.clone()));
+    assert_eq!(last, Some((Some("codex".into()), None)));
+
     // A named agent is not swapped.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let named = Run { task: "rate limited".into(), agent: Some("claude-code".into()), ..Run::default() };

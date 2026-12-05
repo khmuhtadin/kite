@@ -266,6 +266,17 @@ impl Server {
         if let Some(out) = self.page_tool(name, &args, chat)? {
             return Ok(out);
         }
+        // A `javascript:` or `data:` URL would run script in the page with no `eval` card (and around the
+        // "eval asks where a password is saved" rule): only web pages, files and about:.
+        if matches!(name, "open" | "navigate") {
+            if let Some(url) = args["url"].as_str() {
+                let lower = url.trim().to_ascii_lowercase();
+                anyhow::ensure!(
+                    ["http://", "https://", "file://", "about:"].iter().any(|p| lower.starts_with(p)),
+                    "{name} takes http(s), file or about: URLs; run script with eval"
+                );
+            }
+        }
         if name == "open" {
             self.check(name, args.clone(), chat)?;
             let profile = self.browser.chat_profile(chat);

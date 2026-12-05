@@ -113,6 +113,12 @@ fn scenario(c: &mut Client, approver: &Recorder) {
     assert_eq!(v["result"]["content"][0]["type"], "image");
     assert_eq!(v["result"]["content"][0]["mimeType"], "image/png");
 
+    // Script URLs would run in the page with no eval card.
+    for url in ["javascript:alert(1)", " JavaScript:void(0)", "data:text/html,<script>1</script>"] {
+        let (out, err) = c.call("navigate", json!({"url": url}));
+        assert!(err && out.contains("http(s), file or about:"), "{url}: {out}");
+        assert!(c.call("open", json!({"url": url})).1, "{url}");
+    }
     let (out, _) = c.call("navigate", json!({"url": fixture("nav.html")}));
     assert!(out.contains("link \"Go to form\""), "{out}");
     let (out, _) = c.call("back", json!({}));

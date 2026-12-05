@@ -74,7 +74,7 @@ impl Timeline {
     /// The page after the chat's latest `tool` call (kite-mcp's name: "click"; the agent's may be
     /// "mcp__kite__click"). False: the chat has no such step waiting for its picture.
     pub fn add_shot(&mut self, chat: i64, tool: &str, jpeg: &[u8]) -> bool {
-        let Some(id) = self.steps(chat).iter().rev().find(|s| !s.shot && s.tool.ends_with(tool)).map(|s| s.id) else {
+        let Some(id) = self.steps(chat).iter().rev().find(|s| !s.shot && crate::agent_runner::short_tool(&s.tool) == tool).map(|s| s.id) else {
             return false;
         };
         if let Err(e) = std::fs::write(self.shot_path(chat, id), jpeg) {

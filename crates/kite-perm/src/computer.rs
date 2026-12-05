@@ -144,8 +144,20 @@ pub fn runnable(name: &str) -> bool {
     name.starts_with('/') && std::fs::metadata(name).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// Keys that open the selected item (Return, Enter, ⌘O, ⌘↓), as `computer_key` writes them.
-const OPEN_KEYS: &[&str] = &["return", "enter", "kp_enter", "cmd+o", "command+o", "cmd+down", "command+down", "cmd+arrowdown", "command+arrowdown"];
+/// Whether one `computer_key` combo ("cmd+o", "super+O", "o+command", "return") opens the selected item:
+/// Return or Enter (with any modifiers), ⌘O, ⌘↓. Modifier names and order as kite-mcp's `parse_keys` takes them.
+fn opening_combo(combo: &str) -> bool {
+    let mut cmd = false;
+    let mut key = String::new();
+    for part in combo.to_lowercase().split('+') {
+        match part.strip_prefix("arrow").unwrap_or(part) {
+            "cmd" | "command" | "meta" | "super" => cmd = true,
+            "shift" | "ctrl" | "control" | "alt" | "opt" | "option" => {}
+            k => key = k.to_string(),
+        }
+    }
+    matches!(key.as_str(), "return" | "enter" | "kp_enter" | "keypadenter") || (cmd && matches!(key.as_str(), "o" | "down"))
+}
 
 /// Whether the computer action opens what it acts on: a double click, a press, an opening key (also a typed line
 /// break), or a menu item starting with "Open".
@@ -154,7 +166,7 @@ pub fn opens(tool: &str, args: &serde_json::Value) -> bool {
         "computer_click" => args["double"].as_bool() == Some(true),
         "computer_press" => true,
         "computer_type" => args["text"].as_str().is_some_and(|t| t.contains(['\n', '\r'])),
-        "computer_key" => args["keys"].as_str().unwrap_or("").split_whitespace().any(|k| OPEN_KEYS.contains(&k.to_lowercase().as_str())),
+        "computer_key" => args["keys"].as_str().unwrap_or("").split_whitespace().any(opening_combo),
         "computer_menu" => args["path"].as_array().is_some_and(|p| p.iter().any(|i| i.as_str().is_some_and(|i| i.trim().to_lowercase().starts_with("open")))),
         _ => false,
     }

@@ -43,7 +43,7 @@ pub enum Cmd {
     Tool { name: &'static str, args: Value },
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Run {
     pub task: String,
     pub agent: Option<String>,
@@ -249,9 +249,25 @@ pub fn call(cfg: &McpConfig, tool: &str, args: &Value) -> anyhow::Result<String>
 
 /// `kite run`: start the task, follow it until its turn ends, print the answer. Returns the exit code.
 /// Progress goes to `err`, the answer to `out`; with `--json` every event is a JSON line on `out`.
+/// Without `--agent`, a task whose agent failed (a rate limit) runs once more with `session_status`'s `next_agent`.
 pub fn run(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) -> i32 {
-    match follow(cfg, r, out, err) {
-        Ok(code) => code,
+    let mut first = follow(cfg, r, out, err);
+    let next = match (&first, &r.agent) {
+        (Ok((_, Some(next))), None) => Some(next.clone()),
+        _ => None,
+    };
+    if let Some(next) = next {
+        if !r.json {
+            let _ = writeln!(err, "kite: trying {next} instead");
+        }
+        let again = Run { agent: Some(next.clone()), ..r.clone() };
+        first = follow(cfg, &again, out, err);
+        if let (Ok((0, _)), false) = (&first, r.json) {
+            let _ = writeln!(err, "kite: answered by {next}");
+        }
+    }
+    match first {
+        Ok((code, _)) => code,
         Err(e) => {
             let _ = writeln!(err, "kite: {e:#}");
             1
@@ -259,7 +275,8 @@ pub fn run(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write)
     }
 }
 
-fn follow(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) -> anyhow::Result<i32> {
+/// The exit code, and the agent to try next when the task failed with an error.
+fn follow(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) -> anyhow::Result<(i32, Option<String>)> {
     let mut args = json!({"task": r.task});
     for (key, value) in [("agent", &r.agent), ("model", &r.model), ("profile", &r.profile), ("title", &r.title)] {
         if let Some(v) = value {
@@ -312,13 +329,14 @@ fn follow(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) 
         let status = st["status"].as_str().unwrap_or("error");
         if status != "working" && status != "waiting" {
             if r.json {
-                writeln!(out, "{}", json!({"type": "result", "id": id, "status": status, "answer": st["answer"], "error": st["error"]}))?;
+                let result = json!({"type": "result", "id": id, "status": status, "agent": st["agent"], "answer": st["answer"], "error": st["error"]});
+                writeln!(out, "{result}")?;
             } else if status == "done" {
                 writeln!(out, "{}", st["answer"].as_str().unwrap_or(""))?;
             } else {
                 writeln!(err, "kite: session {id} {status}{}", st["error"].as_str().map(|e| format!(": {e}")).unwrap_or_default())?;
             }
-            return Ok(exit_code(status));
+            return Ok((exit_code(status), st["next_agent"].as_str().map(String::from)));
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             if r.json {
@@ -326,7 +344,7 @@ fn follow(cfg: &McpConfig, r: &Run, out: &mut impl Write, err: &mut impl Write) 
             } else {
                 writeln!(err, "kite: timed out; session {id} still runs in Kite (kite session stop {id})")?;
             }
-            return Ok(exit_code("timeout"));
+            return Ok((exit_code("timeout"), None));
         }
         std::thread::sleep(Duration::from_millis(300));
     }

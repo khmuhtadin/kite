@@ -31,7 +31,8 @@ impl Browser for NoBrowser {
 }
 
 /// An agent runner without agents: every look at a working session moves it one step on (a tool row, then
-/// the answer). A task named "slow" never finishes; "no such agent" does not start.
+/// the answer). A task named "slow" never finishes; "no such agent" does not start; "rate limited" fails with
+/// Claude Code and works with Codex.
 #[derive(Default)]
 struct Fake {
     sessions: Mutex<Vec<Session>>,
@@ -53,7 +54,8 @@ impl Tasks for Fake {
         }
         let mut list = self.sessions.lock().unwrap();
         let id = list.len() as i64 + 1;
-        list.push(Session { id, title: t.task.clone(), agent: "claude-code".into(), origin: t.origin.clone(), working: true, pending: None, messages: vec![("user".into(), t.task.clone())] });
+        let agent = t.agent.clone().unwrap_or("claude-code".into());
+        list.push(Session { id, title: t.task.clone(), agent, origin: t.origin.clone(), working: true, pending: None, messages: vec![("user".into(), t.task.clone())] });
         self.tasks.lock().unwrap().push(t);
         Ok(id)
     }
@@ -61,7 +63,10 @@ impl Tasks for Fake {
     fn session(&self, id: i64) -> anyhow::Result<Session> {
         self.with(id, |s| {
             let task = s.messages[0].1.clone();
-            if s.working && task != "slow" {
+            if s.working && task == "rate limited" && s.agent == "claude-code" {
+                s.messages.push(("error".into(), "Claude AI usage limit reached".into()));
+                s.working = false;
+            } else if s.working && task != "slow" {
                 if s.messages.iter().any(|(role, _)| role == "tool") {
                     s.messages.push(("assistant".into(), format!("Answer to: {task}")));
                     s.working = false;
@@ -87,6 +92,10 @@ impl Tasks for Fake {
 
     fn stop(&self, id: i64) -> anyhow::Result<()> {
         self.with(id, |s| s.working = false)
+    }
+
+    fn next_agent(&self, after: &str) -> Option<String> {
+        ["claude-code", "codex"].into_iter().find(|a| *a != after).map(String::from)
     }
 }
 
@@ -207,6 +216,28 @@ fn kite_run_follows_the_session_to_its_answer() {
     assert_eq!((code, kinds), (0, vec!["session", "step", "result"]));
     assert_eq!((&events[2]["status"], &events[2]["answer"]), (&json!("done"), &json!("Answer to: compare prices")));
     assert!(err.is_empty(), "with --json nothing but errors goes to stderr");
+}
+
+#[test]
+fn kite_run_without_agent_tries_the_next_one_once_and_says_who_answered() {
+    let cfg = start(Arc::new(Recorder::default()));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = cli::run(&cfg, &Run { task: "rate limited".into(), ..Run::default() }, &mut out, &mut err);
+    let (out, err) = (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap());
+    assert_eq!((code, out.as_str()), (0, "Answer to: rate limited\n"), "{err}");
+    assert!(err.contains("usage limit reached") && err.contains("trying codex instead") && err.ends_with("kite: answered by codex\n"), "{err}");
+
+    // JSON: the result names the agent.
+    let mut out = Vec::new();
+    assert_eq!(cli::run(&cfg, &Run { task: "rate limited".into(), json: true, ..Run::default() }, &mut out, &mut Vec::new()), 0);
+    let last: Value = serde_json::from_str(String::from_utf8(out).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!((&last["status"], &last["agent"]), (&json!("done"), &json!("codex")));
+
+    // A named agent is not swapped.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let named = Run { task: "rate limited".into(), agent: Some("claude-code".into()), ..Run::default() };
+    assert_eq!(cli::run(&cfg, &named, &mut out, &mut err), 1);
+    assert!(!String::from_utf8(err).unwrap().contains("trying"));
 }
 
 #[test]

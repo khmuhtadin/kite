@@ -691,7 +691,11 @@ pub fn detected() -> bool {
 
 /// `run_task`: a new chat labelled with who asked, and its first turn. The chat the user has open stays open.
 pub fn run_task(t: kite_mcp::tasks::Task) -> anyhow::Result<i64> {
-    let agent = t.agent.unwrap_or("claude-code".into());
+    // No agent named: the cheapest one installed and signed in (Claude Code when it is).
+    let agent = match t.agent {
+        Some(a) => a,
+        None => one_shot_agents().into_iter().next().map_or("claude-code".into(), |a| a.id),
+    };
     resolve_agent(&agent)?;
     let cwd = t.cwd.map(PathBuf::from).unwrap_or_else(default_cwd);
     std::fs::create_dir_all(&cwd)?;
@@ -926,24 +930,51 @@ pub fn resolve_agent(agent: &str) -> anyhow::Result<(AgentKind, Option<String>)>
     agent_kind(agent, &agents)
 }
 
-/// The cheapest agent for one-shot jobs (page summaries): (kind, api key, model).
-pub fn cheapest_agent() -> Option<(AgentKind, Option<String>, Option<String>)> {
+/// An agent for one-shot jobs (page summaries, memory, tidy tabs): its id and name, and what starts it.
+#[derive(Clone)]
+pub struct OneShotAgent {
+    pub id: String,
+    pub name: String,
+    pub kind: AgentKind,
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+}
+
+/// The installed agents that are not signed out, cheapest first: Claude Code (haiku), Codex (a mini model), the
+/// providers, ACP agents. One-shot jobs and `run_task` try the next one when the first fails.
+pub fn one_shot_agents() -> Vec<OneShotAgent> {
     with(|st| {
-        let has = |id: &str| st.agents.iter().any(|i| agent_id(&i.kind) == id);
-        if has("claude-code") {
-            return Some((AgentKind::ClaudeCode, None, Some("haiku".to_string())));
+        let usable: Vec<&Installed> = st.agents.iter().filter(|i| i.signed_in != Some(false)).collect();
+        let mut out = Vec::new();
+        if usable.iter().any(|i| i.kind == AgentKind::ClaudeCode) {
+            out.push(OneShotAgent { id: "claude-code".into(), name: "Claude Code".into(), kind: AgentKind::ClaudeCode, api_key: None, model: Some("haiku".into()) });
         }
-        if has("codex") {
+        if usable.iter().any(|i| i.kind == AgentKind::Codex) {
             let mini = st.codex_models.iter().find(|m| m.contains("mini")).cloned();
-            return Some((AgentKind::Codex, None, mini));
+            out.push(OneShotAgent { id: "codex".into(), name: "Codex".into(), kind: AgentKind::Codex, api_key: None, model: mini });
         }
-        if let Some(p) = providers::load().into_iter().next() {
-            let key = providers::key(&p.name);
-            return Some((AgentKind::OpenAi { base_url: p.base_url, model: p.model }, key, None));
+        for p in providers::load() {
+            let api_key = providers::key(&p.name);
+            out.push(OneShotAgent { id: format!("openai:{}", p.name), name: p.name, kind: AgentKind::OpenAi { base_url: p.base_url, model: p.model }, api_key, model: None });
         }
-        st.agents.iter().find(|i| matches!(i.kind, AgentKind::Acp { .. })).map(|i| (i.kind.clone(), None, None))
+        for i in usable {
+            if let AgentKind::Acp { name, .. } = &i.kind {
+                out.push(OneShotAgent { id: agent_id(&i.kind), name: name.clone(), kind: i.kind.clone(), api_key: None, model: None });
+            }
+        }
+        out
     })
-    .flatten()
+    .unwrap_or_default()
+}
+
+/// The cheapest agent for one-shot jobs: (kind, api key, model).
+pub fn cheapest_agent() -> Option<(AgentKind, Option<String>, Option<String>)> {
+    one_shot_agents().into_iter().next().map(|a| (a.kind, a.api_key, a.model))
+}
+
+/// The agent a task that failed with `after` tries next (`kite "task"` without --agent), if any.
+pub fn next_agent(after: &str) -> Option<String> {
+    one_shot_agents().into_iter().map(|a| a.id).find(|id| id != after)
 }
 
 pub fn open_panel() {

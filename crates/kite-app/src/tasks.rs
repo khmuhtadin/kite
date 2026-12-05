@@ -25,6 +25,11 @@ impl kite_mcp::tasks::Tasks for KiteTasks {
         on_main(move || agent_runner::run_task(task))
     }
 
+    fn next_agent(&self, after: &str) -> Option<String> {
+        let after = after.to_string();
+        on_main(move || agent_runner::next_agent(&after))
+    }
+
     fn full_access_allowed(&self) -> bool {
         on_main(agent_runner::cli_full_access)
     }

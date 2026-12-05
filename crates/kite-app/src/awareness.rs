@@ -255,11 +255,19 @@ fn summarize() {
     if !enabled() || !summary() || !memory::enabled() || !ai::enabled() || to - upto < HOUR {
         return;
     }
-    let Some(agent) = agent_runner::cheapest_agent() else { return };
+    let agents = agent_runner::one_shot_agents();
+    if agents.is_empty() {
+        return;
+    }
     prefs::set("awareness_summarized_upto", json!(to));
     let from = upto.max(to - DAY);
     let Some(Some(prompt)) = store_glue::with(|s| s.captures_summary_prompt(from, to)) else { return };
-    std::thread::spawn(move || match page_summary::one_shot(agent, &prompt) {
+    std::thread::spawn(move || match page_summary::one_shot_any(&agents, &prompt).map(|(reply, by)| {
+        if let Some(by) = by {
+            eprintln!("kite: awareness: summary by {by}");
+        }
+        reply
+    }) {
         // Switched off while the model worked: the reply is dropped.
         Ok(_) if !enabled() || !summary() || !memory::enabled() => {}
         Ok(reply) => {

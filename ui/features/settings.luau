@@ -14,6 +14,7 @@ local AI = require("./settings_ai")
 local Tools = require("./settings_tools")
 local Memory = require("./settings_memory")
 local Profiles = require("./profiles")
+local Passwords = require("./passwords")
 
 local C, M = T.color, T.motion
 local Settings = {}
@@ -39,6 +40,7 @@ local GROUPS = {
 		{ id = "memory", label = "Memory", icon = "brain", build = Memory.page },
 	} },
 	{ label = "Data", pages = {
+		{ id = "passwords", label = "Passwords", icon = "key", build = Passwords.page },
 		{ id = "bin", label = "Bin", icon = "trash", build = Safety.bin },
 		{ id = "import", label = "Import", icon = "download", build = Tools.import },
 	} },
@@ -52,6 +54,9 @@ function Settings.show(page: string?)
 		Settings.page:set(ALIASES[page] or page)
 	end
 	Settings.open:set(true)
+end
+Passwords.manage = function()
+	Settings.show("passwords")
 end
 
 local function navItem(p: any): any

@@ -65,6 +65,11 @@ end
 for _, e in { "settings:memory-history", "settings:memory-configure", "settings:memory-file", "panel:forgetful" } do
 	table.insert(ENTRIES, e)
 end
+-- Passwords: Settings › Passwords, the omnibox's key chip with its sheet open, the offer after a login was sent.
+for _, e in { "settings:passwords", "page:autofill", "page:savelogin" } do
+	table.insert(ENTRIES, e)
+end
+local Passwords = require("./features/passwords")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
@@ -117,6 +122,12 @@ ui.effect(function()
 		text_size = if compact then 15 else 13, dither = true, grain = true })
 	for _, open in POPS do
 		open:set(false)
+	end
+	Passwords.sheetOpen:set(false)
+	if e == "page:autofill" then
+		ui.after(500, function()
+			Passwords.sheetOpen:set(true)
+		end)
 	end
 	local pop = string.match(e, "^pop:(.+)$")
 	if pop then

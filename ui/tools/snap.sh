@@ -12,7 +12,10 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
   ENTRIES=(shell panel panel:empty panel:streaming panel:error approval:read approval:write_in_project
     approval:write_outside approval:shell approval:shell_destructive approval:send approval:pay approval:signin
     approval:browse settings settings:providers settings:permissions settings:full settings:mcp settings:import
-    shell:hidden shell:peek shell:full sidebar kit)
+    shell:hidden shell:peek shell:full sidebar kit
+    panel:running panel:project panel:subagents panel:rich panel:takeover panel:summary panel:working panel:dictation
+    panel:newproject approval:click_preview approval:write_config approval:read_outside approval:script approval:request
+    approval:kite_settings settings:general settings:automations settings:skills settings:memory settings:risky)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!

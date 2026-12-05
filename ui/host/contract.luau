@@ -703,4 +703,20 @@ for _, name in { "computer_set_enabled", "computer_permission", "computer_stop",
 	"computer_refresh" } do
 	table.insert(M.actions, name)
 end
+-- ── Full-screen chat and live subagents (fx/fullagent) ─────────────────────────────────────────────────────────
+-- `kite.fullscreen`: { number } ids of the chats shown full-screen (kept across launches). While the open chat is one
+--   of them the content area is the conversation: chats on the left, the transcript in the middle, the page its agent
+--   uses on the right (the "web" host view), with a tab per agent tab of the chat and its subagents.
+-- `kite.chat.children[]` (ChildChat) also has `step: string?` (its last tool call, one line: "open https://n8n.io")
+--   and `tabs: { number }` (the tabs its agent opened, oldest first).
+-- Message gains `calls: { { tool: string, text: string } }?` on a tool message of Claude Code's own subagent tool
+--   (`tool` "Agent" or "Task"): the calls that subagent made, in order (they get no rows of their own).
+-- Block kind "subagent" (on an assistant message, added when a subagent finishes a turn):
+--   { id: number (its chat), title: string, agent: string, status: "done" | "error", result: string (markdown) }
+-- Actions:
+--   agent_fullscreen  arg: boolean? (nil toggles) the open chat full-screen or not; going full-screen selects the
+--                     newest tab of the chat's agent or its subagents
+-- Commands: agent_fullscreen (⌘⇧F); Esc leaves full-screen.
+table.insert(M.actions, "agent_fullscreen")
+table.insert(M.commands, "agent_fullscreen")
 return M

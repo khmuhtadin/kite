@@ -78,6 +78,7 @@ H.save_login = ui.shared("kite.save_login", nil :: { tab: number, origin: string
 H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true } :: { entries: { contract.SavedLogin }, never: { string }, touch_id: boolean })
 H.password_revealed = ui.shared("kite.password_revealed", nil :: { id: number, secret: string }?)
 H.computer = ui.shared("kite.computer", { enabled = false, accessibility = false, screen_recording = false, deny = {}, active = {} } :: contract.Computer)
+H.fullscreen = ui.shared("kite.fullscreen", {} :: { number })
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

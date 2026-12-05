@@ -4,21 +4,41 @@
 use crate::proc::{self, Proc};
 use crate::{Event, Session, SessionConfig};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 
 pub struct ClaudeSession {
     child: Child,
+    /// The --mcp-config file (holds the MCP token); deleted on stop.
+    mcp_file: Option<PathBuf>,
     stdin: Arc<Mutex<ChildStdin>>,
     rx: Receiver<Event>,
     session_id: Arc<Mutex<Option<String>>>,
 }
 
+/// Where the --mcp-config JSON is written (never argv: it holds the token).
+pub fn mcp_file(cfg: &SessionConfig) -> PathBuf {
+    cfg.session_dir.join("claude-mcp.json")
+}
+
+pub fn mcp_config(cfg: &SessionConfig) -> Value {
+    json!({"mcpServers": {"kite": {
+        "type": "http",
+        "url": cfg.mcp_url,
+        "headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
+    }}})
+}
+
 pub fn args(cfg: &SessionConfig) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
+        // Always: overrides a defaultMode (bypassPermissions, acceptEdits, ...) from the user's settings.
+        "--permission-mode",
+        "default",
         "--input-format",
         "stream-json",
         "--output-format",
@@ -31,12 +51,7 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
     .to_vec();
     a.push(cfg.cwd.to_string_lossy().into_owned());
     if !cfg.mcp_url.is_empty() {
-        let mcp = json!({"mcpServers": {"kite": {
-            "type": "http",
-            "url": cfg.mcp_url,
-            "headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
-        }}});
-        a.extend(["--mcp-config".into(), mcp.to_string()]);
+        a.extend(["--mcp-config".into(), mcp_file(cfg).to_string_lossy().into_owned()]);
         a.extend(["--permission-prompt-tool".into(), "mcp__kite__approve".into()]);
         // Kite's MCP server already checks every browser tool through kite-perm; don't ask twice.
         a.extend(["--allowedTools".into(), "mcp__kite__*".into()]);
@@ -55,6 +70,16 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
 
 impl ClaudeSession {
     pub fn start(path: &Path, cfg: SessionConfig) -> anyhow::Result<Self> {
+        let mcp_file = if cfg.mcp_url.is_empty() {
+            None
+        } else {
+            let file = mcp_file(&cfg);
+            std::fs::create_dir_all(&cfg.session_dir)?;
+            let _ = std::fs::remove_file(&file);
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file)?;
+            f.write_all(mcp_config(&cfg).to_string().as_bytes())?;
+            Some(file)
+        };
         let mut cmd = vec![path.to_string_lossy().into_owned()];
         cmd.extend(args(&cfg));
         let mut env = Vec::new();
@@ -82,7 +107,7 @@ impl ClaudeSession {
                 let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
             }
         });
-        Ok(ClaudeSession { child, stdin, rx, session_id })
+        Ok(ClaudeSession { child, mcp_file, stdin, rx, session_id })
     }
 }
 
@@ -108,6 +133,9 @@ impl Session for ClaudeSession {
         proc::kill_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(f) = self.mcp_file.take() {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     fn resume_id(&self) -> Option<String> {
@@ -239,14 +267,25 @@ mod tests {
 
     #[test]
     fn args_never_bypass() {
-        let cfg = SessionConfig { cwd: "/p".into(), mcp_url: "http://127.0.0.1:1/mcp".into(), mcp_token: "t".into(), ..Default::default() };
+        let cfg = SessionConfig {
+            cwd: "/p".into(),
+            mcp_url: "http://127.0.0.1:1/mcp".into(),
+            mcp_token: "secret-token".into(),
+            session_dir: "/s/1".into(),
+            ..Default::default()
+        };
         let a = args(&cfg).join(" ");
+        assert!(a.contains("--permission-mode default"), "{a}");
         assert!(a.contains("--permission-prompt-tool mcp__kite__approve"));
+        assert!(a.contains("--mcp-config /s/1/claude-mcp.json"), "{a}");
+        assert!(!a.contains("secret-token"), "the token stays out of argv");
+        assert_eq!(mcp_config(&cfg)["mcpServers"]["kite"]["headers"]["Authorization"], "Bearer secret-token");
         assert!(a.contains("--add-dir /p"));
         assert!(!a.contains("bypass") && !a.contains("dangerously"));
         assert!(!a.contains("--resume"));
         let cfg = SessionConfig { cwd: "/p".into(), model: Some("haiku".into()), resume: Some("abc".into()), plugin_dir: Some("/k".into()), ..Default::default() };
         let a = args(&cfg).join(" ");
+        assert!(a.contains("--permission-mode default"), "{a}");
         assert!(a.contains("--model haiku") && a.contains("--resume abc") && a.contains("--plugin-dir /k"), "{a}");
     }
 }

@@ -65,12 +65,14 @@ impl Browser for ChromeBrowser {
 pub struct Recorder {
     pub deny: Vec<String>,
     pub seen: Mutex<Vec<kite_perm::Action>>,
+    pub chats: Mutex<Vec<Option<String>>>,
 }
 
 impl Approver for Recorder {
-    fn approve(&self, a: kite_perm::Action) -> bool {
+    fn approve(&self, chat: Option<&str>, a: kite_perm::Action) -> bool {
         let ok = !self.deny.contains(&a.tool);
         self.seen.lock().unwrap().push(a);
+        self.chats.lock().unwrap().push(chat.map(str::to_string));
         ok
     }
 }

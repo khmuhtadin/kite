@@ -270,7 +270,6 @@ fn open_chat(id: i64) {
 
 impl Chat {
     fn new(id: i64, title: String, agent: String, cwd: PathBuf) -> Chat {
-        *approvals::PROJECT.lock().unwrap() = Some(cwd.clone());
         Chat {
             id,
             title,
@@ -323,8 +322,7 @@ fn set_folder(dir: PathBuf) {
             c.stop_session();
             // Sessions belong to their folder: the next agent starts fresh with the transcript.
             st.resumes.remove(&c.id);
-            c.cwd = dir.clone();
-            *approvals::PROJECT.lock().unwrap() = Some(dir);
+            c.cwd = dir;
             store_glue::with(|s| s.update_chat(c.id, &c.title, &c.cwd.to_string_lossy()));
         }
         None => st.next_cwd = Some(dir),
@@ -401,6 +399,8 @@ fn send_message(prompt: String) {
         c.idle = None;
         c.stopped = false;
         let (mcp_url, mcp_token) = mcp_host::endpoint();
+        // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
+        let mcp_url = format!("{mcp_url}?chat={}", c.id);
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
         let fresh = c.session.is_none();
         let resume = st.resumes.get(&c.id).cloned().filter(|_| fresh);
@@ -419,6 +419,7 @@ fn send_message(prompt: String) {
             api_key,
             resume,
             plugin_dir: Some(library::plugin_dir()),
+            session_dir: crate::data_dir().join("sessions").join(c.id.to_string()),
         };
         Some((c.id, c.session.clone(), kind, cfg, preface))
     })

@@ -25,6 +25,12 @@ pub fn path_env(bin: &Path) -> String {
 /// Run `cmd` through the user's login shell (`$SHELL -lic '"$0" "$@"' cmd...`), so shell functions and
 /// the env set in rc files apply (e.g. a `claude` function exporting CLAUDE_CONFIG_DIR). `cmd[0]` may be a
 /// bare name. The child leads its own process group, so `kill_group` ends the agent and everything it started.
+///
+/// Trust assumption: the login shell may wrap the agent (an alias or function), and Kite cannot see the
+/// final command line, so it cannot refuse one that adds bypass flags (`--dangerously-skip-permissions`,
+/// `--yolo`). The user's rc files are trusted for that; Kite itself never passes a bypass flag, Claude
+/// always gets `--permission-mode default`, and agents writing to rc files or agent config need an
+/// approval every time (kite-perm WriteConfig).
 pub fn spawn(cmd: &[String], cwd: &Path, env: &[(&str, String)]) -> anyhow::Result<Proc> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let mut c = Command::new(&shell);

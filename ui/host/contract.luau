@@ -302,7 +302,13 @@ export type Automation = {
 	last_run: number?,
 	last_status: string?, -- "running" | "done" | "error"
 	last_chat: number?,   -- the chat of the last run (open_chat shows it)
+	trigger: Trigger?,    -- run only when it fires; `schedule` is then how often it is checked
+	trigger_state: string?, -- the trigger's last page hash or check answer ("yes" | "no")
 }
+-- page_change: fires when the page's text (or `selector`'s text) changes; the first look only records it.
+--   login false: fetched without cookies (`web_read`); true: with the user's session, from a tab on the site.
+-- check: a one-shot yes/no question to the cheapest agent; fires when the answer turns to "yes".
+export type Trigger = { kind: string, url: string?, selector: string?, login: boolean?, prompt: string? }
 -- `kite.mcp_servers`: { { name: string, command: string, url: string, env_keys: { string } } } the user's MCP
 --   servers (command "" = http url). Env values are never published. Their tools ask before each use
 --   (rememberable per tool).
@@ -455,6 +461,24 @@ export type Profile = { id: string, name: string, color: string } -- color: a Ta
 --   new_tab_in_profile  arg: string (id) | { profile: string, url: string? }
 --   set_chat_profile    arg: string (id) the open chat's profile (no chat open: a new chat in it)
 for _, name in { "new_profile", "edit_profile", "delete_profile", "new_tab_in_profile", "set_chat_profile" } do
+	table.insert(M.actions, name)
+end
+
+-- ── Queue, triggers, notifications, uploads (agent gaps) ───────────────────────────────────────────────────────
+-- `kite.chat.queue`: { { id: number, text: string } } messages that run, oldest first, each as its own turn after
+--   the running one ends (send_message while working still steers). Stopping the chat drops them.
+-- `kite.notifications`: boolean (default true) macOS notifications while Kite is not the frontmost app: an
+--   automation finished (its name and the first line of its answer), an approval waits, a subagent finished.
+--   Clicking one opens that chat.
+-- create_automation / update_automation also take `trigger: Trigger | false` (false clears it).
+-- Approval categories also: "upload" (files from the project put on a site; remembered per site; from outside the
+--   project it is "send") and "submit_new_site" (a form submitted on a site with no visit before today;
+--   remembered per site).
+-- Actions:
+--   queue_message    arg: string; runs after the open chat's current turn (no turn running: sent now)
+--   unqueue_message  arg: number (queue id) in the open chat
+--   set_notifications arg: boolean
+for _, name in { "queue_message", "unqueue_message", "set_notifications" } do
 	table.insert(M.actions, name)
 end
 return M

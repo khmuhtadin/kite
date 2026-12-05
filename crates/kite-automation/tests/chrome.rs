@@ -140,3 +140,28 @@ fn highlight_and_capture_target() {
     // The outline never takes the click.
     assert!(page.click(&button).unwrap().contains("Submitted"));
 }
+
+#[test]
+fn upload_through_a_button_and_submit_detection() {
+    let Some((_chrome, cdp)) = setup("upload.html") else { return };
+    let page = Page::new(&cdp);
+    let snap = page.snapshot().unwrap();
+    let dir = std::env::temp_dir().join(format!("kite-upload-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&b, "b").unwrap();
+    let paths = [a.display().to_string(), b.display().to_string()];
+    // The hidden input is found from the button that opens it.
+    let choose = find(&snap, "button", "Choose file");
+    let out = page.upload(&choose, &paths).unwrap();
+    assert!(out.contains("Picked: a.txt, b.txt"), "{out}");
+    // A page heading has no file input around it.
+    assert!(page.upload("e999999", &paths).is_err());
+    // A default button in a form submits; a type=button does not; Enter in a form's text field does.
+    assert!(page.submits(Some(&find(&snap, "button", "Save")), false));
+    assert!(!page.submits(Some(&choose), false));
+    assert!(page.submits(Some(&find(&snap, "textbox", "Name")), true));
+    assert!(!page.submits(Some(&find(&snap, "textbox", "Name")), false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

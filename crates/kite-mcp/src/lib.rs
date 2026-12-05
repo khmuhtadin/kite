@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod agents;
 mod net;
+pub use net::watch_text;
 mod pages;
 mod panel;
 mod tools;

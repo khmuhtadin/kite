@@ -166,6 +166,53 @@ impl<'a> Page<'a> {
         self.changes(&format!("pressed {key}"), &before, id)
     }
 
+    /// Put files on a file input: the ref itself, the input its label targets, or the nearest file input
+    /// around it (a "Choose file" button next to a hidden input). `paths` must be absolute.
+    pub fn upload(&self, r: &str, paths: &[String]) -> anyhow::Result<String> {
+        let id = parse_ref(r)?;
+        let before = self.state()?;
+        let obj = self.cdp.send("DOM.resolveNode", json!({"backendNodeId": id}))?;
+        let object_id = obj["object"]["objectId"].as_str().context("node has no object")?;
+        let input = self.cdp.send(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object_id, "functionDeclaration": r#"function(){
+                const file = e => e && e.tagName === 'INPUT' && e.type === 'file';
+                if (file(this)) return this;
+                if (file(this.control)) return this.control;
+                const label = this.closest && this.closest('label');
+                if (label && file(label.control)) return label.control;
+                // A few levels up, never past the form: an unrelated input elsewhere on the page is not it.
+                for (let e = this, n = 0; e && e.querySelector && n < 4; e = e.parentElement, n++) {
+                    const f = e.querySelector('input[type=file]');
+                    if (f) return f;
+                    if (e.tagName === 'FORM') break;
+                }
+                return null;
+            }"#}),
+        )?;
+        let input_id = input["result"]["objectId"].as_str().with_context(|| format!("no file input at {r}"))?;
+        self.cdp.send("DOM.setFileInputFiles", json!({"files": paths, "objectId": input_id}))?;
+        self.changes(&format!("uploaded {} file(s) at {r}", paths.len()), &before, None)
+    }
+
+    /// Whether clicking `r` (or pressing Enter in it) submits a form: a submit button of a form, or a text
+    /// field of a form for Enter. With no ref, the focused element. Used for permission checks.
+    pub fn submits(&self, r: Option<&str>, enter: bool) -> bool {
+        let f = r#"function(enter){
+            const e = this.nodeType === 9 ? this.activeElement : this;
+            if (!e) return false;
+            if (enter && e.form && e.tagName === 'INPUT' && !['button','checkbox','radio','file','reset'].includes(e.type)) return true;
+            const b = e.closest ? e.closest('button,input') : null;
+            return !!b && !!b.form && (b.type === 'submit' || b.type === 'image');
+        }"#;
+        let v = match r.map(parse_ref) {
+            Some(Ok(id)) => self.call_on(id, f, json!(enter)),
+            Some(Err(_)) => return false,
+            None => self.js(&format!("({f}).call(document, {enter})")),
+        };
+        v.map(|v| v == json!(true)).unwrap_or(false)
+    }
+
     /// Scroll a ref into view, or the page by `dy` CSS pixels (positive = down).
     pub fn scroll(&self, r: Option<&str>, dy: f64) -> anyhow::Result<String> {
         match r {

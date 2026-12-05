@@ -26,6 +26,11 @@ pub enum Category {
     KiteSettings,
     /// A non-GET HTTP request sent with the user's session (`request`).
     Request,
+    /// `upload` of files from the project to a site (remembered per site). From outside the project: Send.
+    Upload,
+    /// A click or Enter that submits a form on a site the user never visited before today (kite-app sets
+    /// `new_site` in args; kite-mcp sets `submits`). Remembered per site.
+    SubmitNewSite,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,7 +215,7 @@ fn subject(a: &Action, c: Category) -> String {
 }
 
 /// `https://mail.google.com/x?y` -> `https://mail.google.com`. Empty when there is no `scheme://host`.
-fn origin(url: &str) -> String {
+pub fn origin(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else { return String::new() };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     if host.is_empty() {
@@ -259,7 +264,8 @@ pub fn classify(a: &Action) -> Category {
         "read_file" | "list" | "grep" => classify_read(&a.args, root),
         "write_file" | "edit_file" | "delete_file" => classify_write(&a.args, root),
         "bash" => classify_shell(&a.args, root),
-        "send" | "upload" => Category::Send,
+        "send" => Category::Send,
+        "upload" => classify_upload(&a.args, root),
         "pay" => Category::Pay,
         // Kite's memory (kite.db): reading it is a read; a note is a local write like one in the project.
         "memory_search" => Category::Read,
@@ -363,17 +369,30 @@ fn message_field(args: &Value) -> bool {
     has_any(&label_words(args), MESSAGE_FIELD)
 }
 
-/// Clicking a button labelled "Pay" or "Send" is not plain browsing.
+/// Clicking a button labelled "Pay" or "Send" is not plain browsing; neither is submitting a form on a new site.
 fn classify_click(args: &Value) -> Category {
     let words = label_words(args);
+    let flag = |k: &str| args.get(k).and_then(Value::as_bool) == Some(true);
     if has_any(&words, PAY) {
         Category::Pay
     } else if has_any(&words, SEND) {
         Category::Send
+    } else if flag("submits") && flag("new_site") {
+        Category::SubmitNewSite
     } else if has_any(&words, SIGNIN) {
         Category::Signin
     } else {
         Category::Browse
+    }
+}
+
+/// Files from the project go to a site: asked once per site. Anything else (outside, sensitive, none): Send.
+fn classify_upload(args: &Value, root: Option<&Path>) -> Category {
+    let ps = paths(args);
+    if !ps.is_empty() && ps.iter().all(|p| inside(p, root) && !sensitive(p, root)) {
+        Category::Upload
+    } else {
+        Category::Send
     }
 }
 
@@ -478,6 +497,9 @@ fn paths(args: &Value) -> Vec<String> {
         if let Some(s) = field(args, k).and_then(Value::as_str) {
             out.push(s.to_string());
         }
+    }
+    if let Some(list) = field(args, "paths").and_then(Value::as_array) {
+        out.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
     }
     if let Some(locs) = field(args, "locations").and_then(Value::as_array) {
         out.extend(locs.iter().filter_map(|l| l.get("path").and_then(Value::as_str)).map(str::to_string));
@@ -810,7 +832,10 @@ pub fn describe(a: &Action) -> Card {
         Category::Shell if command(&a.args).is_none() => format!("Use tool {tool}"),
         Category::Shell => "Run a command".to_string(),
         Category::ShellDestructive => "Run a destructive command".to_string(),
+        Category::Send if tool == "upload" => "Upload files from outside the project".to_string(),
         Category::Send => "Send".to_string(),
+        Category::Upload => "Upload files to a site".to_string(),
+        Category::SubmitNewSite => "Submit a form on a site you never visited".to_string(),
         Category::Pay => "Pay".to_string(),
         Category::Signin => "Sign in".to_string(),
         Category::Browse => format!("Browser: {tool}"),
@@ -836,7 +861,7 @@ pub fn describe(a: &Action) -> Card {
             rows.push((label.to_string(), v));
         }
     };
-    if matches!(c, Category::ReadOutside | Category::WriteInProject | Category::WriteOutside | Category::WriteConfig) {
+    if matches!(c, Category::ReadOutside | Category::WriteInProject | Category::WriteOutside | Category::WriteConfig) || tool == "upload" {
         for p in paths(&a.args) {
             push("Path", Some(p));
         }

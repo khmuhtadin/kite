@@ -50,6 +50,8 @@ fn browser_tools() -> Value {
             json!({"ref": r, "option": {"type": "string", "description": "Option value or label."}}), &["ref", "option"], false),
         tool("press", "Press a key or combo: Enter, Tab, Escape, Backspace, Delete, ArrowDown, PageDown, Meta+A, Shift+Tab, or one character. Focuses `ref` first when given. Returns what changed.",
             json!({"key": {"type": "string"}, "ref": r}), &["key"], false),
+        tool("upload", "Put files on a page's file input: pass the ref of the file input, or of the button or label that opens the file picker (don't click it first). The user approves uploads. Returns what changed.",
+            json!({"ref": r, "paths": {"type": "array", "items": {"type": "string"}, "description": "Absolute paths of the files (~/ works)."}}), &["ref", "paths"], false),
         tool("scroll", "Scroll an element into view (ref), or the page by dy pixels. Returns the new scroll position.",
             json!({"ref": r, "dy": {"type": "number", "description": "Pixels; positive scrolls down, negative up. Default 600."}}), &[], false),
         tool("hover", "Move the mouse over an element (opens hover menus and tooltips). Returns what changed.",
@@ -110,6 +112,28 @@ fn browser_tools() -> Value {
 
 pub(crate) fn s<'v>(args: &'v Value, key: &str) -> anyhow::Result<&'v str> {
     args[key].as_str().with_context(|| format!("missing string argument `{key}`"))
+}
+
+/// `upload`'s paths, `~/` expanded; each must be absolute.
+fn upload_paths(args: &Value) -> anyhow::Result<Vec<String>> {
+    let list = args["paths"].as_array().context("missing array argument `paths`")?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut out = Vec::new();
+    for p in list {
+        let p = p.as_str().context("`paths` holds strings")?;
+        let p = match p.strip_prefix("~/") {
+            Some(rest) => format!("{home}/{rest}"),
+            None => p.to_string(),
+        };
+        if !p.starts_with('/') {
+            bail!("upload needs absolute paths, got {p:?}");
+        }
+        out.push(p);
+    }
+    if out.is_empty() {
+        bail!("no files to upload");
+    }
+    Ok(out)
 }
 
 pub(crate) fn text(t: impl Into<String>) -> Value {
@@ -186,14 +210,22 @@ impl Server {
         if r.is_some() || name == "press" {
             args["label"] = json!(page.label(r).unwrap_or_default());
         }
+        // A click or Enter that submits a form: kite-app asks on sites the user never visited.
+        if name == "click" || name == "press" {
+            args["submits"] = json!(page.submits(r, name == "press" && args["key"] == "Enter"));
+        }
+        if name == "upload" {
+            args["paths"] = json!(upload_paths(&args)?);
+        }
         // The page's url: remembered browser rules match its site, not what the agent says.
-        if args.get("url").is_none() {
+        // Always the tab's: an agent-supplied url would pick another site's rules (only navigate names its target).
+        if name != "navigate" || args.get("url").is_none() {
             let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
             args["url"] = json!(url);
         }
         // Show where it will act: outline the element, and a cropped screenshot for the card.
         let mut outlined = false;
-        if let (Some(r), true) = (r, matches!(name, "click" | "press" | "type" | "fill" | "select" | "hover")) {
+        if let (Some(r), true) = (r, matches!(name, "click" | "press" | "type" | "fill" | "select" | "hover" | "upload")) {
             if self.approver.preview(chat, &self.action(name, args.clone())) && page.highlight(r).is_ok() {
                 outlined = true;
                 if let Ok(jpeg) = page.capture_around(r, 80.0) {
@@ -218,6 +250,7 @@ impl Server {
             "press" => page.press(s(&args, "key")?, r)?,
             "scroll" => page.scroll(r, args["dy"].as_f64().unwrap_or(600.0))?,
             "hover" => page.hover(s(&args, "ref")?)?,
+            "upload" => page.upload(s(&args, "ref")?, &upload_paths(&args)?)?,
             "wait" => {
                 args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label" && k != "url");
                 page.wait(&serde_json::from_value::<Wait>(args)?)?

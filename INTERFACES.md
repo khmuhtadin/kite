@@ -17,7 +17,7 @@ pub enum Category { Read, ReadOutside, WriteInProject, WriteOutside, WriteConfig
 pub struct Action { pub agent: String, pub tool: String, pub args: serde_json::Value, pub project_root: Option<PathBuf> }
 pub enum Decision { Allow, Ask, Deny }
 pub enum Scope { Once, Session, Project }          // what "remember" means
-pub struct Policy { .. }                            // defaults + remembered rules
+pub struct Policy { pub mode: Mode, .. }            // defaults + remembered rules; mode Guard (default) | Full: decide() = Allow for all (still classified), saved in rules.json
 impl Policy {
   pub fn load(path: &Path) -> anyhow::Result<Policy>;   // rules.json, missing file = defaults
   pub fn save(&self, path: &Path) -> anyhow::Result<()>;
@@ -72,7 +72,7 @@ pub enum AgentKind { ClaudeCode, Codex, Acp { name: String, command: Vec<String>
 pub struct Installed { pub kind: AgentKind, pub path: PathBuf, pub version: String, pub signed_in: Option<bool> }
 pub fn detect() -> Vec<Installed>;
 pub struct SessionConfig { pub cwd: PathBuf, pub mcp_url: String, pub mcp_token: String, pub model: Option<String>, pub api_key: Option<String>,
-                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf }  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
+                          pub resume: Option<String>, pub plugin_dir: Option<PathBuf>, pub session_dir: PathBuf, pub full_access: bool }  // resume: claude --resume / codex thread/resume; session_dir: sessions/<chat id>
 pub fn codex_models() -> anyhow::Result<Vec<String>>;   // codex app-server model/list, default first
 pub enum Event { Text(String), Thinking(String), ToolCall { id, name, input: Value }, ToolResult { id, output: String, is_error: bool },
                  Permission { id: String, action: kite_perm::Action }, Done { cost_usd: Option<f64> }, Error(String) }
@@ -87,7 +87,7 @@ pub trait Session: Send {
 pub fn start(kind: &AgentKind, cfg: SessionConfig) -> anyhow::Result<Box<dyn Session>>;
 ```
 Agents are spawned through the user's login shell (`$SHELL -lic '"$0" "$@"' claude ...`, own process group, only fds 0-2) so shell functions and rc env apply. Trust assumption: the user's rc files are trusted not to add bypass flags (Kite cannot see the final command line); agent writes to rc files and agent config are `write_config`.
-Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). Native file/shell tools stay ON; every approval goes through `Event::Permission`.
+Rules: never pass bypass modes (`bypassPermissions`, `--dangerously-*`, `--yolo`, `danger-full-access`). One exception: in Full Access (`SessionConfig.full_access`) Codex's sandbox is `danger-full-access` so writes outside the project are not blocked; its approvalPolicy stays `untrusted` and approvals still reach Kite, which allows them. Native file/shell tools stay ON; every approval goes through `Event::Permission`.
 - Claude: `claude -p --permission-mode default --input-format stream-json --output-format stream-json --verbose --include-partial-messages --mcp-config <session_dir>/claude-mcp.json (0600, deleted on stop) --permission-prompt-tool mcp__kite__approve --add-dir <cwd>` (cwd = project folder). Approvals then arrive at kite-mcp's `approve` tool; kite-app routes them into the same UI.
 - Codex: `codex app-server` JSON-RPC (initialize, thread/start with cwd + mcp server config, turn/start); approval requests → Event::Permission.
 - ACP (agent name `acp:<name>` in actions; terminal/create classified with its `cwd` and `env`): `session/new {cwd, mcpServers}`, `session/prompt`, `session/request_permission` → Event::Permission; implement client `fs/read_text_file`, `fs/write_text_file` (each through kite-perm) and `terminal/*`.

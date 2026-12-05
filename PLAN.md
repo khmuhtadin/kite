@@ -154,6 +154,7 @@ Kategori dan default:
 - Setiap kartu approval berisi: apa, di mana, nilai persis (path, perintah, jumlah uang), lalu tombol *Izinkan sekali*, *Izinkan untuk sesi/proyek*, dan *Tolak*.
 - Aturan "remember" disimpan di `rules.json` per proyek.
 - **Mode bypass CLI dilarang** (`bypassPermissions`, `--yolo`) supaya semua aksi lewat engine ini.
+- **Full Access** (`kite.permission_mode` = "full", untuk testing): engine tetap mengklasifikasi tapi semua aksi diizinkan tanpa kartu; flag CLI agen tetap sama (approver Kite langsung menjawab izin). Hanya sandbox Codex dilebarkan ke `danger-full-access` (berlaku di sesi berikutnya).
 - Klasifikasi diuji dengan tabel tes (input berupa tool + argumen, lalu dibandingkan dengan kategori yang diharapkan). Ini mencegah bug Ask "read dicap destructive".
 
 ### 3.6 Data dan footprint

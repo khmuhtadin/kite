@@ -50,6 +50,9 @@ pub struct SessionConfig {
     pub session_dir: PathBuf,
     /// A Claude Code plugin folder (Kite's `~/Kite` with `skills/<name>/SKILL.md`), passed as `--plugin-dir`.
     pub plugin_dir: Option<PathBuf>,
+    /// Kite is in Full Access (kite-perm Mode::Full). Launch flags stay the same: Kite's approver
+    /// answers allow by itself. Only Codex reads this, to widen its own sandbox (see codex.rs).
+    pub full_access: bool,
 }
 
 #[derive(Debug, Clone)]

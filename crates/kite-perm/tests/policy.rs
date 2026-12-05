@@ -282,3 +282,39 @@ fn describe_new_categories() {
     let c = describe(&act("Write", json!({"file_path": ".git/config"})));
     assert_eq!(c.headline, "Change agent, git or shell settings");
 }
+
+#[test]
+fn full_mode_allows_everything() {
+    use kite_perm::Mode;
+    let p = Policy { mode: Mode::Full, write_in_project: Decision::Ask, ..Policy::default() };
+    let cases = [
+        (act("Read", json!({"file_path": "~/.ssh/id_rsa"})), Category::ReadOutside),
+        (act("Write", json!({"file_path": "/etc/a"})), Category::WriteOutside),
+        (act("Write", json!({"file_path": ".claude/settings.json"})), Category::WriteConfig),
+        (act("Bash", json!({"command": "rm -rf /"})), Category::ShellDestructive),
+        (act("pay", json!({"amount": 5})), Category::Pay),
+        (act("Edit", json!({"file_path": "src/lib.rs"})), Category::WriteInProject),
+    ];
+    for (a, c) in cases {
+        assert_eq!(p.decide(&a), (c, Decision::Allow), "{} {}", a.tool, a.args);
+    }
+    // Full beats a remembered deny.
+    let mut p = p;
+    let a = act("Bash", json!({"command": "cargo test"}));
+    p.remember(&a, false, Scope::Project);
+    assert_eq!(p.decide(&a).1, Decision::Allow);
+}
+
+#[test]
+fn mode_is_saved() {
+    use kite_perm::Mode;
+    let path = tmp_file("mode");
+    assert_eq!(Policy::load(&path).unwrap().mode, Mode::Guard);
+    let p = Policy { mode: Mode::Full, ..Policy::default() };
+    p.save(&path).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\"mode\": \"full\""));
+    assert_eq!(Policy::load(&path).unwrap().mode, Mode::Full);
+    // A rules.json from before modes loads as Guard.
+    std::fs::write(&path, r#"{"write_in_project": "allow", "rules": []}"#).unwrap();
+    assert_eq!(Policy::load(&path).unwrap().mode, Mode::Guard);
+}

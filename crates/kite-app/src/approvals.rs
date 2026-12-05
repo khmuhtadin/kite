@@ -5,7 +5,7 @@
 //! calling (worker) thread until `answer` is called. Never call `check` on
 //! the main thread.
 use crate::{agent_runner, main_thread, store_glue};
-use kite_perm::{Action, Category, Decision, Policy, Scope};
+use kite_perm::{Action, Category, Decision, Mode, Policy, Scope};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -109,6 +109,34 @@ pub fn set_write_in_project(value: &str) {
     policy.write_in_project = if value == "ask" { Decision::Ask } else { Decision::Allow };
     if let Err(e) = policy.save(&rules_path()) {
         eprintln!("kite: rules.json: {e:#}");
+    }
+}
+
+pub fn permission_mode() -> &'static str {
+    match POLICY.lock().unwrap().mode {
+        Mode::Full => "full",
+        Mode::Guard => "guard",
+    }
+}
+
+/// Applies at once: `check` reads the live policy. Going Full allows every card still waiting.
+/// Codex's sandbox follows at its next session (codex::thread_params).
+pub fn set_permission_mode(value: &str) {
+    let mode = if value == "full" { Mode::Full } else { Mode::Guard };
+    {
+        let mut policy = POLICY.lock().unwrap();
+        policy.mode = mode;
+        if let Err(e) = policy.save(&rules_path()) {
+            eprintln!("kite: rules.json: {e:#}");
+        }
+    }
+    if mode == Mode::Full {
+        eprintln!("kite: permission mode FULL ACCESS: every agent action is allowed without asking");
+        for w in WAITING.lock().unwrap().drain(..) {
+            let _ = w.answer.send(true);
+        }
+    } else {
+        eprintln!("kite: permission mode guard");
     }
 }
 

@@ -50,7 +50,7 @@ return function(H: any, mock: { [string]: any })
 	end
 
 	mock.set_sidebar_width = function(w: number?)
-		H.sidebar_width:set(math.clamp(math.floor((w or 264) + 0.5), 240, 480))
+		H.sidebar_width:set(math.clamp(math.floor((w or 264) + 0.5), 160, 480))
 	end
 	mock.toggle_bookmark = function()
 		local active: any = nil

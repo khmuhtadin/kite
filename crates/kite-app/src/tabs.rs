@@ -614,6 +614,9 @@ impl Tabs {
             }
         }
         self.changed();
+        if self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
+            focus_new_tab_field();
+        }
     }
 
     /// On screen now: the active tab, or a pane of its split.
@@ -1057,6 +1060,11 @@ impl Tabs {
 
     /// Give the keyboard to the active page (the peek, when one is open).
     pub fn focus_page(&self) {
+        // A new tab's page is blank: the keyboard belongs to its search field, drawn by Kite.
+        if self.peek.is_none() && self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
+            self.focus_ui();
+            return;
+        }
         let Some(live) = self.peek.as_ref().or(self.active_tab()).and_then(|t| t.live.as_ref()) else { return };
         if let Some(window) = live.view.window() {
             window.makeFirstResponder(Some(&live.view));
@@ -1586,4 +1594,24 @@ mod tests {
         assert_eq!(host("https://example.com?q=1"), "example.com");
         assert_eq!(host("about:blank"), "");
     }
+}
+
+/// A new tab's search field takes the keyboard: now, and again once its blank page's browser exists (CEF gives a
+/// new browser the focus when it is created, which would take the keys back).
+pub fn focus_new_tab_field() {
+    crate::engine::run_after(std::time::Duration::from_millis(0), focus_if_new_tab);
+    for ms in [150, 500] {
+        crate::engine::run_after(std::time::Duration::from_millis(ms), focus_if_new_tab);
+    }
+}
+
+fn focus_if_new_tab() {
+    if busy() {
+        return;
+    }
+    with(|t| {
+        if t.peek.is_none() && t.active_tab().is_some_and(|tab| tab.url == NEW_TAB_URL) {
+            t.focus_ui();
+        }
+    });
 }

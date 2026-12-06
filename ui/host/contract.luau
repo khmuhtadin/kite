@@ -804,8 +804,10 @@ end
 export type Bookmark = { id: number, url: string, title: string, folder: string, icon: string?, profile: string? }
 -- `kite.space_profiles`: { [string]: string } space id (as text) → the profile new tabs of that space open in
 --   (`new_tab`); a space not listed opens them in "default".
--- `kite.extensions`: { Extension } unpacked Chrome extensions (enabled ones load at launch, into "default").
---   popup / options: chrome-extension:// URLs. icon: "host:ext_<id>".
+-- `kite.extensions`: { Extension } unpacked Chrome extensions some profile has (INTERFACES.md "Extensions per profile").
+--   popup / options: chrome-extension:// URLs. icon: "host:ext_<id>". enabled: on in "default" (a UI shows
+--   profiles[<the active tab's profile>]); profiles: on per profile id; loaded: false until Kite restarts.
+--   `kite.extensions_restart`: number of extensions waiting for a restart.
 export type Extension = {
 	id: string,
 	name: string,
@@ -814,6 +816,8 @@ export type Extension = {
 	popup: string?,
 	options: string?,
 	enabled: boolean,
+	profiles: { [string]: boolean },
+	loaded: boolean,
 }
 -- `kite.site_info`: SiteInfo? the active tab's, as of the last `site_info`.
 export type SiteInfo = {
@@ -834,9 +838,11 @@ export type SiteInfo = {
 --   site_info               no arg (publishes `kite.site_info`)
 --   (the site's permissions: `kite.site_permissions` for `host`; Reset is `reset_site_permission`, fx/platform)
 --   open_devtools, share_page (macOS share menu), screenshot_page (PNG in ~/Downloads), reader_mode (toggles)
---   extension_open          arg: string (id) its popup in a peek, else its options page in a tab
---   extension_toggle, extension_remove   arg: string (id); apply at the next launch
---   extensions_import       arg: { from: string } a `kite.browsers` Chromium id (chrome, arc, aside, ask, …)
+--   extension_open          arg: string (id) or { id, profile } its popup in a peek in that profile (default: the
+--                           active tab's), else its options page in a tab
+--   extension_toggle, extension_remove   arg: same; on/off in that profile at once, remove takes it out of that profile
+--   extensions_import       arg: { from: string } a `kite.browsers` Chromium id (chrome, arc, aside, ask, …), into the
+--                           active tab's profile
 --   extensions_reveal       no arg: the extensions folder in Finder
 -- Commands: bookmark_page (⌘D)
 for _, name in { "set_sidebar_width", "toggle_bookmark", "add_bookmark", "remove_bookmark", "move_bookmark",

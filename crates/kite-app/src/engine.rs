@@ -60,10 +60,9 @@ wrap_app! {
                     None => command_line.append_switch(Some(&name)),
                 }
             }
-            // Chrome extensions (extensions.rs): unpacked folders, into the default profile.
-            if let Some(dirs) = crate::extensions::load_switch() {
-                command_line.append_switch_with_value(Some(&CefString::from("load-extension")), Some(&CefString::from(dirs.as_str())));
-            }
+            // Chrome extensions (extensions.rs): unpacked folders, into every profile.
+            let dirs = crate::extensions::load_switch();
+            command_line.append_switch_with_value(Some(&CefString::from("load-extension")), Some(&CefString::from(dirs.as_str())));
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -78,6 +77,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             start_standing_timer();
+            crate::extensions::apply(crate::profiles::DEFAULT);
             crate::tabs::context_ready();
             crate::sidebar::cef_ready();
         }

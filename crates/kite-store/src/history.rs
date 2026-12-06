@@ -20,6 +20,9 @@ impl Store {
     }
 
     fn insert_visit(&self, url: &str, title: &str, visited_at: i64) -> anyhow::Result<()> {
+        if !worth_keeping(url) {
+            return Ok(());
+        }
         self.conn.execute(
             "INSERT INTO history (url, title, visited_at) VALUES (?1, ?2, ?3)",
             params![url, title, visited_at],
@@ -51,7 +54,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT h.url, h.title, h.visited_at FROM history_fts f
              JOIN history h ON h.id = f.rowid
-             WHERE history_fts MATCH ?1
+             WHERE history_fts MATCH ?1 AND length(h.url) <= 2048
              ORDER BY bm25(history_fts), h.visited_at DESC
              LIMIT ?2",
         )?;
@@ -108,6 +111,12 @@ impl Store {
         let visits: Vec<Visit> = rows.collect::<Result<_, _>>()?;
         self.import_visits(&visits)
     }
+}
+
+/// A page worth a history entry: not a data: or blob: URL, nor one over 2 KB (a whole page in a data: URL is
+/// megabytes, too much to search or show).
+pub(crate) fn worth_keeping(url: &str) -> bool {
+    url.len() <= 2048 && !url.starts_with("data:") && !url.starts_with("blob:")
 }
 
 fn row_to_visit(r: &rusqlite::Row) -> rusqlite::Result<Visit> {

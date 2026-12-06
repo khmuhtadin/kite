@@ -4,7 +4,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 
 ## Features
 
-- Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload. Drag the sidebar's right edge to resize it (200 to 480 points, kept; a double click resets it).
+- Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload. Drag the sidebar's right edge to resize it (240 to 480 points, kept; a double click resets it).
 - New tab page: one field with a mic and a Search | Agent toggle (Tab switches, ⌘↵ asks the agent). Search palette (⇧⌘A or ⌘K) over open tabs, recently closed tabs (⇧⌘T reopens the last), chats, bookmarks, history and commands.
 - Pinned tabs as a grid of favicons with the page's unread count ("(12) Inbox"); pin from a tab's menu or by dragging a tab onto the grid. Bookmarks in the sidebar (⌘D or the omnibox's star), with folders, drag to reorder, and site favicons.
 - The sidebar's foot picks the profile new tabs of the current space open in.

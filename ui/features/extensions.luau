@@ -428,8 +428,17 @@ local function manage(): any
 	}
 end
 
--- The button and its popover.
-function X.button(): any
+function X.toggle()
+	local opening = not X.open:peek()
+	if opening then
+		X.view:set("main")
+		H.act("site_info")
+	end
+	X.open:set(opening)
+end
+
+-- The button and its popover; `anchor` in the button's place (the sidebar's ⋯ menu when it's narrow).
+function X.button(anchor: any?): any
 	return Popover {
 		items = "stretch",
 		open = X.open,
@@ -438,14 +447,7 @@ function X.button(): any
 		p = 12,
 		gap = 0,
 		placement = { side = "bottom", align = "start", offset = 8 },
-		anchor = B.icon { icon = "sliders", tooltip = "Page and extensions", size = 15, on_click = function()
-			local opening = not X.open:peek()
-			if opening then
-				X.view:set("main")
-				H.act("site_info")
-			end
-			X.open:set(opening)
-		end },
+		anchor = anchor or B.icon { icon = "sliders", tooltip = "Page and extensions", size = 15, on_click = X.toggle },
 		build = function()
 			return ui.switch(X.view, { main = main, manage = manage })
 		end,

@@ -108,6 +108,10 @@ local ModelsPage = require("./features/settings_models")
 for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions", "pop:profiles" } do
 	table.insert(ENTRIES, e)
 end
+-- The sidebar at its narrowest, default and wider widths: the strip and the foot fit at each.
+for _, e in { "sidebar:w240", "sidebar:w264", "sidebar:w320", "sidebar:w480", "pop:more", "pop:spaces" } do
+	table.insert(ENTRIES, e)
+end
 -- Platform: Settings › Assistant and Capabilities, Import after a run, a site asking for the camera and microphone.
 for _, e in { "settings:assistant", "settings:capabilities", "settings:import-done", "page:permission" } do
 	table.insert(ENTRIES, e)
@@ -117,7 +121,8 @@ local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
 local Bookmarks = require("./features/bookmarks")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
-	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen }
+	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen,
+	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -170,8 +175,15 @@ ui.effect(function()
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
 	Sidebar.peek:set(e == "shell:peek")
 	-- Browser scenarios and appearance.
-	local page = string.match(e, "^page:(.+)$") or string.match(e, "^sidebar:(.+)$")
+	local width = tonumber(string.match(e, "^sidebar:w(%d+)$"))
+	local page = string.match(e, "^page:(.+)$") or (if width then nil else string.match(e, "^sidebar:(.+)$"))
 	H.mock.browser(page or (if string.sub(e, 1, 6) == "newtab" then "newtab" else "plain"))
+	if e == "pop:more" or e == "pop:spaces" then
+		width = 240
+	end
+	if width then
+		H.sidebar_width:set(width)
+	end
 	Newtab.mode:set(if e == "newtab:agent" then "agent" else "search")
 	Newtab.text:set(if e == "newtab:agent" then "Plan a weekend in Lisbon under €600" else "")
 	Palette.open:set(false)
@@ -374,7 +386,7 @@ end
 
 local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
-		or e == "sidebar:resize"
+		or e == "sidebar:resize" or string.match(e, "^sidebar:w%d+$")
 		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" or string.sub(e, 1, 10) == "fullscreen" then
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then

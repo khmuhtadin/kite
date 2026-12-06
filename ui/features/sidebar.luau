@@ -5,7 +5,7 @@
 --
 -- ⌘S hides it (`kite.sidebar`): the page takes the full width as the sidebar folds away, and resting the pointer on
 -- the window's left edge peeks it back in, over the page. Its right edge drags to resize it (`kite.sidebar_width`,
--- 200–480 points, kept; a double click puts the default back), and the page follows.
+-- 240–480 points, kept; a double click puts the default back), and the page follows.
 --
 -- Top to bottom: the strip (with the page popup), the omnibox (with the bookmark star), pinned tabs as a grid of
 -- favicons (with a page's unread count), Bookmarks, the space's tabs, the agent, and the foot (the space's
@@ -123,17 +123,48 @@ function Sidebar.lightsInset(): number
 	return if area then area.x + 2 else 78
 end
 
+-- The strip's ⋯ when it's too narrow for Activity and the page popup: a menu with both (the popup opens from it).
+local moreOpen = ui.state("sidebar_more_open", false)
+Sidebar.moreOpen = moreOpen
+local function moreMenu(): any
+	return Extensions.button(Menu.menu {
+		open = moreOpen,
+		label = "More",
+		w = 220,
+		placement = { side = "bottom", align = "start", offset = 6 },
+		anchor = B.icon { icon = "dots", tooltip = "More", on_click = function()
+			moreOpen:set(not moreOpen:peek())
+		end },
+		build = function()
+			return ui.column {
+				Menu.item { label = "Agent Activity", icon = "activity", on_click = function()
+					H.act("toggle_activity")
+				end },
+				Menu.item { label = "Page and Extensions", icon = "sliders", on_click = function()
+					ui.after(M.overlay_exit + 20, Extensions.toggle)
+				end },
+			}
+		end,
+	})
+end
+
+-- Room after the traffic lights for the hide button, Activity (with its count), the page popup and back, forward,
+-- reload; narrower, Activity and the popup go into ⋯.
+local function stripRoomy(): boolean
+	return not H.ai_enabled:get() or Sidebar.width() - Sidebar.lightsInset() >= 200
+end
+
 local function toolbar()
 	return ui.row {
 		h = S.titlebar,
 		window_drag = true,
 		items = "center",
-		gap = 2,
-		pr = 10,
+		pr = 8,
 		pl = Sidebar.lightsInset,
 		Sidebar.toggleButton(),
-		Activity.button(),
-		Extensions.button(),
+		ui.show(stripRoomy, function()
+			return ui.row { items = "center", Activity.button(), Extensions.button() }
+		end, moreMenu),
 		ui.div { grow = 1 },
 		Sidebar.navButtons(),
 	}
@@ -1009,6 +1040,12 @@ local function searchButton(): any
 	end }
 end
 
+-- The foot's width left for the spaces: less its margins, the profile switcher (its name from 300), the gaps, the
+-- archive, search and downloads.
+local function spaceRoom(): number
+	return Sidebar.width() - 20 - 50 - (if Sidebar.width() >= 300 then 78 else 0) - 8 - 3 * 30 - 2
+end
+
 -- The sidebar's content, as tall as its column.
 function Sidebar.view(): any
 	return ui.column {
@@ -1045,7 +1082,7 @@ function Sidebar.view(): any
 			}),
 		},
 		agentRow(),
-		Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher()),
+		Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher(), spaceRoom),
 	}
 end
 

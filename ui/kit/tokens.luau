@@ -223,7 +223,7 @@ end
 shadows()
 T.size = {
 	sidebar = 264, -- the default width; the user's is `kite.sidebar_width`
-	sidebar_min = 200,
+	sidebar_min = 240,
 	sidebar_max = 480,
 	titlebar = 44, -- the strip the traffic lights sit in
 	row = 36, -- a tab row

@@ -19,6 +19,7 @@ pub const TOP_FOLDER: &str = "Bookmarks Bar";
 
 pub const ACTIONS: &[&str] = &[
     "set_sidebar_width",
+    "set_bookmarks_height",
     "toggle_bookmark",
     "add_bookmark",
     "remove_bookmark",
@@ -53,6 +54,25 @@ pub fn load_width(path: &Path) -> f64 {
 
 fn width_path() -> PathBuf {
     crate::data_dir().join("sidebar_width")
+}
+
+/// The Bookmarks section's height in points; 0: as tall as its rows (up to a few). The sidebar keeps it within
+/// its own height.
+pub const MIN_BOOKMARKS_HEIGHT: f64 = 48.0;
+pub const MAX_BOOKMARKS_HEIGHT: f64 = 2000.0;
+
+/// A height the Bookmarks section can take: 0 (its rows' height), else 48..2000, whole.
+pub fn clamp_bookmarks_height(h: f64) -> f64 {
+    if h.is_finite() && h > 0.0 { h.clamp(MIN_BOOKMARKS_HEIGHT, MAX_BOOKMARKS_HEIGHT).round() } else { 0.0 }
+}
+
+/// The saved height, or 0.
+pub fn load_bookmarks_height(path: &Path) -> f64 {
+    std::fs::read_to_string(path).ok().and_then(|s| s.trim().parse().ok()).map_or(0.0, clamp_bookmarks_height)
+}
+
+fn bookmarks_height_path() -> PathBuf {
+    crate::data_dir().join("bookmarks_height")
 }
 
 // --- Badges ---
@@ -335,6 +355,7 @@ pub fn install(host: &ScriptHost) {
         host.action(*name, move |arg| invoke(name, &arg));
     }
     agent_runner::set_shared("kite.sidebar_width", json!(load_width(&width_path())));
+    agent_runner::set_shared("kite.bookmarks_height", json!(load_bookmarks_height(&bookmarks_height_path())));
 }
 
 /// CEF is up (its image decoder too): bookmarks with their favicons, and extensions with their icons.
@@ -353,6 +374,13 @@ pub fn invoke(name: &str, arg: &Value) {
                 eprintln!("kite: sidebar_width: {e}");
             }
             agent_runner::set_shared("kite.sidebar_width", json!(w));
+        }
+        "set_bookmarks_height" => {
+            let h = a.as_f64().map_or(0.0, clamp_bookmarks_height);
+            if let Err(e) = std::fs::write(bookmarks_height_path(), h.to_string()) {
+                eprintln!("kite: bookmarks_height: {e}");
+            }
+            agent_runner::set_shared("kite.bookmarks_height", json!(h));
         }
         "toggle_bookmark" => {
             let Some((_, url, title)) = active_page() else { return };
@@ -435,6 +463,27 @@ mod tests {
         assert_eq!(badge("Notes (draft) (4)"), Some("4".into()), "the first count, after other brackets");
         assert_eq!(badge("Plain title"), None);
         assert_eq!(badge("Dune (2021) - IMDb"), None, "a year is not a count");
+    }
+
+    #[test]
+    fn bookmarks_height_is_clamped_and_kept() {
+        assert_eq!(clamp_bookmarks_height(0.0), 0.0, "0: as tall as its rows");
+        assert_eq!(clamp_bookmarks_height(-5.0), 0.0);
+        assert_eq!(clamp_bookmarks_height(f64::NAN), 0.0);
+        assert_eq!(clamp_bookmarks_height(20.0), MIN_BOOKMARKS_HEIGHT);
+        assert_eq!(clamp_bookmarks_height(180.6), 181.0);
+        assert_eq!(clamp_bookmarks_height(1e9), MAX_BOOKMARKS_HEIGHT);
+        let dir = std::env::temp_dir().join(format!("kite-bookmarks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bookmarks_height");
+        assert_eq!(load_bookmarks_height(&path), 0.0, "no file: its rows' height");
+        std::fs::write(&path, "240").unwrap();
+        assert_eq!(load_bookmarks_height(&path), 240.0);
+        std::fs::write(&path, "10").unwrap();
+        assert_eq!(load_bookmarks_height(&path), MIN_BOOKMARKS_HEIGHT);
+        std::fs::write(&path, "tall").unwrap();
+        assert_eq!(load_bookmarks_height(&path), 0.0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -198,6 +198,7 @@ local TYPE = {
 	heading = { size = 20, weight = 500 }, -- a settings page, a dialog (the display face)
 	title = { size = 15, weight = 600 },
 	body = { size = 13, weight = 400 },
+	tab = { size = 13.5, weight = 400 }, -- the sidebar's tab, bookmark and chat rows
 	label = { size = 12.5, weight = 500 },
 	small = { size = 11.5, weight = 400 },
 	mono = { size = 11.5, weight = 400 },
@@ -230,7 +231,8 @@ T.size = {
 	sidebar_collapse = 120, -- dragged narrower than this, the sidebar folds away on release
 	sidebar_max = 480,
 	titlebar = 44, -- the strip the traffic lights sit in
-	row = 28, -- a tab row
+	row = 28, -- a dense row (folders, menus' kin)
+	tab_row = 32, -- the sidebar's tab, bookmark and chat rows
 	icon_button = 26,
 	icon = 16,
 	field = 30,
@@ -303,6 +305,7 @@ function T.apply(a: { kind: string, density: string?, text_size: number?, dither
 	end
 	if a.density == "comfortable" then
 		T.size.row, T.size.field, T.size.menu_row, T.size.gap, T.size.icon_button = 34, 36, 34, 10, 30
+		T.size.tab_row = 36
 		T.size.button, T.size.button_sm = 34, 28
 	end
 	T.fx.dither = a.dither ~= false

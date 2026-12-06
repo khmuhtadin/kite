@@ -327,6 +327,15 @@ impl TabModel {
 
     /// A tab dropped on tab `dst`: it goes where `dst` is (its space, folder, the pinned grid or not), just before it.
     pub fn move_before(&mut self, tab: TabId, dst: TabId) {
+        self.move_next_to(tab, dst, 0);
+    }
+
+    /// The same, just after `dst` (a drag let go under the last row).
+    pub fn move_after(&mut self, tab: TabId, dst: TabId) {
+        self.move_next_to(tab, dst, 1);
+    }
+
+    fn move_next_to(&mut self, tab: TabId, dst: TabId, offset: usize) {
         if tab == dst {
             return;
         }
@@ -336,7 +345,7 @@ impl TabModel {
         place.space = to.space;
         place.pinned = to.pinned;
         place.folder = to.folder;
-        let at = self.places.iter().position(|p| p.id == dst).unwrap_or(self.places.len());
+        let at = self.places.iter().position(|p| p.id == dst).map_or(self.places.len(), |i| i + offset);
         self.places.insert(at, place);
     }
 
@@ -591,6 +600,10 @@ mod tests {
         m.move_before(1, 4);
         assert_eq!(m.place(1).unwrap().folder, None);
         assert_eq!(m.places.iter().map(|p| p.id).collect::<Vec<_>>(), vec![2, 3, 1, 4]);
+        // After the last tab: last, in its folder.
+        m.move_after(2, 4);
+        assert_eq!(m.places.iter().map(|p| p.id).collect::<Vec<_>>(), vec![3, 1, 4, 2]);
+        m.move_before(2, 3);
         // Onto the space's header: out of any folder, first in the space.
         m.move_to_space(2, 1);
         assert_eq!(m.place(2).unwrap().folder, None);

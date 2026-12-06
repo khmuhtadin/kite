@@ -986,4 +986,21 @@ for _, name in { "answer_question", "set_chat_temporary", "set_chat_personalizat
 	table.insert(M.actions, name)
 end
 
+-- ── Tab management: Bookmarks height, agent tab groups, live reorder (fx/tabmgmt) ─────────────────────────────────
+-- `kite.bookmarks_height`: number, the Bookmarks section's height in points (its divider sets it; 0: as tall as its
+--   rows, up to a few), kept across launches. The sidebar keeps it between two rows and 60% of its height.
+-- `kite.tabs[]` also has `agent_group: number?`: the top chat of `agent_chat`'s tree (a subagent's tabs share their
+--   parent's). The sidebar shows a group's tabs as one row (the chat, "N tabs"), folded unless opened.
+-- Agent tabs are released once their group is done (no chat of the tree works and every tab is `agent_done`): each
+--   goes to sleep once (`sleeping`; selecting it wakes it, as any tab), and one the user never selected closes
+--   `KITE_AGENT_TAB_CLOSE_MINUTES` (30) after. A tab on screen or taken over (`take_over`) is never touched; one
+--   handed off (`take_tab`, `tabs_handoff`) is the user's.
+-- Actions:
+--   set_bookmarks_height  arg: number? (nil or 0: as tall as its rows)
+--   close_agent_tabs      arg: { chat: number } closes every tab of that group (`agent_group`)
+--   move_tab              also takes { tab: number, after: number } (just after that tab, as `before` does)
+for _, name in { "set_bookmarks_height", "close_agent_tabs" } do
+	table.insert(M.actions, name)
+end
+
 return M

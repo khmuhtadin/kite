@@ -142,6 +142,11 @@ for _, e in { "panel:working-run", "panel:question", "panel:control", "page:cont
 	"pop:project-menu", "sidebar:working-pill" } do
 	table.insert(ENTRIES, e)
 end
+-- Tab management (fx/tabmgmt): the sidebar's rows at their size, the Bookmarks section resized by its divider, an
+-- agent's tabs as one group row (folded, and open), and a tab dragged halfway down the list (the rows made room).
+for _, e in { "sidebar:rows", "sidebar:bookmarks-resize", "sidebar:agentgroup", "sidebar:agentgroup-open", "dnd:reorder-mid" } do
+	table.insert(ENTRIES, e)
+end
 local ProjectMenu = require("./features/agent/projectmenu")
 local Strip = require("./features/agent/strip")
 local Pages = require("./features/pages")
@@ -215,6 +220,9 @@ ui.effect(function()
 	local collapsing = e == "sidebar:collapsing"
 	local page = string.match(e, "^page:(.+)$") or (if width or collapsing then nil else string.match(e, "^sidebar:(.+)$"))
 		or (if e == "shell:split" then "split2" else nil)
+	if e == "dnd:reorder-mid" then
+		page = "reorder"
+	end
 	H.mock.browser(page or (if string.sub(e, 1, 6) == "newtab" then "newtab" else "plain"))
 	if e == "pop:more" or e == "pop:spaces" then
 		width = 240
@@ -256,10 +264,21 @@ ui.effect(function()
 	Bookmarks.folders:set(if e == "sidebar:bookmarks" then { ["Bookmarks Bar/Dev"] = true } else {})
 	Tabtools.dragging:set(nil)
 	Tabtools.pinPreview:set(nil)
+	Tabtools.listPreview:set(nil)
 	Tabtools.dropFolder:set(0)
 	Tabtools.splitSide:set("")
+	Tabtools.agentOpen:set(if e == "sidebar:agentgroup-open" then { ["6"] = true } else {})
+	Bookmarks.dragH:set(nil)
+	Bookmarks.shown:set(string.sub(e, 1, 18) ~= "sidebar:agentgroup" and e ~= "dnd:reorder-mid")
+	Bookmarks.dividerHot:set(e == "sidebar:bookmarks-resize")
 	if string.sub(e, 1, 4) == "dnd:" or e == "page:splitnew" then
 		ui.after(400, function()
+			if e == "dnd:reorder-mid" then
+				-- The space's groups folded, so its loose tabs show.
+				for _, id in { 10, 11, 12 } do
+					H.act("edit_folder", { id = id, open = false })
+				end
+			end
 			-- A tab of the space, not the active one, not in a folder.
 			local tab = 0
 			for _, t in H.tabs:peek() do
@@ -291,7 +310,20 @@ ui.effect(function()
 				return
 			end
 			Tabtools.dragging:set(tab)
-			if e == "dnd:group" then
+			if e == "dnd:reorder-mid" then
+				-- Over the third tab row below it: those rows slid up, its place open there.
+				local list, seen, key = Tabtools.rows:peek(), 0, 0
+				local from = table.find(list, tab) or 0
+				for i = from + 1, #list do
+					if type(list[i]) == "number" and key == 0 then
+						seen += 1
+						if seen == 3 then
+							key = list[i]
+						end
+					end
+				end
+				Tabtools.listPreview:set({ tab = tab, key = key, after = true })
+			elseif e == "dnd:group" then
 				Tabtools.dropFolder:set(11)
 			elseif e == "dnd:pinned" then
 				Tabtools.pinPreview:set({ tab = tab, before = Tabtools.pinned:peek()[1] or 0 })

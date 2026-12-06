@@ -1,11 +1,13 @@
 --!strict
--- Subagents as the conversation shows them: the live list of what the open chat's agent started (status, task, the
--- step each is on, its tabs), the block a finished subagent leaves in its parent chat (its result, folded to a few
+-- Subagents as the conversation shows them: the live list of what the open chat's agent started (one row each: the
+-- agent's logo and status, title, model, the step it is on, a live timer; its tabs in the full-screen pane), the block a finished subagent leaves in its parent chat (its result, folded to a few
 -- lines), and Claude Code's own subagent tool call with the calls it made inside.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Orb = require("../kit/orb")
+local Logos = require("../kit/logos")
+local elapsed = require("../kit/elapsed")
 local H = require("../host")
 local Names = require("./agent/names")
 local contract = require("../host/contract")
@@ -14,7 +16,6 @@ type Message = contract.Message
 local C, M = T.color, T.motion
 local Sub = {}
 
-local ORB: { [string]: string } = { working = "working", done = "done", error = "error", cancelled = "idle", waiting = "waiting" }
 local WORD: { [string]: string } = { working = "Working", done = "Done", error = "Failed", cancelled = "Cancelled", waiting = "Needs you" }
 
 local function agentName(id: string): string
@@ -77,14 +78,97 @@ function Sub.tabChip(id: number, onPick: (() -> ())?): any
 	}
 end
 
--- One subagent: orb, task, agent and the step it is on (or how it ended), its tabs, Open.
-local function row(item: { c: any, depth: number }, onPick: (() -> ())?): any
-	local c = item.c
-	local tabs = {}
-	for _, id in c.tabs or {} do
-		table.insert(tabs, Sub.tabChip(id, onPick))
+-- "Subagents · 2 running · 1 done" over the open chat's subagents (waiting ones run too).
+function Sub.heading(): string
+	local n = { running = 0, done = 0, failed = 0 }
+	for _, item in Sub.flat() do
+		local st = item.c.status
+		if st == "working" or st == "waiting" then
+			n.running += 1
+		elseif st == "done" then
+			n.done += 1
+		elseif st == "error" then
+			n.failed += 1
+		end
 	end
-	-- The step changes without a rebuild (the list keeps its scroll).
+	local out = "Subagents"
+	for _, k in { "running", "done", "failed" } do
+		if n[k] > 0 then
+			out ..= "  ·  " .. n[k] .. " " .. k
+		end
+	end
+	return out
+end
+
+-- The clock the timers read, set every second by the live rows (no rebuild).
+local clock = ui.state("subagents_clock", 0)
+
+local RING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" '
+	.. 'stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-opacity=".25"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>'
+
+-- A ring that spins (static under reduce motion).
+local function ring(size: number, color: any): any
+	return ui.svg {
+		code = RING,
+		w = size,
+		h = size,
+		shrink = 0,
+		color = color,
+		tint = "currentColor",
+		rotate = if M.reduced then nil else ui.loop { from = 0, to = 360, duration = 900, yoyo = false, ease = "linear" },
+	}
+end
+
+local function dot(color: any): any
+	return ui.div { w = 7, h = 7, rounded = T.radius.pill, bg = color }
+end
+
+-- The agent's logo with how the subagent is doing on its corner: a spinning ring while it works, a gold dot while
+-- it waits for an approval, a check when done, red when it failed.
+local function avatar(c: any): any
+	local badge = if c.status == "working" then ring(11, C.accent_text)
+		elseif c.status == "waiting" then dot(C.waiting)
+		elseif c.status == "done" then ui.div { color = C.done, Icons.icon("check", 10) }
+		elseif c.status == "error" then dot(C.error)
+		else dot(C.text_faint)
+	return ui.div {
+		w = 30,
+		h = 30,
+		shrink = 0,
+		relative = true,
+		ui.div {
+			w = 30,
+			h = 30,
+			rounded = T.radius.md,
+			items = "center",
+			justify = "center",
+			bg = C.raised,
+			border = 1,
+			border_color = C.line_subtle,
+			Logos.mark(c.agent, 16),
+		},
+		ui.div {
+			absolute = true,
+			right = -3,
+			bottom = -3,
+			w = 15,
+			h = 15,
+			rounded = T.radius.pill,
+			items = "center",
+			justify = "center",
+			bg = C.card,
+			border = 1,
+			border_color = C.line_subtle,
+			badge,
+		},
+	}
+end
+
+-- One subagent, the same in the chat's list and the full-screen pane: the agent's logo and status, its title, its
+-- model and the step it is on (or the first line of its result), how long it ran (live while it runs), and with
+-- `tabs` its tab chips. A click opens its chat.
+function Sub.row(c: any, depth: number, tabs: boolean?, onPick: (() -> ())?): any
+	-- Step, model and times change without a rebuild (the list keeps its scroll).
 	local function now(): any
 		for _, it in Sub.flat() do
 			if it.c.id == c.id then
@@ -93,51 +177,77 @@ local function row(item: { c: any, depth: number }, onPick: (() -> ())?): any
 		end
 		return c
 	end
-	local function line(): string
-		local cur = now()
-		return if cur.status == "working" and cur.step then cur.step else WORD[cur.status] or cur.status
+	local live = c.status == "working" or c.status == "waiting"
+	if live then
+		clock:set(ui.now())
+		ui.every(1000, function()
+			clock:set(ui.now())
+		end)
 	end
-	return ui.row {
-		pl = 10 + item.depth * 20,
-		pr = 8,
-		py = 10,
-		gap = 10,
-		items = "start",
+	local chips = {}
+	for _, id in if tabs then c.tabs or {} else {} do
+		table.insert(chips, Sub.tabChip(id, onPick))
+	end
+	local main = B.pressable {
+		press_scale = 1,
+		pl = 8 + depth * 20,
+		pr = 6,
+		py = 7,
+		gap = 11,
+		items = "center",
 		rounded = T.radius.md,
-		Orb { status = ORB[c.status] or "idle", size = 16 },
+		hover = { bg = C.raised },
+		role = "button",
+		label = c.title,
+		on_click = function()
+			H.act("open_chat", c.id)
+		end,
+		avatar(c),
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = 3,
+			gap = 2,
 			ui.text { c.title, truncate = true, text_size = T.type.label.size, weight = 500 },
-			ui.row {
-				gap = 6,
+			ui.text {
+				function()
+					local cur = now()
+					local what = if cur.status == "working" then cur.step or "Starting…"
+						elseif cur.status == "waiting" then "Needs your approval"
+						elseif cur.status == "cancelled" then "Cancelled"
+						else cur.summary or WORD[cur.status] or cur.status
+					return (cur.model or agentName(cur.agent)) .. "  ·  " .. what
+				end,
+				truncate = true,
 				min_w = 0,
-				ui.text { agentName(c.agent), shrink = 0, text_size = T.type.small.size, color = C.text_muted },
-				ui.text { "·", shrink = 0, text_size = T.type.small.size, color = C.text_faint },
-				ui.text {
-					line,
-					truncate = true,
-					min_w = 0,
-					font = if c.status == "working" then T.font.mono else nil,
-					text_size = T.type.small.size,
-					color = if c.status == "error" then C.danger_text elseif c.status == "working" then C.accent_text else C.text_muted,
-				},
+				text_size = T.type.small.size,
+				color = if c.status == "waiting" then C.waiting else C.text_muted,
 			},
-			if #tabs > 0 then ui.row { gap = 4, pt = 4, flex_wrap = "wrap", table.unpack(tabs) } else nil,
 		},
-		if c.status == "working"
-			then B.icon { icon = "square", size = 11, tooltip = "Cancel this subagent", on_click = function()
-				H.act("cancel_subagent", { chat = c.id })
-			end }
-			else nil,
-		B.button { "Open", size = "sm", on_click = function()
-			H.act("open_chat", c.id)
-		end },
+		if c.status == "working" then ring(13, C.text_faint) else nil,
+		ui.text {
+			function()
+				local cur = now()
+				local word = if live then nil else WORD[cur.status]
+				if not cur.started_at then
+					return word or ""
+				end
+				local ms = (if live then math.max(clock:get(), cur.started_at) else cur.ended_at or cur.started_at) - cur.started_at
+				return if word then word .. "  ·  " .. elapsed(ms) else elapsed(ms)
+			end,
+			shrink = 0,
+			tabular = true,
+			text_size = T.type.small.size,
+			color = if c.status == "waiting" then C.waiting elseif c.status == "error" then C.danger_text else C.text_muted,
+		},
+		ui.div { color = C.text_faint, Icons.icon("chevron_right", 13) },
 	}
+	if #chips == 0 then
+		return main
+	end
+	return ui.column { main, ui.row { pl = 49 + depth * 20, pr = 8, pb = 6, gap = 4, flex_wrap = "wrap", table.unpack(chips) } }
 end
 
--- What the list shows (ids, statuses, steps, tabs), so it rebuilds when one changes.
+-- What the list shows (ids, statuses, tabs), so it rebuilds when one changes.
 local function signature(): string
 	local out = ""
 	for _, item in Sub.flat() do
@@ -176,9 +286,24 @@ function Sub.list(onPick: (() -> ())?): any
 			if i > 1 then
 				table.insert(rows, ui.div { h = 1, mx = 10, bg = C.line_subtle })
 			end
-			table.insert(rows, row(item, onPick))
+			table.insert(rows, Sub.row(item.c, item.depth, true, onPick))
 		end
-		return ui.scroll { grow = 1, ui.column { p = 6, gap = 2, table.unpack(rows) } }
+		return ui.scroll {
+			grow = 1,
+			ui.column {
+				p = 6,
+				gap = 2,
+				ui.row {
+					h = 30,
+					px = 8,
+					gap = 8,
+					color = C.text_secondary,
+					Icons.icon("branch", 14),
+					ui.text { Sub.heading, grow = 1, min_w = 0, truncate = true, text_size = T.type.small.size, weight = 600 },
+				},
+				table.unpack(rows),
+			},
+		}
 	end)
 end
 

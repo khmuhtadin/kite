@@ -742,6 +742,10 @@ end
 --   uses on the right (the "web" host view), with a tab per agent tab of the chat and its subagents.
 -- `kite.chat.children[]` (ChildChat) also has `step: string?` (its last tool call, one line: "open https://n8n.io")
 --   and `tabs: { number }` (the tabs its agent opened, oldest first).
+-- ChildChat also has `model: string?` (what it runs, as the UI names it: "Opus High"), `started_at: number?` and
+--   `ended_at: number?` (its current run, unix ms; nil after a relaunch), `summary: string?` (its result's first line)
+--   and `status` "waiting" (working, an approval pending). `title` is the one the parent gave, else a few words of the
+--   task.
 -- Message gains `calls: { { tool: string, text: string } }?` on a tool message of Claude Code's own subagent tool
 --   (`tool` "Agent" or "Task"): the calls that subagent made, in order (they get no rows of their own).
 -- Block kind "subagent" (on an assistant message, added when a subagent finishes a turn):

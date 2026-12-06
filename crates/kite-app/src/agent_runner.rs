@@ -24,6 +24,18 @@ use std::{
 use zgx_script::{ScriptHost, Value};
 
 static SESSIONS: LazyLock<Sessions> = LazyLock::new(|| Sessions::new(Arc::new(Hooks)));
+/// Chat id -> the model and effort its latest turn ran with (any thread reads it: subagents run what their parent
+/// runs).
+static PICKS: LazyLock<std::sync::Mutex<HashMap<i64, (Option<String>, Option<String>)>>> = LazyLock::new(Default::default);
+
+/// The model and effort chat `chat`'s latest turn ran with (None: the agent's default).
+pub fn picks(chat: i64) -> (Option<String>, Option<String>) {
+    PICKS.lock().unwrap().get(&chat).cloned().unwrap_or_default()
+}
+
+pub fn set_picks(chat: i64, model: Option<String>, effort: Option<String>) {
+    PICKS.lock().unwrap().insert(chat, (model, effort));
+}
 
 struct Hooks;
 
@@ -730,6 +742,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         let agents = st.agents.clone();
         let model = st.chat_models.get(&id).cloned();
         let effort = st.chat_efforts.get(&id).cloned();
+        set_picks(id, model.clone(), effort.clone());
         let c = st.chats.get_mut(&id)?;
         let earlier = c.messages.clone();
         let context = (!chips.is_empty()).then(|| chips.clone());

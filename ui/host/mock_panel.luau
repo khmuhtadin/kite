@@ -93,10 +93,11 @@ return function(H: any, mock: { [string]: any })
 				c.messages = longConversation()
 			end)
 			return
-		elseif name == "loadouts" then
+		elseif string.sub(name, 1, 8) == "loadouts" then
+			-- "loadouts" (High) or "loadouts-low", "loadouts-max"…: the popover at that effort.
 			before("empty")
 			editChat(function(c)
-				c.model, c.effort = "opus", "high"
+				c.model, c.effort = "opus", string.match(name, "^loadouts%-(%a+)$") or "high"
 			end)
 			return
 		end

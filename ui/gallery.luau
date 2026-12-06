@@ -98,7 +98,7 @@ end
 local Full = require("./features/agent_full")
 -- The agent panel, simpler (fx/panel): the panel at 320, 420 and 520 px wide (the agent working), the title menu
 -- over a long conversation, the loadouts popover, and Settings › Models.
-for _, e in { "panel:320", "panel:420", "panel:520", "panel:history", "panel:loadouts", "settings:models" } do
+for _, e in { "panel:320", "panel:420", "panel:520", "panel:history", "panel:loadouts", "panel:loadouts-low", "panel:loadouts-medium", "panel:loadouts-max", "settings:models" } do
 	table.insert(ENTRIES, e)
 end
 local Header = require("./features/agent/header")
@@ -208,7 +208,7 @@ ui.effect(function()
 	else
 		ModelsPage.editing:set(nil)
 	end
-	if e == "panel:history" or e == "panel:loadouts" then
+	if e == "panel:history" or string.sub(e, 1, 14) == "panel:loadouts" then
 		ui.after(500, function()
 			(if e == "panel:history" then Header.menuOpen else Loadouts.open):set(true)
 		end)

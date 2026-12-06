@@ -5,7 +5,10 @@
 --
 -- ⌘S hides it (`kite.sidebar`): the page takes the full width as the sidebar folds away, and resting the pointer on
 -- the window's left edge peeks it back in, over the page. Its right edge drags to resize it (`kite.sidebar_width`,
--- 240–480 points, kept; a double click puts the default back), and the page follows.
+-- 160–480 points, kept; a double click puts the default back), and the page follows. Dragged under 120 it slides
+-- off and fades, and let go there it folds away as ⌘S does (⌘S, or dragging the peeked sidebar's edge out, brings
+-- it back at its width); let go between 120 and 160, it springs back to 160. Under 240 it goes compact: back,
+-- forward and reload, the omnibox's chips, Tidy, the archive and downloads move into ⋯ menus.
 --
 -- Top to bottom: the strip (with the page popup), the omnibox (with the bookmark star), pinned tabs as a grid of
 -- favicons (with a page's unread count), Bookmarks, the space's tabs, the agent, and the foot (the space's
@@ -35,12 +38,25 @@ local Sidebar = {}
 -- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
 Sidebar.peek = ui.state("sidebar_peek", false)
 
--- The width: the drag's while one goes on, else `kite.sidebar_width` (tracked).
+-- The width: the drag's while one goes on (never under the minimum: narrower, the sidebar slides off instead),
+-- else `kite.sidebar_width` (tracked).
 local dragging = ui.state("sidebar_dragging", false)
 local dragWidth = ui.state("sidebar_drag_width", 264)
 function Sidebar.width(): number
-	return if dragging:get() then dragWidth:get() else H.sidebar_width:get()
+	return if dragging:get() then math.max(dragWidth:get(), S.sidebar_min) else H.sidebar_width:get()
 end
+
+-- Compact: the omnibox drops its chips, rows their hints, the foot keeps the profile, the space and search.
+local NARROW = 240
+function Sidebar.narrow(): boolean
+	return Sidebar.width() < NARROW
+end
+
+-- Dragged under the collapse threshold: let go, it folds away (`Sidebar.collapsing` is the gallery's handle).
+local collapsing = ui.computed(function()
+	return dragging:get() and dragWidth:get() < S.sidebar_collapse
+end)
+Sidebar.dragging, Sidebar.dragWidth = dragging, dragWidth
 
 function Sidebar.toggle()
 	Sidebar.peek:set(false)
@@ -63,6 +79,16 @@ function Sidebar.focusOmnibox()
 		el:focus()
 		el:select_all()
 	end
+end
+
+-- The strip's room after the traffic lights and the hide button.
+local function stripRoom(): number
+	return Sidebar.width() - Sidebar.lightsInset() - 8 - S.icon_button
+end
+
+-- Room for ⋯ and back, forward, reload; narrower, they go into ⋯ too.
+local function navShown(): boolean
+	return stripRoom() >= 4 * S.icon_button
 end
 
 -- Back, forward and reload (stop while loading); the sidebar's strip and the page's own while it's hidden.
@@ -123,7 +149,8 @@ function Sidebar.lightsInset(): number
 	return if area then area.x + 2 else 78
 end
 
--- The strip's ⋯ when it's too narrow for Activity and the page popup: a menu with both (the popup opens from it).
+-- The strip's ⋯ when it's too narrow for Activity and the page popup: a menu with both (the popup opens from it), and
+-- back, forward and reload when they don't fit either.
 local moreOpen = ui.state("sidebar_more_open", false)
 Sidebar.moreOpen = moreOpen
 local function moreMenu(): any
@@ -136,14 +163,31 @@ local function moreMenu(): any
 			moreOpen:set(not moreOpen:peek())
 		end },
 		build = function()
-			return ui.column {
-				Menu.item { label = "Agent Activity", icon = "activity", on_click = function()
+			local items = {}
+			if not navShown() then
+				local t = H.active()
+				table.insert(items, Menu.item { label = "Back", icon = "back", shortcut = "⌘[", disabled = not (t and t.can_back),
+					on_click = function()
+						H.act("back")
+					end })
+				table.insert(items, Menu.item { label = "Forward", icon = "forward", shortcut = "⌘]",
+					disabled = not (t and t.can_forward), on_click = function()
+						H.act("forward")
+					end })
+				table.insert(items, Menu.item { label = "Reload", icon = "reload", shortcut = "⌘R", on_click = function()
+					H.act("reload")
+				end })
+				table.insert(items, Menu.separator())
+			end
+			if H.ai_enabled:peek() then
+				table.insert(items, Menu.item { label = "Agent Activity", icon = "activity", on_click = function()
 					H.act("toggle_activity")
-				end },
-				Menu.item { label = "Page and Extensions", icon = "sliders", on_click = function()
-					ui.after(M.overlay_exit + 20, Extensions.toggle)
-				end },
-			}
+				end })
+			end
+			table.insert(items, Menu.item { label = "Page and Extensions", icon = "sliders", on_click = function()
+				ui.after(M.overlay_exit + 20, Extensions.toggle)
+			end })
+			return ui.column(items)
 		end,
 	})
 end
@@ -151,7 +195,7 @@ end
 -- Room after the traffic lights for the hide button, Activity (with its count), the page popup and back, forward,
 -- reload; narrower, Activity and the popup go into ⋯.
 local function stripRoomy(): boolean
-	return not H.ai_enabled:get() or Sidebar.width() - Sidebar.lightsInset() >= 200
+	return stripRoom() >= if H.ai_enabled:get() then 162 else 120
 end
 
 local function toolbar()
@@ -166,7 +210,9 @@ local function toolbar()
 			return ui.row { items = "center", Activity.button(), Extensions.button() }
 		end, moreMenu),
 		ui.div { grow = 1 },
-		Sidebar.navButtons(),
+		ui.show(navShown, function()
+			return ui.row { items = "center", Sidebar.navButtons() }
+		end),
 	}
 end
 
@@ -281,7 +327,9 @@ local function omnibox()
 		mx = 10,
 		h = S.field,
 		pl = 11,
-		pr = 4,
+		pr = function()
+			return if Sidebar.narrow() then 11 else 4
+		end,
 		gap = 8,
 		items = "center",
 		rounded = T.radius.md,
@@ -300,6 +348,7 @@ local function omnibox()
 			placeholder_color = C.text_muted,
 			select_on_focus = true,
 			grow = 1,
+			min_w = 0,
 			h = S.field - 2,
 			px = 0,
 			py = 0,
@@ -353,11 +402,14 @@ local function omnibox()
 				return false
 			end,
 		},
-		Pages.chips(),
+		-- Compact, just the address: the page's chips live in ⋯ › Page and Extensions, the star on ⌘D.
+		ui.show(function()
+			return not Sidebar.narrow()
+		end, Pages.chips),
 		-- The star: bookmark the page (⌘D), or remove its bookmark.
 		ui.show(function()
 			local t = H.active()
-			return t ~= nil and string.match(t.url, "^https?://") ~= nil
+			return t ~= nil and string.match(t.url, "^https?://") ~= nil and not Sidebar.narrow()
 		end, function()
 			return B.pressable(Tip.add({
 				w = 26,
@@ -524,8 +576,9 @@ local function tabRow(id: number)
 		local t = tab()
 		return t ~= nil and t.active
 	end)
+	-- Compact, the active row's × waits for the pointer too, and its place goes to the title.
 	local closeShown = ui.computed(function()
-		return hovered:get() or active:get()
+		return hovered:get() or (active:get() and not Sidebar.narrow())
 	end)
 	local loading = ui.computed(function()
 		local t = tab()
@@ -696,9 +749,10 @@ local function tabRow(id: number)
 				return t and t.profile
 			end, 15)
 		end),
-		-- An agent's tab: the agent's name, and on hover "Take" (the tab becomes the user's, the agent stops using it).
+		-- An agent's tab: the agent's name (compact, only its orb on the icon), and on hover "Take" (the tab becomes the
+		-- user's, the agent stops using it).
 		ui.show(function()
-			return agentChat:get() ~= nil
+			return agentChat:get() ~= nil and (hovered:get() or not Sidebar.narrow())
 		end, function()
 			return ui.show(hovered, function()
 				return B.button { "Take", size = "sm", h = 22, px = 8, tone = "secondary", on_click = function()
@@ -730,36 +784,40 @@ local function tabRow(id: number)
 		end, function()
 			return ui.div { color = C.private, opacity = 0.8, Icons.icon("lock", 12) }
 		end),
-		ui.div {
-			relative = true,
-			w = S.icon_button,
-			h = S.icon_button,
-			shrink = 0,
-			ui.div {
-				absolute = true,
-				left = 0,
-				top = 0,
+		ui.show(function()
+			return not Sidebar.narrow() or closeShown:get() or sleeping:get()
+		end, function()
+			return ui.div {
+				relative = true,
 				w = S.icon_button,
 				h = S.icon_button,
-				items = "center",
-				justify = "center",
-				color = C.text_faint,
-				pointer_events = false,
-				opacity = ui.tween(moonShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
-				Icons.icon("moon", 13),
-			},
-			ui.div {
-				opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
-				B.icon {
-					icon = "close",
-					tooltip = "Close Tab",
-					keys = "⌘W",
-					on_click = function()
-						H.act("close_tab", id)
-					end,
+				shrink = 0,
+				ui.div {
+					absolute = true,
+					left = 0,
+					top = 0,
+					w = S.icon_button,
+					h = S.icon_button,
+					items = "center",
+					justify = "center",
+					color = C.text_faint,
+					pointer_events = false,
+					opacity = ui.tween(moonShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+					Icons.icon("moon", 13),
 				},
-			},
-		},
+				ui.div {
+					opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+					B.icon {
+						icon = "close",
+						tooltip = "Close Tab",
+						keys = "⌘W",
+						on_click = function()
+							H.act("close_tab", id)
+						end,
+					},
+				},
+			}
+		end),
 	})),
 	}))
 end
@@ -1024,6 +1082,12 @@ local function splitRow(): any
 	}
 end
 
+-- The pinned grid's columns: three, two when the sidebar is narrow.
+local GRID_GAP = 6
+local function gridColumns(): number
+	return if Sidebar.width() >= 190 then 3 else 2
+end
+
 -- A pinned tab in the grid: just its icon, lit while active.
 local function pinnedTile(id: number): any
 	local function tab(): Tab?
@@ -1041,7 +1105,8 @@ local function pinnedTile(id: number): any
 		press_scale = 1,
 		h = 44,
 		w = function()
-			return (Sidebar.width() - 20 - 12) / 3
+			local n = gridColumns()
+			return (Sidebar.width() - 20 - GRID_GAP * (n - 1)) / n
 		end,
 		justify = "center",
 		relative = true,
@@ -1146,18 +1211,18 @@ local function pinnedTile(id: number): any
 	})))
 end
 
--- Pinned tabs (in every space) as a grid of icons, three a row. A tab dragged over it (a tile, or a row of the list)
+-- Pinned tabs (in every space) as a grid of icons, three a row (two when narrow). A tab dragged over it (a tile, or a row of the list)
 -- takes the cell under the pointer, the other tiles making room as it moves; let go, it is pinned there. Dragged off
 -- the grid, the tiles go back. With none pinned it shows only during a drag, as a slot to drop on.
-local GRID_GAP = 6
 local function pinnedGrid(): any
 	local function cells(): number
 		return #Tabtools.pinned:get()
 	end
 	-- The cell at a point of the grid (0-based), as an index among the other tiles.
 	local function slot(x: number, y: number, tab: number): { tab: number, before: number }
-		local cellW = (Sidebar.width() - 20 + GRID_GAP) / 3
-		local col = math.clamp(math.floor(x / cellW), 0, 2)
+		local n = gridColumns()
+		local cellW = (Sidebar.width() - 20 + GRID_GAP) / n
+		local col = math.clamp(math.floor(x / cellW), 0, n - 1)
 		local row = math.max(math.floor(y / (44 + GRID_GAP)), 0)
 		local others = {}
 		for _, t in Tabtools.pinned:peek() do
@@ -1165,7 +1230,7 @@ local function pinnedGrid(): any
 				table.insert(others, t)
 			end
 		end
-		local at = math.min(row * 3 + col + 1, #others + 1)
+		local at = math.min(row * n + col + 1, #others + 1)
 		return { tab = tab, before = others[at] or 0 }
 	end
 	return ui.div {
@@ -1255,8 +1320,12 @@ local function newTabRow()
 			return items
 		end,
 		ui.div { w = S.icon, items = "center", Icons.icon("plus", 16) },
-		ui.text { "New Tab", grow = 1, text_size = T.type.body.size },
-		ui.text { "⌘T", color = C.text_faint, text_size = T.type.small.size },
+		ui.text { "New Tab", grow = 1, truncate = true, text_size = T.type.body.size },
+		ui.show(function()
+			return not Sidebar.narrow()
+		end, function()
+			return ui.text { "⌘T", color = C.text_faint, text_size = T.type.small.size }
+		end),
 	}
 end
 
@@ -1264,7 +1333,9 @@ end
 local function agentRow()
 	return ui.show(H.ai_enabled, function()
 		return B.pressable {
-			h = 42,
+			h = function()
+				return if Sidebar.narrow() then S.row else 42
+			end,
 			mx = 10,
 			mb = 4,
 			pl = 10,
@@ -1289,7 +1360,11 @@ local function agentRow()
 				truncate = true,
 				weight = 500,
 			},
-			ui.text { "⌘E", color = C.text_faint, text_size = T.type.small.size },
+			ui.show(function()
+				return not Sidebar.narrow()
+			end, function()
+				return ui.text { "⌘E", color = C.text_faint, text_size = T.type.small.size }
+			end),
 		}
 	end)
 end
@@ -1336,7 +1411,12 @@ local function profileSwitcher(): any
 			end, function()
 				return ui.text { name, max_w = 72, truncate = true, text_size = T.type.label.size, weight = 500 }
 			end),
-			Icons.icon("chevron_down", 11),
+			-- Compact, just the mark (the room goes to the space and ⋯).
+			ui.show(function()
+				return not Sidebar.narrow()
+			end, function()
+				return Icons.icon("chevron_down", 11)
+			end),
 		}, "Profile for new tabs")),
 		build = function()
 			local items = { Menu.header("NEW TABS OPEN IN") }
@@ -1364,6 +1444,34 @@ local function searchButton(): any
 	end }
 end
 
+-- The compact foot's ⋯: the archive and downloads, their popovers opening from it.
+local footMoreOpen = ui.state("sidebar_foot_more_open", false)
+Sidebar.footMoreOpen = footMoreOpen
+local function footMore(): any
+	local function later(open: any): () -> ()
+		return function()
+			ui.after(M.overlay_exit + 20, function()
+				open:set(true)
+			end)
+		end
+	end
+	return Tabtools.archive(Pages.downloads(Menu.menu {
+		open = footMoreOpen,
+		label = "More",
+		w = 200,
+		placement = { side = "top", align = "end", offset = 6 },
+		anchor = B.icon { icon = "dots", tooltip = "More", on_click = function()
+			footMoreOpen:set(not footMoreOpen:peek())
+		end },
+		build = function()
+			return ui.column {
+				Menu.item { label = "Archive", icon = "archive", on_click = later(Tabtools.archiveOpen) },
+				Menu.item { label = "Downloads", icon = "download", on_click = later(Pages.downloadsOpen) },
+			}
+		end,
+	}))
+end
+
 -- The foot's width left for the spaces: less its margins, the profile switcher (its name from 300), the gaps, the
 -- archive, search and downloads.
 local function spaceRoom(): number
@@ -1381,8 +1489,8 @@ function Sidebar.view(): any
 		ui.column { gap = 4, omnibox() },
 		ui.div { h = 4 },
 		pinnedGrid(),
-		Bookmarks.section(),
-		Tabtools.header(),
+		Bookmarks.section(Sidebar.width),
+		Tabtools.header(Sidebar.narrow),
 		newTabRow(),
 		ui.scroll {
 			grow = 1,
@@ -1408,7 +1516,13 @@ function Sidebar.view(): any
 			}),
 		},
 		agentRow(),
-		Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher(), spaceRoom),
+		-- Compact: the profile, the space and search, the rest in ⋯.
+		ui.show(Sidebar.narrow, function()
+			return ui.row { h = 40, mx = 6, mb = 6, gap = 2, items = "center", profileSwitcher(), Tabtools.spacePicker(),
+				ui.div { grow = 1 }, footMore(), searchButton() }
+		end, function()
+			return Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher(), spaceRoom)
+		end),
 	}
 end
 
@@ -1419,11 +1533,48 @@ local function hoverChanged()
 		Sidebar.peek:set(true)
 	elseif not sidebarHot then
 		ui.after(220, function()
-			if not edgeHot and not sidebarHot then
+			if not edgeHot and not sidebarHot and not dragging:peek() then
 				Sidebar.peek:set(false)
 			end
 		end)
 	end
+end
+
+-- A drag let go: the width eases to `to` on the release spring, then `done` runs.
+local function settle(to: number, done: () -> ())
+	if M.reduced or dragWidth:peek() == to then
+		dragWidth:set(to)
+		done()
+		return
+	end
+	ui.spring_to(dragWidth, to, { stiffness = M.spring.stiffness, damping = M.spring.damping, most = M.sidebar * 2, done = done })
+end
+
+-- Let go under the threshold: off the edge, then folded away as ⌘S does (the kept width stays for its return); let go
+-- over it: at least the minimum, kept, and docked if it was peeking.
+local function dropped(w: number)
+	if w < S.sidebar_collapse then
+		settle(0, function()
+			if H.sidebar:peek() then
+				H.act("toggle_sidebar")
+			end
+			Sidebar.peek:set(false)
+			-- Held off the edge until the fold's slide has taken over.
+			ui.after(M.sidebar, function()
+				dragging:set(false)
+			end)
+		end)
+		return
+	end
+	local keep = math.max(w, S.sidebar_min)
+	settle(keep, function()
+		H.sidebar_width:set(keep)
+		H.act("set_sidebar_width", keep)
+		if not H.sidebar:peek() then
+			Sidebar.toggle()
+		end
+		dragging:set(false)
+	end)
 end
 
 -- The sidebar in the window: a spacer whose width folds between the sidebar's and nothing (the page reflows with
@@ -1437,9 +1588,16 @@ function Sidebar.dock(): (any, any, any)
 	local shown = ui.computed(function()
 		return H.sidebar:get() or Sidebar.peek:get()
 	end)
-	-- While a drag resizes it the spacer follows at once; otherwise width changes (folding) ease.
+	-- While a drag resizes it the spacer follows the pointer at once (under the minimum too: the sidebar slides off
+	-- over it); otherwise width changes (folding) ease.
 	local spacer = ui.show(dragging, function()
-		return ui.div { w = Sidebar.width, shrink = 0, h_full = true }
+		return ui.div {
+			w = function()
+				return if H.sidebar:get() then math.max(dragWidth:get(), 0) else 0
+			end,
+			shrink = 0,
+			h_full = true,
+		}
 	end, function()
 		return ui.div {
 			w = function()
@@ -1466,45 +1624,51 @@ function Sidebar.dock(): (any, any, any)
 			end,
 		}
 	end)
-	local sidebar = ui.column {
+	-- Dragged under the minimum, it keeps that layout and slides off with the pointer; under the threshold it fades,
+	-- the hint that letting go folds it away.
+	local sidebar = ui.div {
 		absolute = true,
 		left = 0,
 		top = 0,
 		bottom = 0,
-		w = Sidebar.width,
 		z = 5,
-		hit = "target",
-		x = ui.tween(shown, { from = -S.sidebar_max - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
-		bg = C.window,
-		border_sides = { 0, 1, 0, 0 },
-		border_color = ui.tween(hidden, { from = C.clear, to = C.line, duration = M.base }),
-		shadow = function()
-			return if H.sidebar:get() then false else T.shadow.overlay
+		x = function()
+			return if dragging:get() then math.min(dragWidth:get() - S.sidebar_min, 0) else 0
 		end,
-		on_hover = function(inside: boolean)
-			sidebarHot = inside
-			hoverChanged()
-		end,
-		Sidebar.view(),
-		ui.show(H.sidebar, function()
-			return Resize {
-				value = dragWidth,
-				min = S.sidebar_min,
-				max = S.sidebar_max,
-				default = S.sidebar,
-				side = "right",
-				label = "Sidebar width",
-				on_start = function()
-					dragWidth:set(H.sidebar_width:peek())
-					dragging:set(true)
-				end,
-				on_end = function(w: number)
-					H.sidebar_width:set(w)
-					H.act("set_sidebar_width", w)
-					dragging:set(false)
-				end,
-			}
-		end),
+		opacity = ui.tween(collapsing, { from = 1, to = 0.4, duration = M.base, ease = M.ease.out }),
+		ui.column {
+			h_full = true,
+			w = Sidebar.width,
+			hit = "target",
+			x = ui.tween(shown, { from = -S.sidebar_max - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
+			bg = C.window,
+			border_sides = { 0, 1, 0, 0 },
+			border_color = ui.tween(hidden, { from = C.clear, to = C.line, duration = M.base }),
+			shadow = function()
+				return if H.sidebar:get() then false else T.shadow.overlay
+			end,
+			on_hover = function(inside: boolean)
+				sidebarHot = inside
+				hoverChanged()
+			end,
+			Sidebar.view(),
+			-- Peeking too: dragged out from there, it docks.
+			ui.show(shown, function()
+				return Resize {
+					value = dragWidth,
+					min = 0,
+					max = S.sidebar_max,
+					default = S.sidebar,
+					side = "right",
+					label = "Sidebar width",
+					on_start = function()
+						dragWidth:set(H.sidebar_width:peek())
+						dragging:set(true)
+					end,
+					on_end = dropped,
+				}
+			end),
+		},
 	}
 	return spacer, edge, sidebar
 end

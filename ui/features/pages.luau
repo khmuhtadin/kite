@@ -587,7 +587,8 @@ end
 
 local downloadsOpen = ui.state("downloads_open", false)
 Pages.downloadsOpen = downloadsOpen
-function Pages.downloads(): any
+-- The downloads button and its popover; `anchor` in the button's place (the sidebar foot's ⋯ when it's narrow).
+function Pages.downloads(anchor: any?): any
 	return Popover {
 		items = "stretch",
 		open = downloadsOpen,
@@ -596,7 +597,7 @@ function Pages.downloads(): any
 		p = 0,
 		gap = 0,
 		placement = { side = "top", align = "end", offset = 6 },
-		anchor = B.pressable(Tip.add({
+		anchor = anchor or B.pressable(Tip.add({
 			w = S.icon_button,
 			h = S.icon_button,
 			justify = "center",

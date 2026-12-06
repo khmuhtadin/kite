@@ -796,7 +796,7 @@ end
 
 
 -- ── Sidebar: width, badges, bookmarks, space profiles, extensions, page tools (fx/sidebar) ─────────────────────
--- `kite.sidebar_width`: number, the sidebar's width in points (240..480, default 264), kept across launches.
+-- `kite.sidebar_width`: number, the sidebar's width in points (160..480, default 264), kept across launches.
 -- `kite.tabs[]` also has `badge: string?`: the unread count a page puts in its title ("(12) Inbox" → "12"; over
 --   99 → "99+").
 -- `kite.bookmarks`: { Bookmark } by folder, then position. Folder "Bookmarks Bar" (or "") is the top level;

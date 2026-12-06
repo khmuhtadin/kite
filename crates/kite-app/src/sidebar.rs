@@ -11,7 +11,7 @@ use std::{
 };
 use zgx_script::{ScriptHost, Value};
 
-pub const MIN_WIDTH: f64 = 240.0;
+pub const MIN_WIDTH: f64 = 160.0;
 pub const MAX_WIDTH: f64 = 480.0;
 pub const DEFAULT_WIDTH: f64 = 264.0;
 /// Where new bookmarks go; it shows as the top level (Chrome's imports put everything under it too).
@@ -41,7 +41,7 @@ thread_local! {
 
 // --- Width ---
 
-/// A width the sidebar can take: 240..480 points, whole; anything else is the default.
+/// A width the sidebar can take: 160..480 points, whole; anything else is the default.
 pub fn clamp_width(w: f64) -> f64 {
     if w.is_finite() { w.clamp(MIN_WIDTH, MAX_WIDTH).round() } else { DEFAULT_WIDTH }
 }
@@ -440,7 +440,8 @@ mod tests {
     #[test]
     fn width_is_clamped_and_kept() {
         assert_eq!(clamp_width(100.0), MIN_WIDTH);
-        assert_eq!(clamp_width(200.0), 240.0, "too narrow for the strip and the foot");
+        assert_eq!(clamp_width(120.0), 160.0, "narrower collapses it instead (ui/features/sidebar.luau)");
+        assert_eq!(clamp_width(200.0), 200.0);
         assert_eq!(clamp_width(900.0), MAX_WIDTH);
         assert_eq!(clamp_width(301.4), 301.0);
         assert_eq!(clamp_width(f64::NAN), DEFAULT_WIDTH);

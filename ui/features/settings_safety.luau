@@ -110,51 +110,8 @@ local function rememberedRow(r: { category: string, subject: string, allow: bool
 	}
 end
 
-local KINDS = { camera = "Camera", microphone = "Microphone", screen = "Screen", location = "Location", notifications = "Notifications", clipboard = "Clipboard" }
-
--- The saved answers, one row a site: what it may use and what it may not.
-local function sites(): any
-	return ui.computed(function()
-		local list: { any } = {}
-		local bySite: { [string]: any } = {}
-		for _, p in H.site_permissions:get() do
-			local s = bySite[p.site]
-			if not s then
-				s = { site = p.site, allowed = {}, blocked = {} }
-				bySite[p.site] = s
-				table.insert(list, s)
-			end
-			table.insert(if p.allow then s.allowed else s.blocked, KINDS[p.kind] or p.kind)
-		end
-		table.sort(list, function(a: any, b: any)
-			return a.site < b.site
-		end)
-		return list
-	end)
-end
-
-local function siteRow(s: any): any
-	local parts = {}
-	if #s.allowed > 0 then
-		table.insert(parts, table.concat(s.allowed, ", ") .. " allowed")
-	end
-	if #s.blocked > 0 then
-		table.insert(parts, table.concat(s.blocked, ", ") .. " blocked")
-	end
-	return K.row {
-		lead = K.iconTile("globe"),
-		title = s.site,
-		note = table.concat(parts, "  ·  "),
-		control = K.action { label = "Reset", tone = "ghost", on_click = function()
-			H.act("reset_site_permission", { site = s.site })
-			Toast.show(s.site .. " asks again")
-		end },
-	}
-end
-
 function S.permissions(): any
 	local full = ui.computed(isFull)
-	local siteList = sites()
 	return K.page(
 		"Permissions",
 		"What agents may do on their own. \"First time\" asks once per site, command or file and remembers your yes. Secrets like ~/.ssh always ask.",
@@ -212,19 +169,6 @@ function S.permissions(): any
 				end)
 			end, function()
 				return K.emptyNote("None yet", "Allow for this project on a card, or a yes in a \"First time\" category, adds an answer here.")
-			end),
-		},
-		K.section {
-			title = "Site permissions",
-			action = K.hint("Camera, microphone, location and the like"),
-			ui.show(function()
-				return #siteList:get() > 0
-			end, function()
-				return K.listCard(siteList, siteRow, function(s: any)
-					return s.site .. #s.allowed .. #s.blocked
-				end)
-			end, function()
-				return K.emptyNote("No sites yet", "When a site asks for the camera, microphone or location, your answer is kept here.")
 			end),
 		}
 	)

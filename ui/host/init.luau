@@ -106,6 +106,8 @@ H.assistant = ui.shared("kite.assistant", {
 	default_agent = "", default_folder = "", languages = {},
 } :: contract.Assistant)
 H.capabilities = ui.shared("kite.capabilities", { browser = true, web = true, subagents = true, outside_files = true } :: contract.Capabilities)
+H.privacy = ui.shared("kite.privacy", { block_ads = true, gpc = false, private_erase = true, offer_save_logins = true })
+H.version = ui.shared("kite.version", "")
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?

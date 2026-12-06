@@ -487,6 +487,20 @@ function P.page(): any
 					end,
 				},
 			},
+			K.row {
+				lead = K.iconTile("key"),
+				title = "Offer to save logins",
+				note = "After you sign in on a site, Kite asks whether to save the login",
+				control = Toggle {
+					label = "Offer to save logins",
+					on = function()
+						return H.privacy:get().offer_save_logins == true
+					end,
+					on_change = function(v: boolean)
+						H.act("set_privacy", { offer_save_logins = v })
+					end,
+				},
+			},
 		}),
 		K.label(
 			"Saved logins",

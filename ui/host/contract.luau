@@ -1063,4 +1063,18 @@ for _, name in { "set_tab_sleep", "sleep_other_tabs", "close_duplicate_tabs" } d
 	table.insert(M.actions, name)
 end
 
+-- ── Privacy and About (settings-c) ──────────────────────────────────────────────────────────────────────────────────
+-- `kite.privacy`: { block_ads: boolean (default true; off: no site is filtered, `kite.adblock.off` aside),
+--   gpc: boolean (default false; every request says `Sec-GPC: 1`), private_erase: boolean (default true; the private
+--   session's cookies and cache go once the last private tab closes, else they last until Kite quits),
+--   offer_save_logins: boolean (default true; `kite.save_login` offers) } kept in prefs.json.
+-- `kite.version`: string, Kite's version (Cargo's).
+-- Actions:
+--   set_privacy          arg: { block_ads: boolean?, gpc: boolean?, private_erase: boolean?, offer_save_logins: boolean? }
+--   clear_browsing_data  arg: { history: boolean?, cookies: boolean?, cache: boolean? } every profile's (private tabs
+--                        keep theirs); ends with a `kite.notice`
+for _, name in { "set_privacy", "clear_browsing_data" } do
+	table.insert(M.actions, name)
+end
+
 return M

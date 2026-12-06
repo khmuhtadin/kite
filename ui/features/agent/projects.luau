@@ -1,14 +1,11 @@
 --!strict
 -- Projects: a folder, instructions and a board that go before every prompt of its chats.
---   Projects.picker()  the header's chip: the chat's project; open one, start one, move this chat
 --   Projects.view()    a project's page in the panel: instructions, the board (what agents posted), its chats
 --   Projects.dialog()  "New project": a name and a folder
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Orb = require("../../kit/orb")
-local Menu = require("../../kit/menu")
-local Tip = require("../../kit/tooltip")
 local Field = require("../../kit/field")
 local Dialog = require("../../kit/dialog")
 local Toast = require("../../kit/toast")
@@ -22,24 +19,6 @@ local Projects = {}
 Projects.page = ui.state("project_page", 0)
 Projects.creating = ui.state("new_project_open", false)
 
--- The project the open chat is in, else the open project.
-local function current(): any?
-	local chat = H.chat:get() :: any
-	if chat and chat.project then
-		return H.project(chat.project)
-	end
-	for _, p in H.projects:get() do
-		if p.open then
-			return p
-		end
-	end
-	return nil
-end
-
-local function basename(path: string): string
-	return string.match(path, "([^/]+)/*$") or path
-end
-
 local function ago(t: number): string
 	local d = os.time() - t
 	if d < 3600 then
@@ -48,87 +27,6 @@ local function ago(t: number): string
 		return math.floor(d / 3600) .. "h"
 	end
 	return math.floor(d / 86400) .. "d"
-end
-
-function Projects.picker(): any
-	local open = ui.state("project_picker_open", false)
-	return Menu.menu {
-		open = open,
-		label = "Project",
-		w = 280,
-		anchor = B.pressable(Tip.add({
-			h = 26,
-			pl = 7,
-			pr = 6,
-			gap = 5,
-			min_w = 0,
-			shrink = 1,
-			rounded = T.radius.sm,
-			color = C.text_muted,
-			hover = { bg = C.raised, color = C.text_secondary },
-			role = "button",
-			on_click = function()
-				open:set(not open:peek())
-			end,
-			Icons.icon("layers", 13),
-			ui.text {
-				function()
-					local p = current()
-					return if p then p.name else "No project"
-				end,
-				text_size = T.type.small.size,
-				truncate = true,
-				min_w = 0,
-				max_w = 120,
-			},
-			Icons.icon("chevron_down", 12),
-		}, "Project")),
-		build = function()
-			local chat = H.chat:peek() :: any
-			local here = current()
-			local items = { Menu.header("PROJECTS") }
-			for _, p in H.projects:peek() do
-				table.insert(items, Menu.item {
-					label = p.name,
-					icon = "layers",
-					detail = #p.chats .. (if #p.chats == 1 then " chat" else " chats"),
-					checked = here ~= nil and here.id == p.id,
-					on_click = function()
-						H.act("open_project", p.id)
-						Projects.page:set(p.id)
-					end,
-				})
-			end
-			table.insert(items, Menu.item {
-				label = "No project",
-				checked = here == nil,
-				on_click = function()
-					H.act("open_project", nil)
-				end,
-			})
-			table.insert(items, Menu.item { label = "New project…", icon = "plus", on_click = function()
-				Projects.creating:set(true)
-			end })
-			if chat then
-				table.insert(items, Menu.separator())
-				table.insert(items, Menu.header("MOVE THIS CHAT"))
-				for _, p in H.projects:peek() do
-					if p.id ~= chat.project then
-						table.insert(items, Menu.item { label = "To " .. p.name, icon = "arrow_up", on_click = function()
-							H.act("move_chat_to_project", { chat = chat.id, project = p.id })
-							Toast.show("Moved to " .. p.name)
-						end })
-					end
-				end
-				if chat.project then
-					table.insert(items, Menu.item { label = "Out of the project", icon = "close", on_click = function()
-						H.act("move_chat_to_project", { chat = chat.id, project = nil })
-					end })
-				end
-			end
-			return ui.column(items)
-		end,
-	}
 end
 
 -- ── The project page ────────────────────────────────────────────────────────────────────────────────────────────

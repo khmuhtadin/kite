@@ -10,11 +10,14 @@ local Approval = require("@self/approval")
 local Composer = require("@self/composer")
 local History = require("@self/history")
 local Loadouts = require("@self/loadouts")
-local Subagents = require("@self/subagents")
 local Origin = require("@self/origin")
 local Timeline = require("@self/timeline")
 local Projects = require("@self/projects")
 local Page = require("@self/pagecard")
+local Question = require("@self/question")
+local Control = require("@self/control")
+local Strip = require("@self/strip")
+local ProjectMenu = require("@self/projectmenu")
 local Settings = require("./settings")
 local Computer = require("./computer")
 
@@ -25,6 +28,7 @@ Panel.width = ui.persist("panel_width", S.panel)
 Header.openSettings = Settings.show
 Composer.openSettings = Settings.show
 Loadouts.openSettings = Settings.show
+ProjectMenu.openSettings = Settings.show
 
 function Panel.commands()
 	ui.command { id = "toggle_panel", title = "Toggle Agent Panel", menu = "View", key = "cmd+e", reserved = true, run = function()
@@ -64,13 +68,16 @@ function Panel.content(): any
 			return ui.column {
 				grow = 1,
 				min_h = 0,
+				on_key = Control.key,
 				Origin.view(),
-				Subagents.view(),
+				Strip.top(),
 				Timeline.view(),
 				ui.column { grow = 1, min_h = 0, relative = true, Messages.view(), History.rail() },
 				Page.summary(),
 				Computer.panel(),
+				Question.view(),
 				Approval.view(),
+				Control.pill(),
 				Composer.view(),
 			}
 		end),

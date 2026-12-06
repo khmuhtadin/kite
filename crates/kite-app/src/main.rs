@@ -54,6 +54,7 @@ mod private;
 mod profiles;
 mod projects;
 mod providers;
+mod questions;
 mod rich;
 mod safety;
 mod selection;

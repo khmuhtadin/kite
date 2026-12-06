@@ -956,4 +956,34 @@ for _, name in { "scan_import_sources", "import_profiles", "cancel_import" } do
 	table.insert(M.actions, name)
 end
 
+-- ── The agent at work (fx/working) ──────────────────────────────────────────────────────────────────────────────
+-- `kite.chat` also has:
+--   run      { started_at: number, ended_at: number?, activity: string }? the current (or last) turn: unix ms, and
+--            its last step as one line ("open https://google.com", "" before the first). nil before a turn ran since
+--            the chat was loaded.
+--   question { id: string, questions: { Question } }? the agent's `ask_user` call waits on these (status "waiting");
+--            answer with answer_question. kite-mcp's `ask_user` tool (every agent has it) blocks until then and
+--            returns "Q: … / A: …" lines; a skipped one reads "(skipped)".
+--   temporary        boolean  "Temporary chat": in no chat list, not remembered, deleted once another chat opens
+--                             (or Kite quits)
+--   personalization  boolean  false: its agents start without the assistant's and memory's preamble (from the next
+--                             agent process on; until Kite quits)
+-- Message gains `kind: string?` on tool messages: "read" | "search" | "browse" | "code" | "edit" | "question"
+--   (`ask_user`: the step list's "Asked you") | "subagents" | "other".
+-- `kite.running[]` also has `question: boolean` (it waits on a question; `pending_approval` is true then too).
+-- `kite.chats[]` also has `archived: boolean`.
+-- Control (derived in the UI, features/agent/control.luau): the tabs the open chat's agent and its subagents drive
+--   are the `kite.activity` entries of those chats whose status is "working" or "waiting", unless the chat is
+--   `taken_over`. The panel's control pill, the page's control bar and the pages' glow show from it.
+export type Question = { question: string, options: { string }, allow_text: boolean }
+-- Actions:
+--   answer_question           arg: { id: string, answers: { string | false } } one per question, in order (false or
+--                             "" skips it)
+--   set_chat_temporary        arg: boolean (the open chat; none open: a new one)
+--   set_chat_personalization  arg: boolean (the open chat; none open: a new one)
+--   archive_chat              arg: { chat: number, archived: boolean? } (archived defaults to true)
+for _, name in { "answer_question", "set_chat_temporary", "set_chat_personalization", "archive_chat" } do
+	table.insert(M.actions, name)
+end
+
 return M

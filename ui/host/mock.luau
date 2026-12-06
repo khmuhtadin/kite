@@ -2302,5 +2302,6 @@ return function(H: any): { [string]: any }
 	require("./mock_sidebar")(H, mock)
 	require("./mock_platform")(H, mock)
 	require("./mock_import")(H, mock)
+	require("./mock_working")(H, mock)
 	return mock
 end

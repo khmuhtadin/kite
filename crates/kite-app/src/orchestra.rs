@@ -344,6 +344,10 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             let id = s.create_chat(&title, &agent, &cwd.to_string_lossy())?;
             s.set_chat_parent(id, caller)?;
             s.set_chat_project(id, parent.project_id)?;
+            // A temporary chat's subagents are not remembered either (they go with it).
+            if parent.temporary {
+                s.set_memory_chat_skipped(id, true)?;
+            }
             Ok(id)
         })
         .context("cannot save the subagent's chat")?;

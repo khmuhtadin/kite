@@ -402,6 +402,7 @@ impl Tabs {
                     "screenshot": t.shot_shown.then(|| format!("host:shot{}", t.id)),
                     "agent_chat": agent_chat,
                     "agent_done": agent_done,
+                    "agent_group": crate::orchestra::tab_group(t.id),
                     "space": place.map(|p| p.space),
                     "pinned": place.is_some_and(|p| p.pinned),
                     "folder": place.and_then(|p| p.folder),
@@ -672,6 +673,20 @@ impl Tabs {
         }
     }
 
+    /// Agent tabs whose group finished go to sleep, and those nobody looked at close later (orchestra::release).
+    /// `busy`: chats working now; `taken`: tabs the user took over.
+    pub fn release_agent_tabs(&mut self, busy: &[i64], taken: &[TabId]) {
+        let mut keep = taken.to_vec();
+        keep.extend(self.tabs.iter().map(|t| t.id).filter(|&id| self.shown(id)));
+        let (sleep, close) = crate::orchestra::release(busy, &keep, now());
+        for id in sleep {
+            self.sleep(id);
+        }
+        for id in close {
+            self.close(id);
+        }
+    }
+
     fn put_to_sleep(&mut self, id: TabId) {
         if self.shown(id) {
             return;
@@ -759,6 +774,7 @@ impl Tabs {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else { return };
         let tab = self.tabs.remove(index);
         self.model.remove(id);
+        crate::orchestra::forget_tab(id);
         crate::cdp::forget(id);
         crate::profiles::forget_tab(id);
         if let Some(live) = &tab.live {
@@ -1455,9 +1471,12 @@ fn sleep_after() -> Duration {
 /// Checks for idle tabs once a minute, from now on.
 pub fn start_sleep_timer() {
     crate::engine::run_after(Duration::from_secs(60), || {
+        let busy = crate::agent_runner::busy_chats();
+        let taken = crate::agent_runner::taken_over_tabs();
         with(|t| {
             t.sleep_idle();
             t.archive_idle();
+            t.release_agent_tabs(&busy, &taken);
         });
         start_sleep_timer();
     });

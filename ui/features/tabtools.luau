@@ -16,6 +16,7 @@ local Popover = require("../kit/popover")
 local Tip = require("../kit/tooltip")
 local Sh = require("../kit/shaders")
 local H = require("../host")
+local AgentGroups = require("./agentgroups")
 
 local C, S, M = T.color, T.size, T.motion
 local Tabtools = {}
@@ -271,6 +272,7 @@ function Tabtools.header(narrow: () -> boolean): any
 			return type(p) == "table" and p.tab ~= nil
 		end,
 		on_drag_over = function()
+			Tabtools.leaveList()
 			over:set(true)
 		end,
 		on_drag_leave = function()
@@ -541,23 +543,113 @@ local function inGrid(id: number): boolean
 	return t ~= nil and t.pinned and t.folder == nil
 end
 
+-- An agent's tab that goes in its chat's group row (tracked): the group (the top chat of the agent's tree), else nil.
+-- Tabs the user moved into a folder or pinned are left where they are.
+function Tabtools.agentGroup(id: number): number?
+	local t = H.tab(id) :: any
+	if t and t.agent_group and t.folder == nil and not t.pinned then
+		return t.agent_group
+	end
+	return nil
+end
+
+-- Agent groups opened (group id as text → true); folded by default, so an agent's tabs don't fill the list.
+Tabtools.agentOpen = ui.state("agent_groups_open", {} :: { [string]: boolean })
+
+-- How far a tab row sits in: its folders, and in an agent group one more (a subagent's tab two).
+function Tabtools.indent(id: number): number
+	local t = H.tab(id) :: any
+	if not t then
+		return 0
+	end
+	local g = Tabtools.agentGroup(id)
+	if g then
+		return if t.agent_chat ~= g then 2 else 1
+	end
+	return Tabtools.depth(t.folder)
+end
+
+-- The tabs of agent group `g` in the list (tracked): the chat's own first, then its subagents'.
+function Tabtools.agentTabs(g: number): { number }
+	local own, sub = {}, {}
+	for _, key in H.rows:get() do
+		if type(key) == "number" and Tabtools.agentGroup(key) == g then
+			table.insert(if (H.tab(key) :: any).agent_chat == g then own else sub, key)
+		end
+	end
+	for _, id in sub do
+		table.insert(own, id)
+	end
+	return own
+end
+
+-- Where a tab dragged over the list would land: just before `key`'s row, or after it. The rows make room for it as
+-- it moves (Tabtools.rows puts it there); nil: where it is.
+Tabtools.listPreview = ui.state("list_preview", nil :: { tab: number, key: number, after: boolean }?)
+
 -- The rows under the pinned grid (tracked): the split first, then the pinned area's folders (with their tabs), then
--- the current space. A number is a tab id; "f<id>" is a folder's header; "split" is the split's one row. Pinned tabs
--- outside folders are the grid's.
+-- the current space. A number is a tab id; "f<id>" is a folder's header; "a<chat>" an agent group's row (its tabs
+-- follow while it is open, else only the active one); "split" is the split's one row. Pinned tabs outside folders
+-- are the grid's.
 Tabtools.rows = ui.computed(function(): { any }
 	local split = Tabtools.splitTabs:get()
-	local list = {}
+	local base = {}
 	for _, key in H.rows:get() do
-		if type(key) == "number" and (table.find(split, key) or inGrid(key)) then
-			continue
+		if not (type(key) == "number" and (table.find(split, key) or inGrid(key))) then
+			table.insert(base, key)
 		end
-		table.insert(list, key)
 	end
+	local open = Tabtools.agentOpen:get()
+	local list = AgentGroups(base, H.tab :: any, open)
 	if #split > 0 then
 		table.insert(list, 1, "split")
 	end
+	local preview = Tabtools.listPreview:get()
+	if preview then
+		local from = table.find(list, preview.tab)
+		if from then
+			table.remove(list, from)
+		end
+		local at = table.find(list, preview.key)
+		if at then
+			table.insert(list, if preview.after then at + 1 else at, preview.tab)
+		elseif from then
+			table.insert(list, from, preview.tab)
+		end
+	end
 	return list
 end)
+
+-- A tab dragged over tab row `key`: it takes that row's place, the rows between sliding over (after it when it
+-- comes from above, before it from below, so the row under the pointer is always the dragged one's).
+function Tabtools.dragOverRow(src: number, key: number)
+	if src == key then
+		return
+	end
+	local list = Tabtools.rows:peek()
+	local from, to = table.find(list, src), table.find(list, key)
+	local after = from ~= nil and to ~= nil and from < to
+	local cur = Tabtools.listPreview:peek()
+	if not cur or cur.tab ~= src or cur.key ~= key or cur.after ~= after then
+		Tabtools.listPreview:set({ tab = src, key = key, after = after })
+	end
+end
+
+-- The drag left the list for another target (a folder, the grid, Bookmarks, the page): the rows go back.
+function Tabtools.leaveList()
+	if Tabtools.listPreview:peek() ~= nil then
+		Tabtools.listPreview:set(nil)
+	end
+end
+
+-- Let go over the list: the tab goes where the rows showed it.
+function Tabtools.dropInList(src: number)
+	local at = Tabtools.listPreview:peek()
+	Tabtools.listPreview:set(nil)
+	if at and at.tab == src then
+		H.act("move_tab", if at.after then { tab = src, after = at.key } else { tab = src, before = at.key })
+	end
+end
 
 -- The split row's context menu; `id` the cell's tab, nil for the row itself.
 function Tabtools.splitMenu(id: number?): { any }
@@ -674,7 +766,7 @@ function Tabtools.folderRow(id: number): any
 		pr = 10,
 		B.pressable {
 		press_scale = 1,
-		h = S.row - 6,
+		h = S.row,
 		grow = 1,
 		min_w = 0,
 		pl = 9,
@@ -714,6 +806,7 @@ function Tabtools.folderRow(id: number): any
 			return type(p) == "table" and p.tab ~= nil
 		end,
 		on_drag_over = function()
+			Tabtools.leaveList()
 			Tabtools.dropFolder:set(id)
 		end,
 		on_drag_leave = function()
@@ -1369,6 +1462,7 @@ local function splitDrop(): any
 				return type(p) == "table" and p.tab ~= nil
 			end,
 			on_drag_over = function(_p: any, e: any)
+				Tabtools.leaveList()
 				local s = if e.local_x < e.w / 2 then "left" else "right"
 				if side:peek() ~= s then
 					side:set(s)

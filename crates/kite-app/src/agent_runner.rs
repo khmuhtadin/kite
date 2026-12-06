@@ -169,6 +169,7 @@ pub const ACTIONS: &[&str] = &[
     "stop_agent",
     "cancel_subagent",
     "take_tab",
+    "close_agent_tabs",
     "answer_approval",
     "pick_folder",
     "save_provider",
@@ -309,6 +310,12 @@ pub fn invoke(name: &str, arg: &Value) {
         "take_tab" => {
             if let Some(tab) = arg["tab"].as_u64() {
                 orchestra::take_tab(tab);
+            }
+        }
+        "close_agent_tabs" => {
+            if let Some(chat) = arg["chat"].as_i64() {
+                let ids = orchestra::group_tabs(chat);
+                tabs::with(|t| ids.into_iter().for_each(|id| t.close(id)));
             }
         }
         "cancel_subagent" => {
@@ -1450,6 +1457,18 @@ fn run(c: &Chat) -> Json {
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Chats whose agent works now, subagents included.
+pub fn busy_chats() -> Vec<i64> {
+    let mut ids = SESSIONS.running();
+    ids.extend(orchestra::working());
+    ids
+}
+
+/// The tabs the user took over from an agent (`take_over`) and has not handed back.
+pub fn taken_over_tabs() -> Vec<u64> {
+    with(|st| st.chats.values().filter(|c| c.taken_over).filter_map(|c| c.agent_tab).collect()).unwrap_or_default()
 }
 
 /// `kite.running`: chats whose agent works or waits for an approval, subagents included.

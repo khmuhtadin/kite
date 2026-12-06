@@ -105,6 +105,12 @@ local PATHS = {
 	expand = svg('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
 	arrow_down = svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>'),
 	at = svg('<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9"/>'),
+	question = svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4M12 17h.01"/>'),
+	return_arrow = svg('<path d="M6 5v6a3 3 0 0 0 3 3h10M15 10l4 4-4 4"/>'),
+	laptop = svg('<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/>'),
+	chat = svg('<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 1 1 20 12z"/>'),
+	person = svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>'),
+	temp = svg('<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 0 1 12 4" stroke-dasharray="3 3"/><path d="M15 4.6a8 8 0 0 1 4.4 4.4"/>'),
 }
 
 local M = {}

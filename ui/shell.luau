@@ -18,6 +18,7 @@ local Newtab = require("./features/newtab")
 local Palette = require("./features/palette")
 local Full = require("./features/agent_full")
 local Icons = require("./kit/icons")
+local Control = require("./features/agent/control")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -288,11 +289,14 @@ function Shell.page(): any
 		border = 1,
 		border_color = function()
 			local t = H.active()
-			return if t and Pages.private(t.id) then C.private_line else C.line_subtle
+			return if t and Pages.private(t.id) then C.private_line elseif Control.lit() then C.accent_line else C.line_subtle
 		end,
-		shadow = T.shadow.card,
+		shadow = function()
+			return if Control.lit() then Control.glow() else T.shadow.card
+		end,
 		progressBar(),
 		pageRow(),
+		Control.pageBar(),
 		Newtab.view(),
 		Activity.overlay(),
 		Tabtools.overlay(),

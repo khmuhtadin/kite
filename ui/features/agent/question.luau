@@ -1,0 +1,202 @@
+--!strict
+-- The agent's question (`kite.chat.question`, its `ask_user` call waits on it), docked above the composer: "Question
+-- · 1/2 ‹ ›  Skip", the question, its options numbered (a click or the key 1–9 answers), and "Or type a different
+-- answer…". Several questions go one at a time; the last answer sends them all.
+local T = require("../../kit/tokens")
+local B = require("../../kit/button")
+local Icons = require("../../kit/icons")
+local Orb = require("../../kit/orb")
+local H = require("../../host")
+
+local C, M = T.color, T.motion
+local Question = {}
+
+
+local function current(): any?
+	local chat = H.chat:get() :: any
+	return chat and chat.question
+end
+
+-- Answer the shown question (`a` false: skip it): on to the next, or send them all after the last.
+-- `st`: the card's own { page, answers, typed } states.
+local function choose(st: any, q: any, a: string | boolean)
+	local i = st.page:peek()
+	local all = table.clone(st.answers:peek())
+	all[i] = a
+	st.answers:set(all)
+	st.typed:set("")
+	if i < #q.questions then
+		st.page:set(i + 1)
+		return
+	end
+	local list = {}
+	for n = 1, #q.questions do
+		table.insert(list, all[n] or false)
+	end
+	H.act("answer_question", { id = q.id, answers = list })
+end
+
+local function option(st: any, q: any, n: number, text: string): any
+	return B.pressable {
+		press_scale = 1,
+		w_full = true,
+		min_h = 30,
+		px = 6,
+		py = 4,
+		gap = 10,
+		items = "center",
+		rounded = T.radius.sm,
+		role = "button",
+		label = text,
+		focusable = true,
+		hover = { bg = C.raised },
+		focus = { bg = C.raised },
+		on_click = function()
+			choose(st, q, text)
+		end,
+		ui.text {
+			tostring(n),
+			w = 18,
+			h = 18,
+			shrink = 0,
+			rounded = T.radius.xs,
+			border = 1,
+			border_color = C.line,
+			align = "center",
+			line_height = 17,
+			tabular = true,
+			text_size = 10.5,
+			color = C.text_muted,
+		},
+		ui.text { text, grow = 1, basis = 0, min_w = 0, wrap = true, text_size = T.type.label.size, color = C.text },
+	}
+end
+
+local function pager(st: any, q: any): any
+	local n = #q.questions
+	local function step(by: number)
+		st.page:set(math.clamp(st.page:peek() + by, 1, n))
+	end
+	return ui.row {
+		gap = 2,
+		items = "center",
+		color = C.text_muted,
+		B.pressable { press_scale = 1, w = 18, h = 18, rounded = T.radius.xs, justify = "center", items = "center", hover = { bg = C.raised },
+			role = "button", label = "Previous question", on_click = function()
+				step(-1)
+			end, Icons.icon("back", 11) },
+		ui.text { function()
+			return st.page:get() .. "/" .. n
+		end, tabular = true, text_size = T.type.small.size },
+		B.pressable { press_scale = 1, w = 18, h = 18, rounded = T.radius.xs, justify = "center", items = "center", hover = { bg = C.raised },
+			role = "button", label = "Next question", on_click = function()
+				step(1)
+			end, Icons.icon("forward", 11) },
+	}
+end
+
+local function card(): any
+	local q = current() :: any
+	-- The question shown (1-based) and the answers so far (index -> text, or false: skipped): this card's own.
+	local st = { page = ui.use_state(1), answers = ui.use_state({} :: { [number]: string | boolean }), typed = ui.use_state("") }
+	local ref = ui.ref()
+	return ui.column {
+		ref = ref,
+		mx = 12,
+		mb = 8,
+		px = 12,
+		pt = 10,
+		pb = 10,
+		gap = 8,
+		rounded = T.radius.xl,
+		bg = C.card,
+		border = 1,
+		border_color = C.line,
+		shadow = T.shadow.card,
+		role = "dialog",
+		label = "Question",
+		focusable = true,
+		focus = { outline = 0 },
+		on_mount = function(el: any)
+			el:focus()
+			if not M.reduced then
+				anime.animate(ref, { opacity = { 0, 1 }, y = { 8, 0 }, duration = M.medium, ease = M.ease.enter })
+			end
+		end,
+		on_key = function(e: any)
+			if e.editing then
+				return false
+			end
+			local n = tonumber(e.key)
+			local opts = q.questions[st.page:peek()].options or {}
+			if n and opts[n] then
+				choose(st, q, opts[n])
+				return true
+			end
+			return false
+		end,
+		ui.row {
+			gap = 8,
+			items = "center",
+			Orb { status = "question", size = 14 },
+			ui.text { "Question", text_size = T.type.small.size, weight = 600, color = C.question },
+			ui.div { grow = 1 },
+			if #q.questions > 1 then pager(st, q) else nil,
+			B.button { "Skip", size = "sm", tone = "ghost", on_click = function()
+				choose(st, q, false)
+			end },
+		},
+		ui.switch(function()
+			return tostring(st.page:get())
+		end, {}, function()
+			local item = q.questions[st.page:peek()]
+			local opts = {}
+			for n, o in item.options or {} do
+				table.insert(opts, option(st, q, n, o))
+			end
+			return ui.column {
+				gap = 8,
+				ui.text { item.question, wrap = true, text_size = T.type.body.size, line_height = 20, color = C.text, selectable = true },
+				if #opts > 0 then ui.column { gap = 1, mx = -6, table.unpack(opts) } else nil,
+				if item.allow_text ~= false
+					then ui.input {
+						label = "Your answer",
+						value = st.typed,
+						placeholder = if #opts > 0 then "Or type a different answer…" else "Type your answer…",
+						placeholder_color = C.text_faint,
+						w_full = true,
+						h = 34,
+						px = 10,
+						rounded = T.radius.md,
+						bg = C.field,
+						border = 1,
+						border_color = C.line_subtle,
+						focus = { border_color = C.accent_line },
+						color = C.text,
+						caret_color = C.accent,
+						on_key = function(e: any)
+							if e.key == "Enter" and not string.match(st.typed:peek(), "^%s*$") then
+								choose(st, q, st.typed:peek())
+								return true
+							end
+							return false
+						end,
+					}
+					else nil,
+			}
+		end),
+	}
+end
+
+function Question.view(): any
+	return ui.switch(function()
+		local q = current()
+		return if q then q.id else ""
+	end, {
+		[""] = function()
+			return ui.div {}
+		end,
+	}, card)
+end
+
+return Question

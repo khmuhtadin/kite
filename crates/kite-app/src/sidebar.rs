@@ -154,7 +154,9 @@ wrap_download_image_callback! {
 
 /// A CEF image as PNG bytes (empty when it has none).
 pub fn png_bytes(image: &Image) -> Vec<u8> {
-    let Some(data) = image.as_png(1.0, 1, None, None) else { return Vec::new() };
+    // CEF refuses the call without somewhere to write the size.
+    let (mut w, mut h) = (0, 0);
+    let Some(data) = image.as_png(1.0, 1, Some(&mut w), Some(&mut h)) else { return Vec::new() };
     let mut bytes = vec![0u8; data.size()];
     data.data(Some(&mut bytes), 0);
     bytes
@@ -170,7 +172,10 @@ pub fn site_icon(host: &str, png: &[u8]) {
             publish_bookmarks_soon();
         }
     }
-    // Hosts not asked yet (no tab was awake then) are asked now.
+}
+
+/// A page finished loading: bookmark favicons not asked for yet (no tab was awake then) are asked for now.
+pub fn page_loaded() {
     if ASKED.with(|a| a.borrow().len()) < BOOKMARKED.with(|m| m.borrow().len()) {
         publish_bookmarks_soon();
     }

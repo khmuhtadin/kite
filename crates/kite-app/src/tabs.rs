@@ -335,6 +335,9 @@ impl Tabs {
                 if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading && !crate::private::is_private(t.id)) {
                     crate::store_glue::visit(&t.url, &t.title);
                 }
+                if !loading {
+                    crate::sidebar::page_loaded();
+                }
             }
             Ev::Popup(from, url) => {
                 let id = next_id();

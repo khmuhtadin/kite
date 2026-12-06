@@ -1016,4 +1016,9 @@ for _, name in { "move_folder", "quit" } do
 	table.insert(M.actions, name)
 end
 
+-- ── Loadout instructions and default (settings-d1) ──────────────────────────────────────────────────────────────
+-- `kite.loadouts[]` (Loadout, `save_loadouts`) also has `instructions: string?` (≤ 2000 characters; put before the
+--   agent's first prompt while a chat runs on that loadout's agent, model and effort) and `default: boolean?` (at
+--   most one: new chats start on it, its agent replacing Settings › Assistant's default agent).
+
 return M

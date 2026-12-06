@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn model_labels() {
         let l = |name: &str, agent: &str, model: Option<&str>, effort: Option<&str>| loadouts::Loadout {
-            name: name.into(), agent: agent.into(), model: model.map(String::from), effort: effort.map(String::from) };
+            name: name.into(), agent: agent.into(), model: model.map(String::from), effort: effort.map(String::from), ..Default::default() };
         let list = [l("Opus", "claude-code", Some("opus"), Some("high")), l("Sonnet", "claude-code", Some("sonnet"), Some("medium")),
                     l("Codex", "codex", None, Some("high"))];
         assert_eq!(model_label("claude-code", Some("opus"), Some("high"), &list), "Opus High");

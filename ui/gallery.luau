@@ -37,6 +37,11 @@ local ENTRIES = {
 for _, e in { "approval:click", "settings:checks", "settings:bin", "settings:appearance" } do
 	table.insert(ENTRIES, e)
 end
+-- Settings' Ask-style pages (features/settings.luau ROUTES) not covered elsewhere, and the nav's search.
+for _, e in { "settings:shortcuts", "settings:spaces", "settings:tabs", "settings:performance", "settings:extensions",
+	"settings:privacy", "settings:private", "settings:developer", "settings:about", "settings:search" } do
+	table.insert(ENTRIES, e)
+end
 -- The agent panel and Settings, redesigned (features/agent, features/settings*).
 for _, e in { "panel:running", "panel:project", "panel:subagents", "panel:rich", "panel:takeover", "panel:summary",
 	"panel:working", "panel:dictation", "panel:newproject", "approval:click_preview", "approval:write_config",
@@ -210,6 +215,10 @@ ui.effect(function()
 	end
 	if imp or pageName == "import" then
 		ImportWizard.scene(if imp == nil or imp == "welcome" then "browsers" else imp)
+	end
+	Settings.query:set(if e == "settings:search" then "priv" else "")
+	if pageName == "search" then
+		pageName = "privacy"
 	end
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
@@ -522,7 +531,7 @@ local function stage(e: string): any
 	elseif e == "import:welcome" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(ui.scroll { grow = 1, ui.column { px = 32, pt = 26, pb = 32, ImportWizard.welcome() } }, 720) } }
 	elseif string.sub(e, 1, 8) == "settings" or string.sub(e, 1, 7) == "import:" then
-		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(Settings.content(), 860) } }
+		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = Settings.H, frame(Settings.content(), Settings.W) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "kit" then

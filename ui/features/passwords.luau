@@ -576,7 +576,7 @@ function P.page(): any
 			return #H.passwords:get().never > 0
 		end, function()
 			return ui.column {
-				gap = 22,
+				gap = 32,
 				K.label("Never offered"),
 				K.listCard(ui.computed(function()
 					return H.passwords:get().never

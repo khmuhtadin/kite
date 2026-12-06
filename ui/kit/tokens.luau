@@ -264,6 +264,9 @@ T.motion = {
 	press_scale = 0.97,
 	sidebar = 260, -- the sidebar folding away or peeking in
 	spring = { stiffness = 420, damping = 32 },
+	-- Rows and tiles sliding aside while a tab is dragged, and the dropped one settling: softer, a slight overshoot,
+	-- settled in about 250 ms.
+	reorder = { stiffness = 320, damping = 24 },
 	ease = {
 		out = "cubicBezier(.2,0,0,1)",
 		enter = "cubicBezier(.16,1,.3,1)",
@@ -328,6 +331,13 @@ local spring: any = nil
 function T.spring(): any
 	spring = spring or anime.createSpring({ stiffness = T.motion.spring.stiffness, damping = T.motion.spring.damping })
 	return spring
+end
+
+-- The reorder spring (anime.js ease), made once.
+local reorder: any = nil
+function T.reorderSpring(): any
+	reorder = reorder or anime.createSpring({ stiffness = T.motion.reorder.stiffness, damping = T.motion.reorder.damping })
+	return reorder
 end
 
 return T

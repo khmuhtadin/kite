@@ -12,6 +12,7 @@ local Tabtools = require("./tabtools")
 local Names = require("./agent/names")
 local Computer = require("./computer")
 local H = require("../host")
+local Sub = require("./subagents")
 local contract = require("../host/contract")
 type ActivityTab = contract.ActivityTab
 
@@ -101,11 +102,6 @@ local function clock(at: number): string
 	return os.date("%H:%M:%S", at) :: string
 end
 
--- "mcp__kite__click" → "click".
-function Activity.tool(name: string): string
-	return string.match(name, "^mcp__.-__(.+)$") or name
-end
-
 -- A card's hover: the chat's last steps, newest last.
 local function stepsCard(tab: number): any
 	local ref = ui.ref()
@@ -129,13 +125,14 @@ local function stepsCard(tab: number): any
 			local a = item(tab)
 			return if a then a.steps else {}
 		end), function(s: any)
+			local verb, rest = Sub.parts(s.tool .. " " .. s.summary)
 			return ui.row {
 				gap = 8,
 				items = "center",
 				ui.text { clock(s.at), shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
-				ui.text { Activity.tool(s.tool), shrink = 0, weight = 500, text_size = T.type.small.size },
+				ui.text { verb, shrink = 0, weight = 500, text_size = T.type.small.size },
 				ui.text {
-					if s.summary == s.tool or s.summary == Activity.tool(s.tool) then "" else s.summary,
+					rest,
 					grow = 1,
 					truncate = true,
 					color = C.text_muted,
@@ -273,7 +270,7 @@ local function card(tab: number): any
 				profileMark(tab),
 				ui.text { function()
 					local a = it()
-					return if a then a.step or "Starting…" else ""
+					return if a then (if a.step then Sub.step(a.step) else "Starting…") else ""
 				end, grow = 1, truncate = true, color = C.text_secondary, font = T.font.mono, text_size = 11.5 },
 			},
 			ui.switch(function()

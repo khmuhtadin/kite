@@ -557,7 +557,7 @@ local function liftedRow(id: number, w: number): any
 		end,
 		on_mount = function()
 			if not M.reduced then
-				anime.animate(ref, { scale = { 1, 1.03 }, ease = T.spring() })
+				anime.animate(ref, { scale = { 1, 1.02 }, duration = M.base, ease = M.ease.out })
 			end
 		end,
 		Tabtools.favicon(id, S.icon),
@@ -584,7 +584,7 @@ local function liftedTile(id: number, w: number, h: number): any
 		end,
 		on_mount = function()
 			if not M.reduced then
-				anime.animate(ref, { scale = { 1, 1.06 }, ease = T.spring() })
+				anime.animate(ref, { scale = { 1, 1.04 }, duration = M.base, ease = M.ease.out })
 			end
 		end,
 		Tabtools.favicon(id, S.icon),
@@ -623,7 +623,7 @@ local function tabRow(id: number)
 	ui.effect(function()
 		local now = lifted:get()
 		if wasLifted and not now and not M.reduced then
-			anime.animate(ref, { scale = { 1.03, 1 }, ease = T.spring() })
+			anime.animate(ref, { scale = { 1.02, 1 }, ease = T.reorderSpring() })
 		end
 		wasLifted = now
 	end)
@@ -770,11 +770,11 @@ local function tabRow(id: number)
 		drop_when = function(p: any)
 			return type(p) == "table" and (p.tab ~= nil or p.split == true)
 		end,
-		on_drag_over = function(p: any)
+		on_drag_over = function(p: any, e: any)
 			if p.split then
 				dropping:set(true)
 			else
-				Tabtools.dragOverRow(p.tab, id)
+				Tabtools.dragOverRow(p.tab, id, e.local_y / e.h)
 			end
 		end,
 		on_drag_leave = function()
@@ -1339,6 +1339,15 @@ local function pinnedGrid(): any
 			Tabtools.leaveList()
 			local next = slot(e.local_x, e.local_y, p.tab)
 			local cur = Tabtools.pinPreview:peek()
+			-- Moving between tiles, the tile under the pointer gives way once the pointer is past its first quarter
+			-- (half a tile from the dragged one's middle), not at its edge.
+			local n = gridColumns()
+			local cellW = (Sidebar.width() - 20 + GRID_GAP) / n
+			local fx = (e.local_x / cellW) % 1
+			local fy = (e.local_y / (TILE_H + GRID_GAP)) % 1
+			if cur and cur.tab == next.tab and (fx < 0.25 or fx > 0.75 or fy < 0.2 or fy > 0.8) then
+				return
+			end
 			if not cur or cur.tab ~= next.tab or cur.before ~= next.before then
 				Tabtools.pinPreview:set(next)
 			end
@@ -1363,7 +1372,7 @@ local function pinnedGrid(): any
 			flex_wrap = true,
 			gap = GRID_GAP,
 			-- The tiles slide aside live as a tab moves over the grid (reduce motion: they jump).
-			animate = if M.reduced then nil else { spring = T.spring() },
+			animate = if M.reduced then nil else { spring = T.reorderSpring() },
 			enter = { opacity = { 0, 1 }, scale = { 0.9, 1 }, duration = M.medium, ease = M.ease.enter },
 			exit = { opacity = { 1, 0 }, scale = { 1, 0.9 }, duration = M.exit, ease = M.ease.exit },
 		}),
@@ -1755,7 +1764,7 @@ function Sidebar.view(): any
 				gap = 1,
 				pb = 8,
 				-- Rows slide on a spring as the list moves, live while a tab is dragged over it (reduce motion: they jump).
-				animate = if M.reduced then nil else { spring = T.spring() },
+				animate = if M.reduced then nil else { spring = T.reorderSpring() },
 				enter = { opacity = { 0, 1 }, y = { -6, 0 }, duration = M.medium, ease = M.ease.enter },
 				exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
 			}),

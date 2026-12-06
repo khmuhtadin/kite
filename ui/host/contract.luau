@@ -265,6 +265,7 @@ export type Switcher = { tabs: { number }, index: number }
 --   close_split      no arg
 --   split_beside     arg: { tab: number, side: "left" | "right" } (a tab dropped on the page: a pane at that end of
 --                    the active tab's split, or a split of the two; not the active tab itself, at most 4 panes)
+--   split_preview    arg: boolean (a tab is dragged over the page: the pages keep their size while the card eases)
 --   split_new_tab    no arg (⌘\: a new tab to the right of the active one, focused; in a split: closes it)
 --   set_divider      arg: { index: number, at: number } (0-based divider; at: 0..1 of the content width)
 --   open_peek        arg: string (URL)
@@ -427,7 +428,7 @@ for _, name in { "zoom_in", "zoom_out", "zoom_reset", "page_zoom_in", "page_zoom
 end
 for _, name in { "new_space", "edit_space", "delete_space", "switch_space", "space_step", "space_index", "move_to_space",
 	"pin_tab", "new_folder", "edit_folder", "delete_folder", "move_to_folder", "move_tab", "restore_archived", "clear_archive",
-	"set_archive_hours", "split_tabs", "close_split", "split_beside", "split_new_tab", "set_divider", "open_peek", "close_peek", "peek_to_tab",
+	"set_archive_hours", "split_tabs", "close_split", "split_beside", "split_preview", "split_new_tab", "set_divider", "open_peek", "close_peek", "peek_to_tab",
 	"switch_tab", "switch_tab_back", "switcher_pick", "switcher_cancel", "tidy_tabs" } do
 	table.insert(M.actions, name)
 end

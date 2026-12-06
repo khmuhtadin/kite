@@ -60,9 +60,9 @@ type Route = {
 
 local ROUTES: { Route } = {
 	{ id = "profiles", label = "Profiles", icon = "person", group = 1, build = Profiles.page, keys = "account people work personal" },
-	{ id = "general", label = "General", icon = "gear", group = 2, build = General.page, keys = "ai notifications import" },
-	{ id = "shortcuts", label = "Keyboard shortcuts", icon = "keyboard", group = 2, build = Shortcuts.page, keys = "keys keymap preset" },
-	{ id = "appearance", label = "Appearance", icon = "sun", group = 2, build = Appearance.page, keys = "theme dark light density text size dither grain" },
+	{ id = "general", label = "General", icon = "gear", group = 2, build = General.page, keys = "ai notifications import new tab search startup restore closing downloads save quit" },
+	{ id = "shortcuts", label = "Keyboard shortcuts", icon = "keyboard", group = 2, build = Shortcuts.page, keys = "keys keymap preset built in" },
+	{ id = "appearance", label = "Appearance", icon = "sun", group = 2, build = Appearance.page, keys = "theme dark light density text size dither grain sidebar full url address zoom reduce motion" },
 	{ id = "spaces", label = "Spaces", nav = "Organization", icon = "layers", group = 2, build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
 	{ id = "tabs", label = "Tabs", tab = true, build = Tabs.page, keys = "sleep archive tidy" },
 	{ id = "performance", label = "Performance", icon = "bolt", group = 2, build = Performance.page, keys = "memory battery sleep" },

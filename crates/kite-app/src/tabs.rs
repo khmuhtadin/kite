@@ -108,6 +108,15 @@ pub fn send(ev: Ev) {
 }
 
 pub fn request_quit() {
+    // Settings › General › Confirm before quitting: ask first (a modal, from a zgx frame).
+    if crate::browser_prefs::confirm_quit() {
+        zgx::native_view::post(|| {
+            if crate::browser_prefs::ask_quit() {
+                send(Ev::Quit);
+            }
+        });
+        return;
+    }
     send(Ev::Quit);
 }
 
@@ -500,26 +509,32 @@ impl Tabs {
             self.model = model;
         }
         self.closed = serde_json::from_value(saved["closed"].clone()).unwrap_or_default();
+        // Settings › General › On startup "Open a new tab": only pinned tabs and folders come back.
+        let fresh = crate::browser_prefs::startup_new_tab();
         let mut ids = Vec::new();
         for t in saved["tabs"].as_array().into_iter().flatten() {
             let (Some(id), Some(url)) = (t["id"].as_u64(), t["url"].as_str()) else { continue };
+            NEXT_ID.fetch_max(id + 1, Ordering::Relaxed);
+            if fresh && !self.model.place(id).is_some_and(|p| p.pinned || p.folder.is_some()) {
+                continue;
+            }
             if self.model.place(id).is_none() {
                 self.model.add(id, now());
             }
-            NEXT_ID.fetch_max(id + 1, Ordering::Relaxed);
             crate::profiles::set_tab(id, t["profile"].as_str().unwrap_or(crate::profiles::DEFAULT));
             let mut tab = Tab::asleep(id, url);
             tab.title = t["title"].as_str().unwrap_or_default().to_string();
             self.tabs.push(tab);
             ids.push(id);
         }
-        // Places of tabs that were not saved (no url) go.
+        // Places of tabs that were not saved (no url) or not kept go.
         let gone: Vec<TabId> = self.model.places.iter().map(|p| p.id).filter(|id| !ids.contains(id)).collect();
         for id in gone {
             self.model.remove(id);
         }
         let active = saved["active"].as_u64().filter(|id| ids.contains(id));
-        match active.or(self.model.mru.first().copied()).or(ids.first().copied()) {
+        let active = active.or(self.model.mru.first().copied()).or(ids.first().copied()).filter(|_| !fresh);
+        match active {
             Some(id) => self.select(id),
             None => self.open(next_id(), NEW_TAB_URL),
         }
@@ -829,12 +844,14 @@ impl Tabs {
         crate::previews::forget(id);
         if self.active == Some(id) {
             self.active = None;
-            // The neighbour below, else above, as browsers do.
+            // The last used tab (Settings › General › After closing a tab), else the neighbour below, else above,
+            // as browsers do.
+            let recent = if crate::browser_prefs::after_close_recent() { self.model.mru_visible().first().copied() } else { None };
             let next = match order.iter().position(|&t| t == id) {
                 Some(at) => order.get(at + 1).or(at.checked_sub(1).and_then(|i| order.get(i))),
                 None => order.iter().find(|&&t| t != id),
             };
-            let next = next.copied().or(self.model.switch_space(self.model.space));
+            let next = recent.or(next.copied()).or(self.model.switch_space(self.model.space));
             if let Some(next) = next {
                 self.select(next);
                 return;

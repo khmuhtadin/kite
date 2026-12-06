@@ -955,7 +955,10 @@ function W.view(): any
 	}
 end
 
-W.page = W.view
+-- Settings › Import: a sub-page of General, the wizard under its title.
+function W.page(): any
+	return K.page("Import", nil, W.view())
+end
 
 -- The first-run step: a welcome over the wizard, and a way to start fresh.
 function W.welcome(): any

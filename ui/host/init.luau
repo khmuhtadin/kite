@@ -31,7 +31,10 @@ H.permission_mode = ui.shared("kite.permission_mode", "guard")
 H.checks = ui.shared("kite.checks", {} :: { contract.CheckSetting })
 H.bin = ui.shared("kite.bin", {} :: { contract.BinItem })
 H.show_click_target = ui.shared("kite.show_click_target", false)
-H.appearance = ui.shared("kite.appearance", { theme = "auto", density = "compact", text_size = 13, dither = true, grain = true })
+H.appearance = ui.shared("kite.appearance", { theme = "auto", density = "compact", text_size = 13, dither = true, grain = true,
+	full_url = false, reduce_motion = false })
+H.browser = ui.shared("kite.browser", { startup = "restore", after_close = "next", download_dir = "", download_ask = false,
+	confirm_quit = false })
 H.shortcuts = ui.shared("kite.shortcuts", { preset = "kite", presets = { "kite" }, keys = {} :: { [string]: string } })
 H.dictation = ui.shared("kite.dictation", { state = "idle", text = "", final = false, error = nil :: string? })
 H.adblock = ui.shared("kite.adblock", { off = {}, blocked = {}, rules = 0 } :: { off: { string }, blocked: { { tab: number, count: number } }, rules: number })

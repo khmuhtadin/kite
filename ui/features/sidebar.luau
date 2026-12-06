@@ -206,8 +206,12 @@ local function activeUrl(): string
 	return ""
 end
 
--- The address as the omnibox shows it at rest: no scheme, no "www.", no trailing slash.
+-- The address as the omnibox shows it at rest: no scheme, no "www.", no trailing slash (unless Settings › Appearance
+-- › Show full URL).
 local function display(url: string): string
+	if H.appearance:get().full_url then
+		return url
+	end
 	local s = string.gsub(url, "^https?://", "")
 	s = string.gsub(s, "^www%.", "")
 	return (string.gsub(s, "/$", ""))

@@ -640,21 +640,86 @@ end
 
 -- ── Sidebar rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
+-- The split's tabs (tracked) while any of them shows in the current space, else none.
+Tabtools.splitTabs = ui.computed(function(): { number }
+	local tabs = H.split:get().tabs
+	for _, id in tabs do
+		local t = H.tab(id) :: any
+		if t and t.visible ~= false then
+			return tabs
+		end
+	end
+	return {}
+end)
+function Tabtools.inSplit(id: number): boolean
+	return table.find(H.split:get().tabs, id) ~= nil
+end
+local function inGrid(id: number): boolean
+	local t = H.tab(id) :: any
+	return t ~= nil and t.pinned and t.folder == nil
+end
+
 -- The rows under the pinned grid (tracked): the pinned area's folders (with their tabs), then the current space.
--- A number is a tab id; "f<id>" is a folder's header. Pinned tabs outside folders are the grid's.
+-- A number is a tab id; "f<id>" is a folder's header; "split" is the split, one row where its first tab is (at the
+-- top of the space when a tab of the grid is in it, so it shows beside the grid). Pinned tabs outside folders are
+-- the grid's.
 Tabtools.rows = ui.computed(function(): { any }
+	local split = Tabtools.splitTabs:get()
+	local top = false
+	for _, id in split do
+		top = top or inGrid(id)
+	end
 	local list = {}
 	for _, key in H.rows:get() do
 		if type(key) == "number" then
-			local t = H.tab(key) :: any
-			if t and t.pinned and t.folder == nil then
+			if table.find(split, key) then
+				if not top and not table.find(list, "split") then
+					table.insert(list, "split")
+				end
+				continue
+			end
+			if inGrid(key) then
 				continue
 			end
 		end
 		table.insert(list, key)
 	end
+	if #split > 0 and not table.find(list, "split") then
+		-- First in the space: after the pinned area's folders and their tabs.
+		local at = #list + 1
+		for i, key in list do
+			local t = if type(key) == "number" then H.tab(key) :: any else nil
+			local f = if type(key) == "string" then H.folder(tonumber(string.sub(key, 2)) :: number) else nil
+			if (t and not t.pinned) or (f and f.space ~= nil) then
+				at = i
+				break
+			end
+		end
+		table.insert(list, at, "split")
+	end
 	return list
 end)
+
+-- The split row's context menu; `id` the cell's tab, nil for the row itself.
+function Tabtools.splitMenu(id: number?): { any }
+	local items = {
+		ui.menu_item { "Separate Tabs", on_click = function()
+			H.act("close_split")
+		end },
+	}
+	if id then
+		table.insert(items, ui.menu_item { "Remove From Split", on_click = function()
+			H.act("unsplit_tab", id)
+		end })
+		local t = H.tab(id) :: any
+		if t and not t.pinned then
+			table.insert(items, ui.menu_item { "Close Tab", on_click = function()
+				H.act("close_tab", id)
+			end })
+		end
+	end
+	return items
+end
 
 -- The tab being dragged (its id), nil when none: drop zones that only show during a drag (the page's split zones,
 -- an empty pinned grid, Bookmarks with none yet) read it.
@@ -954,7 +1019,11 @@ function Tabtools.tabMenu(id: number): { any }
 			H.act("move_to_folder", { tab = id })
 		end })
 	end
-	table.insert(items, ui.menu_item { "Close Tab", on_click = function()
+	-- A pinned tab's close only unloads its page; this one closes it for good.
+	table.insert(items, ui.menu_item { if tab.pinned then "Close and Unpin" else "Close Tab", on_click = function()
+		if tab.pinned then
+			H.act("pin_tab", { id = id, pinned = false })
+		end
 		H.act("close_tab", id)
 	end })
 	return items
@@ -1160,6 +1229,14 @@ local function switcher(): any
 		return list
 	end)
 	local function card(id: number): any
+		local panes = if Tabtools.inSplit(id) then H.split:peek().tabs else { id }
+		local pictures: { any } = { gap = 3 }
+		local icons = {}
+		for _, t in panes do
+			table.insert(pictures, Tabtools.picture(t, { h = 104, grow = 1, min_w = 0, rounded = T.radius.md, border = 1,
+				border_color = C.line_subtle }))
+			table.insert(icons, Tabtools.favicon(t, 14))
+		end
 		local picked = ui.computed(function()
 			local s = H.switcher:get()
 			return s ~= nil and s.tabs[s.index + 1] == id
@@ -1168,7 +1245,7 @@ local function switcher(): any
 			press_scale = 1,
 			direction = "column",
 			items = "stretch",
-			w = 176,
+			w = if #panes > 1 then 240 else 176,
 			p = 5,
 			gap = 7,
 			rounded = T.radius.lg,
@@ -1183,17 +1260,22 @@ local function switcher(): any
 			on_click = function()
 				H.act("switcher_pick", id)
 			end,
-			Tabtools.picture(id, { h = 104, rounded = T.radius.md, border = 1, border_color = C.line_subtle }),
+			-- A split is one card: its panes' pictures side by side, its tabs' icons and titles.
+			ui.row(pictures),
 			ui.row {
 				px = 4,
 				pb = 3,
 				gap = 7,
 				items = "center",
-				Tabtools.favicon(id, 14),
+				table.unpack(icons),
 				ui.text {
 					function()
-						local t = H.tab(id)
-						return if t then t.title else ""
+						local titles = {}
+						for _, t in panes do
+							local tab = H.tab(t)
+							table.insert(titles, if tab then tab.title else "")
+						end
+						return table.concat(titles, " · ")
 					end,
 					grow = 1,
 					truncate = true,

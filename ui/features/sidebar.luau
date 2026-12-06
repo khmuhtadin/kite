@@ -556,6 +556,10 @@ local function tabRow(id: number)
 		pr = 10,
 		B.pressable(dragProps(id, {
 		press_scale = 1, -- rows select on press, they don't squish
+		-- Joining a split the row morphs into its cell in the split's row, and back (splitRow).
+		layout_id = if M.reduced then nil else "tab_box" .. id,
+		layout_duration = M.medium,
+		layout_ease = M.ease.move,
 		h = S.row,
 		-- A set width: the hover card on the wrapper keeps its children from stretching.
 		w = function()
@@ -642,8 +646,9 @@ local function tabRow(id: number)
 		context_menu = function()
 			return Tabtools.tabMenu(id)
 		end,
+		-- A tab, or the split's row (all its tabs move).
 		drop_when = function(p: any)
-			return type(p) == "table" and p.tab ~= nil and p.tab ~= id
+			return type(p) == "table" and ((p.tab ~= nil and p.tab ~= id) or p.split == true)
 		end,
 		on_drag_over = function()
 			dropping:set(true)
@@ -653,7 +658,11 @@ local function tabRow(id: number)
 		end,
 		on_drop = function(p: any)
 			dropping:set(false)
-			Tabtools.dropOnTab(p.tab, id)
+			if p.split then
+				H.act("move_split", { before = id })
+			else
+				Tabtools.dropOnTab(p.tab, id)
+			end
 		end,
 		favicon(tab, id),
 		ui.text {
@@ -754,6 +763,265 @@ local function tabRow(id: number)
 	}))
 end
 
+-- One pane of the split's row: its icon and short title (the title goes when the cell is narrow), lit while it
+-- is the focused pane; a pin on a pinned tab. Its × closes the tab (a pinned one only leaves the split); dragged out,
+-- the tab leaves the split and lands where it is dropped.
+local SPLIT_PAD, SPLIT_GAP, SPLIT_HANDLE = 3, 3, 16
+local function splitCell(id: number, width: () -> number): any
+	local function tab(): Tab?
+		return H.tab(id)
+	end
+	local hovered = ui.use_state(false)
+	local active = ui.computed(function()
+		local t = tab()
+		return t ~= nil and t.active
+	end)
+	local pinned = ui.computed(function()
+		local t = tab()
+		return t ~= nil and t.pinned
+	end)
+	local wide = ui.computed(function()
+		return width() >= 64
+	end)
+	local function close()
+		H.act(if pinned:peek() then "unsplit_tab" else "close_tab", id)
+	end
+	return B.pressable(hoverCard(id, {
+		press_scale = 1,
+		layout_id = if M.reduced then nil else "tab_box" .. id,
+		layout_duration = M.medium,
+		layout_ease = M.ease.move,
+		w = width,
+		h_full = true,
+		shrink = 0,
+		pl = function()
+			return if wide:get() then 8 else 0
+		end,
+		pr = function()
+			return if wide:get() then 6 else 0
+		end,
+		gap = 6,
+		justify = function()
+			return if wide:get() then "start" else "center"
+		end,
+		relative = true,
+		rounded = T.radius.sm,
+		hover = { bg = C.raised },
+		label = function()
+			local t = tab()
+			return if t then t.title else ""
+		end,
+		on_hover = function(inside: boolean)
+			hovered:set(inside)
+		end,
+		on_click = function()
+			H.act("select_tab", id)
+		end,
+		on_aux_click = close,
+		context_menu = function()
+			return Tabtools.splitMenu(id)
+		end,
+		on_drag = function()
+			Tabtools.dragging:set(id)
+			return { tab = id }
+		end,
+		-- Dropped anywhere but the page: out of the split (the drop moved it).
+		on_drag_end = function(_: any, accepted: boolean)
+			local page = Tabtools.splitSide:peek() ~= ""
+			Tabtools.dragging:set(nil)
+			Tabtools.pinPreview:set(nil)
+			Tabtools.dropFolder:set(0)
+			Tabtools.splitSide:set("")
+			if accepted and not page then
+				H.act("unsplit_tab", id)
+			end
+		end,
+		drag_preview = function()
+			return ui.row {
+				h = 30,
+				px = 10,
+				gap = 8,
+				items = "center",
+				rounded = T.radius.md,
+				bg = C.elevated,
+				border = 1,
+				border_color = C.accent_line,
+				shadow = T.shadow.raised,
+				max_w = 220,
+				Tabtools.favicon(id, 14),
+				ui.text { (tab() or { title = "" } :: any).title, truncate = true, text_size = T.type.label.size },
+			}
+		end,
+		-- The selection, handed over between rows and cells (tabRow's layout_id).
+		ui.show(active, function()
+			return ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				right = 0,
+				bottom = 0,
+				rounded = T.radius.sm,
+				bg = C.selected,
+				border = 1,
+				border_color = C.line_subtle,
+				overflow = "hidden",
+				layout_id = "tab_selection",
+				ui.div(Sh.fill({ absolute = true, left = 0, top = 0, bottom = 0, w = "80%" }, Sh.recipe.glow, C.accent, if T.dark then 0.34 else 0.22)),
+			}
+		end),
+		ui.show(function()
+			local t = tab()
+			return t ~= nil and t.loading
+		end, function()
+			return ui.div(Sh.fill({ absolute = true, left = 0, top = 0, right = 0, bottom = 0, rounded = T.radius.sm,
+				pointer_events = false }, Sh.recipe.loading, C.accent, 0.2))
+		end),
+		favicon(tab, id),
+		-- A pinned tab: a pin after its icon (it stays in the grid too).
+		ui.show(pinned, function()
+			return ui.div { shrink = 0, ml = -2, color = C.accent, Icons.icon("pin", 11) }
+		end),
+		ui.show(wide, function()
+			return ui.text {
+				function()
+					local t = tab()
+					return if t then t.title else ""
+				end,
+				grow = 1,
+				min_w = 0,
+				truncate = true,
+				text_size = T.type.label.size,
+				weight = function()
+					return if active:get() then 500 else 400
+				end,
+				color = function()
+					return if active:get() then C.text else C.text_secondary
+				end,
+			}
+		end),
+		ui.div {
+			absolute = true,
+			right = 3,
+			top = 0,
+			bottom = 0,
+			justify = "center",
+			opacity = ui.tween(hovered, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+			pointer_events = function()
+				return hovered:get()
+			end,
+			B.pressable(Tip.add({
+				w = 20,
+				h = 20,
+				justify = "center",
+				rounded = T.radius.xs,
+				bg = C.raised,
+				color = C.text_muted,
+				hover = { bg = C.selected, color = C.text },
+				label = "Close",
+				on_click = close,
+				Icons.icon("close", 12),
+			}, if pinned:peek() then "Remove From Split" else "Close Tab")),
+		},
+	}))
+end
+
+-- The split as one row: its tabs side by side, a cell each. A click on a cell focuses that pane; dragged, the row
+-- moves all its tabs; its menu separates them. Tabs join and leave it by morphing between rows and cells.
+local function splitRow(): any
+	local panes = Tabtools.splitTabs
+	-- Indented as its first tab outside the grid (none: the top of the space).
+	local function depth(): number
+		for _, id in panes:get() do
+			local t = H.tab(id) :: any
+			if t and not (t.pinned and t.folder == nil) then
+				return Tabtools.depth(t.folder)
+			end
+		end
+		return 0
+	end
+	local function width(): number
+		return Sidebar.width() - 20 - depth() * 14
+	end
+	local function cellWidth(): number
+		local n = math.max(#panes:get(), 1)
+		return (width() - 2 - SPLIT_PAD * 2 - SPLIT_HANDLE - SPLIT_GAP * n) / n
+	end
+	return ui.row {
+		pl = function()
+			return 10 + depth() * 14
+		end,
+		pr = 10,
+		B.pressable {
+			press_scale = 1,
+			h = S.row,
+			w = width,
+			p = SPLIT_PAD,
+			rounded = T.radius.md,
+			bg = C.card,
+			border = 1,
+			border_color = C.line_subtle,
+			label = function()
+				local titles = {}
+				for _, id in panes:get() do
+					local t = H.tab(id)
+					table.insert(titles, if t then t.title else "")
+				end
+				return "Split: " .. table.concat(titles, ", ")
+			end,
+			context_menu = function()
+				return Tabtools.splitMenu(nil)
+			end,
+			on_drag = function()
+				return { split = true }
+			end,
+			drag_preview = function()
+				local icons = {}
+				for _, id in panes:peek() do
+					table.insert(icons, Tabtools.favicon(id, 14))
+				end
+				return ui.row {
+					h = 30,
+					px = 10,
+					gap = 6,
+					items = "center",
+					rounded = T.radius.md,
+					bg = C.elevated,
+					border = 1,
+					border_color = C.accent_line,
+					shadow = T.shadow.raised,
+					ui.div { color = C.text_muted, Icons.icon("columns", 14) },
+					table.unpack(icons),
+				}
+			end,
+			-- The split's mark, and where the row is held to move the whole split (a cell dragged leaves it).
+			ui.div(Tip.add({
+				w = SPLIT_HANDLE,
+				h_full = true,
+				mr = SPLIT_GAP,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				color = C.text_faint,
+				cursor = "grab",
+				Icons.icon("columns", 12),
+			}, "Drag to move the split")),
+			ui.each(panes, function(id: number): any
+				return splitCell(id, cellWidth)
+			end, {
+				key = function(id: number)
+					return id
+				end,
+				direction = "row",
+				h_full = true,
+				gap = SPLIT_GAP,
+				animate = { spring = T.spring() },
+				enter = { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.enter },
+				exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+			}),
+		},
+	}
+end
+
 -- A pinned tab in the grid: just its icon, lit while active.
 local function pinnedTile(id: number): any
 	local function tab(): Tab?
@@ -777,11 +1045,13 @@ local function pinnedTile(id: number): any
 		relative = true,
 		overflow = "hidden",
 		rounded = T.radius.md,
+		-- Closed (⌘W) or asleep: no page, the tile goes flat.
 		bg = function()
 			if moving:get() then
 				return C.accent_wash
 			end
-			return if active:get() then C.selected else C.card
+			local t = tab()
+			return if active:get() then C.selected elseif t and t.sleeping then C.clear else C.card
 		end,
 		border = 1,
 		border_color = function()
@@ -820,6 +1090,25 @@ local function pinnedTile(id: number): any
 			items = "center",
 			justify = "center",
 			favicon(tab, id),
+			-- In the split: its mark on the icon's corner (the split's row shows it in the list).
+			ui.show(function()
+				return Tabtools.inSplit(id)
+			end, function()
+				return ui.div {
+					absolute = true,
+					left = 13,
+					top = 12,
+					w = 14,
+					h = 14,
+					rounded = T.radius.xs,
+					items = "center",
+					justify = "center",
+					bg = C.window,
+					color = C.accent,
+					pointer_events = false,
+					Icons.icon("columns", 10),
+				}
+			end),
 			-- The page's unread count ("(12) Inbox"), on the icon's corner.
 			ui.show(function()
 				local t = tab() :: any
@@ -1099,7 +1388,9 @@ function Sidebar.view(): any
 				H.act("space_step", if e.direction == "forward" then 1 else -1)
 			end,
 			ui.each(Tabtools.rows, function(key: any): any
-				if type(key) == "string" then
+				if key == "split" then
+					return splitRow()
+				elseif type(key) == "string" then
 					return Tabtools.folderRow(tonumber(string.sub(key, 2)) :: number)
 				end
 				return tabRow(key)

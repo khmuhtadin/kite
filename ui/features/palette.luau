@@ -121,7 +121,23 @@ local rows = ui.computed(function(): { Row }
 		end
 	end
 	local open, closed, chats, marks, visits, commands = {}, {}, {}, {}, {}, {}
+	-- A split is one entry, where its first match is: its tabs' titles, switching to it.
+	local split = H.split:get().tabs
+	local splitShown = false
 	for _, t in r.tabs do
+		if table.find(split, t.id) then
+			if not splitShown then
+				splitShown = true
+				local titles = {}
+				for _, id in split do
+					local tab = H.tab(id)
+					table.insert(titles, if tab then tab.title else "")
+				end
+				table.insert(open, { key = "t:split", title = table.concat(titles, " · "), hint = "Switch to split", tab = t.id,
+					kind = "tab", id = t.id })
+			end
+			continue
+		end
 		table.insert(open, { key = "t:" .. t.id, title = t.title, hint = "Switch to tab", tab = t.id, kind = "tab", id = t.id })
 	end
 	for _, c in r.closed do

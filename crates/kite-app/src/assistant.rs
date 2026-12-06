@@ -105,8 +105,11 @@ pub fn preamble() -> String {
     get().preamble(&system_language())
 }
 
-/// The agent new chats start with.
+/// The agent new chats start with: the default loadout's, else the one picked here.
 pub fn default_agent() -> String {
+    if let Some(l) = crate::loadouts::default_loadout() {
+        return l.agent;
+    }
     Some(get().default_agent).filter(|a| !a.is_empty()).unwrap_or_else(|| "claude-code".into())
 }
 

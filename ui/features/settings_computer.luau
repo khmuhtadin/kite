@@ -1,10 +1,8 @@
 --!strict
--- Settings › Computer Use: the switch (off by default), the two macOS permissions with a button to the right System
+-- Settings › Computer use: the switch (off by default), the two macOS permissions with a button to the right System
 -- Settings pane, the apps agents may never control, and the user's own additions.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
-local Toggle = require("../kit/toggle")
-local Field = require("../kit/field")
 local H = require("../host")
 local K = require("./settings_kit")
 
@@ -19,7 +17,6 @@ local function permission(key: string, title: string, note: string): any
 		return (H.computer:get() :: any)[key] == true
 	end
 	return K.row {
-		lead = K.iconTile(if key == "accessibility" then "pointer" else "eye"),
 		title = title,
 		note = note,
 		control = ui.row {
@@ -32,7 +29,7 @@ local function permission(key: string, title: string, note: string): any
 					gap = 8,
 					items = "center",
 					K.pill("Not allowed", C.warning, C.warning_wash),
-					B.button { "Open System Settings", size = "sm", on_click = function()
+					K.action { label = "Open System Settings", on_click = function()
 						H.act("computer_permission", key)
 					end },
 				}
@@ -66,43 +63,43 @@ function S.page(): any
 		return H.computer:get().deny
 	end)
 	return K.page(
-		"Computer Use",
+		"Computer use",
 		"Let agents use other apps on this Mac: read what a window shows, press buttons, type and use menus. "
 			.. "You approve every action, or allow one app until Kite quits.",
 		K.card({
-			K.row {
-				lead = K.iconTile("monitor"),
+			K.toggleRow {
 				title = "Let agents control other apps",
 				note = "Off by default. Stop an agent at any time: Esc twice in any app, or Stop on the red banner.",
-				control = Toggle {
-					label = "Let agents control other apps",
-					on = function()
-						return H.computer:get().enabled
-					end,
-					on_change = function(on: boolean)
-						H.act("computer_set_enabled", on)
-					end,
+				on = function()
+					return H.computer:get().enabled
+				end,
+				on_change = function(on: boolean)
+					H.act("computer_set_enabled", on)
+				end,
+			},
+		}),
+		K.section {
+			title = "macOS permissions",
+			K.card({
+				permission("accessibility", "Accessibility", "Needed for anything: reading windows, pressing and typing."),
+				permission("screen_recording", "Screen Recording", "Screenshots, the picture on approval cards and the live preview."),
+			}),
+		},
+		K.section {
+			title = "Never controlled",
+			K.card({
+				ui.column {
+					px = 16,
+					py = 12,
+					gap = 4,
+					ui.text { "Agents can't use these apps, even with Full Access.", text_size = T.type.body.size },
+					ui.text { NEVER, color = C.text_muted, text_size = T.type.small.size + 0.5, wrap = true, line_height = 17 },
 				},
-			},
-		}),
-		K.label("macOS permissions"),
-		K.card({
-			permission("accessibility", "Accessibility", "Needed for anything: reading windows, pressing and typing."),
-			permission("screen_recording", "Screen Recording", "Screenshots, the picture on approval cards and the live preview."),
-		}),
-		K.label("Never controlled"),
-		K.card({
-			ui.column {
-				px = 16,
-				py = 14,
-				gap = 6,
-				ui.text { "Agents can't use these apps, even with Full Access:", weight = 500, text_size = T.type.label.size + 0.5 },
-				ui.text { NEVER, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 18 },
-			},
-		}),
-		K.label("Also never"),
-		ui.column {
-			gap = 10,
+			}),
+		},
+		K.section {
+			title = "Also never",
+			action = K.hint("Your own additions"),
 			ui.show(function()
 				return #deny:get() > 0
 			end, function()
@@ -110,12 +107,40 @@ function S.page(): any
 					return e
 				end)
 			end),
-			ui.row {
-				gap = 8,
-				items = "end",
-				Field { label = "App name or bundle id", value = added, placeholder = "Messages or com.apple.MobileSMS", mono = true, grow = 1, on_enter = add },
-				B.button { "Add", on_click = add },
-			},
+			K.card({
+				K.row {
+					title = "Add an app",
+					note = "Its name or bundle id, such as Messages or com.apple.MobileSMS.",
+					controls = {
+						ui.input {
+							label = "App name or bundle id",
+							value = added,
+							placeholder = "Messages",
+							placeholder_color = C.text_faint,
+							w = 200,
+							h = 28,
+							px = 10,
+							rounded = T.radius.md,
+							bg = C.raised,
+							border = 1,
+							border_color = C.clear,
+							focus = { border_color = C.accent },
+							color = C.text,
+							caret_color = C.accent,
+							font = T.font.mono,
+							text_size = T.type.mono.size,
+							on_key = function(e: any): boolean?
+								if e.key == "Enter" then
+									add()
+									return true
+								end
+								return nil
+							end,
+						},
+						K.action { label = "Add", on_click = add },
+					},
+				},
+			}),
 		}
 	)
 end

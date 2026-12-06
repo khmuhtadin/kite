@@ -1,9 +1,14 @@
 --!strict
--- Settings › Providers: the agents found on this Mac and whether they're signed in, then OpenAI-compatible
--- providers (name, base URL, model, API key to the Keychain).
+-- Settings › Providers, laid out as Ask's: Plans (the agents found on this Mac, which use their own sign-in), API keys
+-- (well-known OpenAI-compatible APIs), On this Mac (Ollama, LM Studio), Custom providers (any /v1 endpoint), and
+-- Options (whether Claude Code and Codex outside Kite can use it). Every provider is a `kite.providers` entry saved
+-- with `save_provider` (its API key to the Keychain); a row's form opens in place under it.
+--   P.page()    the page
+--   P.fill(p)   opens the form on provider `p` ({ name, base_url, model }), as an agent asking for a key does
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
+local Logos = require("../kit/logos")
 local Toast = require("../kit/toast")
 local H = require("../host")
 local Names = require("./agent/names")
@@ -12,163 +17,311 @@ local K = require("./settings_kit")
 local C, M = T.color, T.motion
 local P = {}
 
-local function agentRow(a: any): any
-	local signedIn = a.signed_in ~= false
-	local version = Names.version(a)
-	return K.row {
-		lead = Names.chip(a, 34, C.card),
-		title = Names.name(a),
-		note = if a.kind == "openai" then "Provider · " .. version elseif version ~= "" then "Version " .. version else nil,
-		control = if signedIn then K.pill("Ready", C.done, C.orb_done) else K.pill("Not signed in", C.warning, C.warning_wash),
-	}
+type Preset = { name: string, logo: string, base_url: string, model: string, pitch: string, keys: string? }
+local KEYS: { Preset } = {
+	{ name = "OpenRouter", logo = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", pitch = "Models from many labs on one key.", keys = "https://openrouter.ai/settings/keys" },
+	{ name = "OpenAI", logo = "openai", base_url = "https://api.openai.com/v1", model = "gpt-5", pitch = "OpenAI's API, billed to your key.", keys = "https://platform.openai.com/api-keys" },
+	{ name = "Anthropic", logo = "claude", base_url = "https://api.anthropic.com/v1", model = "claude-sonnet-4-5", pitch = "Claude models through Anthropic's API, billed to your key.", keys = "https://console.anthropic.com/settings/keys" },
+	{ name = "Gemini", logo = "gemini", base_url = "https://generativelanguage.googleapis.com/v1beta/openai", model = "gemini-2.5-pro", pitch = "Gemini models through Google AI Studio, billed to your key.", keys = "https://aistudio.google.com/apikey" },
+	{ name = "xAI", logo = "xai", base_url = "https://api.x.ai/v1", model = "grok-4", pitch = "Grok models through xAI's API, billed to your key.", keys = "https://console.x.ai" },
+}
+local LOCAL: { Preset } = {
+	{ name = "Ollama", logo = "ollama", base_url = "http://localhost:11434/v1", model = "qwen3:14b", pitch = "Models running in Ollama on this Mac." },
+	{ name = "LM Studio", logo = "lmstudio", base_url = "http://localhost:1234/v1", model = "local-model", pitch = "Models running in LM Studio on this Mac." },
+}
+local presetNames: { [string]: boolean } = {}
+for _, p in KEYS do
+	presetNames[p.name] = true
+end
+for _, p in LOCAL do
+	presetNames[p.name] = true
 end
 
+-- The open form: the row it sits under (a provider's name; "+" a new custom one; nil closed) and its fields.
+local formFor = ui.state("provider_form_for", nil :: string?)
 local form = {
 	name = ui.state("provider_name", ""),
 	base_url = ui.state("provider_url", ""),
 	model = ui.state("provider_model", ""),
 	api_key = ui.state("provider_key", ""),
 }
-local PRESETS = {
-	{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5" },
-	{ name = "Ollama", base_url = "http://localhost:11434/v1", model = "qwen3:14b" },
-	{ name = "LM Studio", base_url = "http://localhost:1234/v1", model = "local-model" },
-}
-local function fill(p: { name: string, base_url: string, model: string })
+
+local function saved(name: string): any
+	for _, p in H.providers:get() do
+		if p.name == name then
+			return p
+		end
+	end
+	return nil
+end
+
+local function open(at: string, p: { name: string, base_url: string, model: string })
 	form.name:set(p.name)
 	form.base_url:set(p.base_url)
 	form.model:set(p.model)
 	form.api_key:set("")
-end
-P.fill = fill
-
-local function providerRow(p: { name: string, base_url: string, model: string, has_key: boolean }): any
-	return ui.row {
-		px = 16,
-		py = 13,
-		gap = 14,
-		items = "center",
-		K.iconTile("plug", C.accent_text, C.accent_wash),
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			gap = 4,
-			ui.row {
-				gap = 8,
-				items = "center",
-				ui.text { p.name, weight = 500, text_size = T.type.label.size + 0.5 },
-				if p.has_key then K.pill("Key in Keychain", C.done, C.orb_done) else K.pill("No key", C.text_muted, C.raised),
-			},
-			ui.text { p.model .. "  ·  " .. p.base_url, color = C.text_muted, text_size = T.type.small.size, truncate = true, font = T.font.mono },
-		},
-		B.icon { icon = "pencil", tooltip = "Edit", size = 15, on_click = function()
-			fill(p)
-		end },
-		B.icon { icon = "trash", tooltip = "Remove", size = 15, on_click = function()
-			H.act("remove_provider", p.name)
-			Toast.show("Removed " .. p.name)
-		end },
-	}
+	formFor:set(at)
 end
 
-local function providerForm(): any
+function P.fill(p: { name: string, base_url: string, model: string })
+	open(p.name, p)
+end
+
+-- The form under a row. `kind`: "key" (a preset with a key), "local" (no key), "custom" (every field).
+local function providerForm(kind: string): any
 	local canSave = ui.computed(function()
 		return form.name:get() ~= "" and form.base_url:get() ~= "" and form.model:get() ~= ""
 	end)
-	local presets = {}
-	for _, p in PRESETS do
-		table.insert(presets, B.button { p.name, size = "sm", on_click = function()
-			fill(p)
-		end })
+	local function save()
+		if not canSave:peek() then
+			return
+		end
+		local key = form.api_key:peek()
+		H.act("save_provider", {
+			name = form.name:peek(),
+			base_url = form.base_url:peek(),
+			model = form.model:peek(),
+			api_key = if key ~= "" then key else nil,
+		})
+		Toast.show("Saved " .. form.name:peek(), { kind = "success" })
+		formFor:set(nil)
 	end
-	return K.card({
+	return ui.column {
+		px = 16,
+		pt = 4,
+		pb = 14,
+		gap = 12,
+		if kind == "custom" then Field { label = "Name", value = form.name, placeholder = "Groq, my vLLM box…" } else nil,
 		ui.row {
-			px = 16,
-			pt = 14,
-			pb = 12,
-			gap = 6,
-			items = "center",
-			ui.text { "Start from", color = C.text_muted, text_size = T.type.small.size, mr = 4 },
-			table.unpack(presets),
+			gap = 12,
+			Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1, on_enter = save },
+			Field { label = "Base URL", value = form.base_url, placeholder = "https://…/v1", mono = true, grow = 1, on_enter = save },
 		},
-		ui.column {
-			px = 16,
-			py = 16,
-			gap = 14,
-			ui.row {
-				gap = 12,
-				Field { label = "Name", value = form.name, placeholder = "OpenRouter", grow = 1 },
-				Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1 },
-			},
-			Field { label = "Base URL", value = form.base_url, placeholder = "https://…/v1", mono = true },
-			Field { label = "API key", value = form.api_key, placeholder = "sk-…", secure = true, hint = "Kept in the macOS Keychain, never in a file." },
-		},
+		if kind ~= "local"
+			then Field {
+				label = "API key",
+				value = form.api_key,
+				secure = true,
+				hint = "Kept in the macOS Keychain, never in a file. Left empty, a saved key stays.",
+				on_enter = save,
+			}
+			else nil,
 		ui.row {
-			px = 16,
-			py = 12,
 			gap = 8,
 			justify = "end",
-			bg = C.window,
-			B.button { "Clear", tone = "ghost", on_click = function()
-				fill({ name = "", base_url = "", model = "" })
+			K.action { label = "Cancel", tone = "ghost", on_click = function()
+				formFor:set(nil)
 			end },
 			B.button {
-				"Save provider",
+				"Save",
 				tone = "primary",
+				size = "sm",
 				opacity = ui.tween(canSave, { from = 0.4, to = 1, duration = M.fast }),
-				on_click = function()
-					if not canSave:peek() then
-						return
-					end
-					local key = form.api_key:peek()
-					H.act("save_provider", {
-						name = form.name:peek(),
-						base_url = form.base_url:peek(),
-						model = form.model:peek(),
-						api_key = if key ~= "" then key else nil,
-					})
-					Toast.show("Saved " .. form.name:peek(), { kind = "success" })
-					fill({ name = "", base_url = "", model = "" })
-				end,
+				on_click = save,
 			},
 		},
-	})
+	}
+end
+
+local function logoTile(id: string): any
+	return ui.div {
+		w = 28,
+		h = 28,
+		shrink = 0,
+		rounded = T.radius.md,
+		items = "center",
+		justify = "center",
+		bg = C.raised,
+		Logos.mark(id, 15),
+	}
+end
+
+local function removeButton(name: string): any
+	return B.icon { icon = "trash", tooltip = "Remove", size = 14, on_click = function()
+		if formFor:peek() == name then
+			formFor:set(nil)
+		end
+		H.act("remove_provider", name)
+		Toast.show("Removed " .. name)
+	end }
+end
+
+-- A well-known provider: its pitch until it's added, then its model and key; the form opens under it.
+local function presetRow(p: Preset, kind: string): any
+	local function edit()
+		open(p.name, saved(p.name) or p)
+	end
+	return ui.column {
+		w_full = true,
+		K.row {
+			lead = logoTile(p.logo),
+			title = p.name,
+			note = function()
+				local s = saved(p.name)
+				if not s then
+					return p.pitch
+				end
+				local key = if kind == "local" then "" elseif s.has_key then "  ·  Key in Keychain" else "  ·  No key"
+				return s.model .. key
+			end,
+			control = ui.presence(function()
+				return if saved(p.name) then "on" else "off"
+			end, function(state: string): any
+				if state == "on" then
+					return ui.row {
+						gap = 6,
+						items = "center",
+						K.pill("Active", C.done, C.orb_done),
+						B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = edit },
+						removeButton(p.name),
+					}
+				end
+				return ui.row {
+					gap = 10,
+					items = "center",
+					if p.keys
+						then K.link { label = "Get a key", icon = "external", on_click = function()
+							H.act("new_tab", p.keys)
+						end }
+						else nil,
+					K.action { label = if kind == "local" then "Add" else "Add key", on_click = edit },
+				}
+			end),
+		},
+		ui.show(function()
+			return formFor:get() == p.name
+		end, function()
+			return providerForm(kind)
+		end),
+	}
+end
+
+local function customRow(p: { name: string, base_url: string, model: string, has_key: boolean }): any
+	return ui.column {
+		w_full = true,
+		K.row {
+			lead = logoTile("openai:" .. p.name),
+			title = p.name,
+			note = p.model .. "  ·  " .. p.base_url,
+			mono_note = true,
+			controls = {
+				if p.has_key then K.pill("Key in Keychain", C.done, C.orb_done) else K.pill("No key", C.text_muted, C.raised),
+				B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = function()
+					open(p.name, p)
+				end },
+				removeButton(p.name),
+			},
+		},
+		ui.show(function()
+			return formFor:get() == p.name
+		end, function()
+			return providerForm("custom")
+		end),
+	}
+end
+
+-- An agent found on this Mac: its plan is its own sign-in.
+local function planRow(a: any): any
+	local signedIn = a.signed_in ~= false
+	local version = Names.version(a)
+	return K.row {
+		lead = Names.chip(a, 28, C.card),
+		title = Names.name(a),
+		note = if signedIn
+			then (if version ~= "" then "Version " .. version else "Signed in")
+			else "Not signed in. Run it once in Terminal and sign in there; Kite picks it up.",
+		control = if signedIn then K.pill("Ready", C.done, C.orb_done) else K.pill("Not signed in", C.warning, C.warning_wash),
+	}
+end
+
+local function externalRow(id: string, name: string): any
+	return K.toggleRow {
+		title = "Use Kite in " .. name,
+		note = "Adds Kite's MCP bridge and browser skill to " .. name .. "'s own config, outside Kite.",
+		on = function()
+			return H.external:get()[id] == true
+		end,
+		on_change = function(v: boolean)
+			H.act(if v then "connect_external" else "disconnect_external", { agent = id })
+		end,
+	}
 end
 
 function P.page(): any
+	local plans = ui.computed(function()
+		local out = {}
+		for _, a in H.agents:get() do
+			if a.kind ~= "openai" then
+				table.insert(out, a)
+			end
+		end
+		return out
+	end)
+	local customs = ui.computed(function()
+		local out = {}
+		for _, p in H.providers:get() do
+			if not presetNames[p.name] then
+				table.insert(out, p)
+			end
+		end
+		return out
+	end)
+	local keyRows, localRows = {}, {}
+	for _, p in KEYS do
+		table.insert(keyRows, presetRow(p, "key"))
+	end
+	for _, p in LOCAL do
+		table.insert(localRows, presetRow(p, "local"))
+	end
 	return K.page(
 		"Providers",
-		"The agents Kite found on this Mac, and any OpenAI-compatible endpoint you add. They work with their own tools; Kite is the one place they ask you.",
-		K.label("On this Mac"),
-		ui.show(function()
-			return #H.agents:get() > 0
-		end, function()
-			return K.listCard(H.agents, agentRow, function(a: any)
-				return a.id
-			end)
-		end, function()
-			return K.emptyNote("No agents found", "Install Claude Code, Codex or an ACP agent such as OpenCode, then reopen Settings. Or add a provider below.")
-		end),
-		ui.text {
-			"Signed out? Run the agent once in a terminal (claude, codex, opencode…) and sign in there; Kite picks it up.",
-			color = C.text_faint,
-			text_size = T.type.small.size,
-			wrap = true,
-			line_height = 18,
-			mt = -10,
+		"Connect a model to turn on the assistant. Agents found on this Mac use their own sign-in; API keys stay in the macOS Keychain.",
+		K.section {
+			title = "Plans",
+			action = K.hint("Included in what you already pay for"),
+			ui.show(function()
+				return #plans:get() > 0
+			end, function()
+				return K.listCard(plans, planRow, function(a: any)
+					return a.id
+				end)
+			end, function()
+				return K.emptyNote("No agents found", "Install Claude Code, Codex or an ACP agent such as OpenCode, then reopen Settings.")
+			end),
 		},
-		K.label("Providers"),
-		ui.show(function()
-			return #H.providers:get() > 0
-		end, function()
-			return K.listCard(H.providers, providerRow, function(p: any)
-				return p.name
-			end)
-		end, function()
-			return K.emptyNote("No providers yet", "Add one below: OpenRouter, a local Ollama or LM Studio, or any /v1 endpoint.")
-		end),
-		K.label("Add a provider"),
-		providerForm()
+		K.section { title = "API keys", action = K.hint("Billed per token to your key"), K.card(keyRows) },
+		K.section { title = "On this Mac", action = K.hint("Free, on your own hardware"), K.card(localRows) },
+		K.section {
+			title = "Custom providers",
+			action = K.action { label = "Add provider", on_click = function()
+				open("+", { name = "", base_url = "", model = "" })
+			end },
+			ui.show(function()
+				return formFor:get() == "+"
+			end, function()
+				return K.card({ ui.column { pt = 14, providerForm("custom") } })
+			end),
+			ui.show(function()
+				return #customs:get() > 0
+			end, function()
+				return K.listCard(customs, customRow, function(p: any)
+					return p.name
+				end)
+			end, function()
+				return ui.show(function()
+					return formFor:get() ~= "+"
+				end, function()
+					return K.emptyNote("No custom providers", "Any OpenAI-compatible /v1 endpoint: Groq, Together, your own vLLM box.")
+				end)
+			end),
+		},
+		K.section {
+			title = "Options",
+			K.card({
+				externalRow("claude-code", "Claude Code"),
+				externalRow("codex", "Codex"),
+			}),
+		}
 	)
 end
 

@@ -437,11 +437,11 @@ local function header(): any
 		press_scale = 1,
 		h = 26,
 		mx = 10,
-		pl = 11,
+		pl = 9,
 		pr = 8,
-		gap = 6,
+		gap = 4,
 		rounded = T.radius.sm,
-		color = C.text_faint,
+		color = C.text_muted,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
@@ -467,11 +467,10 @@ local function header(): any
 			dropInto(p, Bookmarks.TOP, nil)
 			Bookmarks.shown:set(true)
 		end,
-		Tabtools.caps("BOOKMARKS"),
+		ui.text { "Bookmarks", text_size = T.type.small.size, weight = 500 },
 		ui.div {
-			color = C.text_faint,
-			rotate = ui.tween(Bookmarks.shown, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
-			Icons.icon("chevron_right", 11),
+			rotate = ui.tween(Bookmarks.shown, { from = -90, to = 0, duration = M.base, ease = M.ease.out }),
+			Icons.icon("chevron_down", 10),
 		},
 		ui.div { grow = 1 },
 		ui.text {

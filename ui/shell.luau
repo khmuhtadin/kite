@@ -151,13 +151,8 @@ local function standIn(): any
 				grow = split.ratios[i] or 1,
 				basis = 0,
 				min_w = 0,
-				rounded = T.radius.sm,
+				rounded = T.radius.card,
 				overflow = "hidden",
-				border = 1,
-				border_color = function()
-					local t = H.tab(id)
-					return if t and t.active then C.accent_line else C.clear
-				end,
 				standInPage(function()
 					return H.tab(id)
 				end),
@@ -277,20 +272,28 @@ end
 
 -- The page card: the load bar along its top, the web view, and what Kite draws over the page (split dividers, the
 -- peek's frame, the switcher, a page's dialog sheet, the private lock).
+-- A split shows its panes as cards of their own (Tabtools.overlay frames them): the card itself goes clear.
 function Shell.page(): any
+	local split = ui.computed(function()
+		return H.split:get().shown
+	end)
 	return ui.column {
 		grow = 1,
 		min_w = 0,
 		relative = true,
 		rounded = T.radius.card,
 		overflow = "hidden",
-		bg = C.page,
+		bg = function()
+			return if split:get() then C.window else C.page
+		end,
 		border = 1,
 		border_color = function()
 			local t = H.active()
+			if split:get() then
+				return C.clear
+			end
 			return if t and Pages.private(t.id) then C.private_line else C.line_subtle
 		end,
-		shadow = T.shadow.card,
 		progressBar(),
 		pageRow(),
 		Newtab.view(),

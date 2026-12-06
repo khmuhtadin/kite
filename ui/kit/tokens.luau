@@ -194,21 +194,21 @@ theme()
 -- Geist for the interface, Iowan Old Style (a macOS system serif) for display: titles of dialogs and empty states.
 T.font = { sans = "Geist", display = "Iowan Old Style", mono = "Menlo" }
 local TYPE = {
-	display = { size = 28, weight = 500 }, -- empty states (the display face)
-	heading = { size = 21, weight = 500 }, -- a settings page, a dialog (the display face)
-	title = { size = 16, weight = 600 },
-	body = { size = 14, weight = 400 },
-	label = { size = 13.5, weight = 500 },
-	small = { size = 12.5, weight = 400 },
-	mono = { size = 12.5, weight = 400 },
-	caps = { size = 11, weight = 600 }, -- section labels, tracked
+	display = { size = 26, weight = 500 }, -- empty states (the display face)
+	heading = { size = 20, weight = 500 }, -- a settings page, a dialog (the display face)
+	title = { size = 15, weight = 600 },
+	body = { size = 13, weight = 400 },
+	label = { size = 12.5, weight = 500 },
+	small = { size = 11.5, weight = 400 },
+	mono = { size = 11.5, weight = 400 },
+	caps = { size = 10.5, weight = 600 }, -- section labels, tracked
 }
 T.type = {}
 for k, v in TYPE do
 	T.type[k] = table.clone(v)
 end
 
-T.radius = { xs = 4, sm = 7, md = 10, lg = 12, card = 14, xl = 16, pill = 999 }
+T.radius = { xs = 4, sm = 6, md = 8, lg = 10, card = 10, xl = 14, pill = 999 }
 
 -- Two elevations: raised (menus, popovers) and overlay (dialogs, toasts). Shadows are warm-black, not grey.
 T.shadow = {}
@@ -223,26 +223,27 @@ local function shadows()
 	T.shadow.card = { { y = 1, blur = 2, color = c(0.4) }, { y = 8, blur = 24, color = c(0.25) } }
 end
 shadows()
+-- Compact (the default density): Ask-like rows and gutters. `T.apply` widens them for "comfortable".
 T.size = {
-	sidebar = 264, -- the default width; the user's is `kite.sidebar_width`
+	sidebar = 210, -- the default width; the user's is `kite.sidebar_width` (sidebar.rs DEFAULT_WIDTH)
 	sidebar_min = 160,
 	sidebar_collapse = 120, -- dragged narrower than this, the sidebar folds away on release
 	sidebar_max = 480,
 	titlebar = 44, -- the strip the traffic lights sit in
-	row = 36, -- a tab row
-	icon_button = 30,
+	row = 28, -- a tab row
+	icon_button = 26,
 	icon = 16,
-	field = 38,
-	gap = 10, -- the window's inner margin around the page card
+	field = 30,
+	gap = 6, -- the window's inner margin around the page card
 	edge = 10, -- the left edge that peeks a hidden sidebar
 	menu_w = 280,
-	menu_row = 36,
-	tooltip = 26,
-	panel = 420, -- the agent panel's default width
+	menu_row = 30,
+	tooltip = 24,
+	panel = 380, -- the agent panel's default width
 	panel_min = 320,
 	panel_max = 660,
-	button = 34,
-	button_sm = 28,
+	button = 30,
+	button_sm = 26,
 	switch_w = 36,
 	switch_h = 21,
 }
@@ -297,12 +298,12 @@ function T.apply(a: { kind: string, density: string?, text_size: number?, dither
 	for k, v in TYPE do
 		T.type[k].size = math.floor(v.size * scale * 2 + 0.5) / 2
 	end
-	local compact = a.density == "compact"
 	for k, v in SIZE do
 		(T.size :: any)[k] = v
 	end
-	if compact then
-		T.size.row, T.size.field, T.size.menu_row, T.size.gap, T.size.sidebar = 30, 34, 30, 7, 248
+	if a.density == "comfortable" then
+		T.size.row, T.size.field, T.size.menu_row, T.size.gap, T.size.icon_button = 34, 36, 34, 10, 30
+		T.size.button, T.size.button_sm = 34, 28
 	end
 	T.fx.dither = a.dither ~= false
 	T.fx.grain = a.grain ~= false

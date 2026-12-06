@@ -7,12 +7,12 @@
 -- the window's left edge peeks it back in, over the page. Its right edge drags to resize it (`kite.sidebar_width`,
 -- 160–480 points, kept; a double click puts the default back), and the page follows. Dragged under 120 it slides
 -- off and fades, and let go there it folds away as ⌘S does (⌘S, or dragging the peeked sidebar's edge out, brings
--- it back at its width); let go between 120 and 160, it springs back to 160. Under 240 it goes compact: back,
--- forward and reload, the omnibox's chips, Tidy, the archive and downloads move into ⋯ menus.
+-- it back at its width); let go between 120 and 160, it springs back to 160. Under 200 it goes compact: rows keep
+-- their × for the pointer, Tidy waits in the space's menu; back, forward and reload go into ⋯ when they don't fit.
 --
--- Top to bottom: the strip (with the page popup), the omnibox (with the bookmark star), pinned tabs as a grid of
--- favicons (with a page's unread count), Bookmarks, the space's tabs, the agent, and the foot (the space's
--- profile, spaces, search, the archive, downloads).
+-- Top to bottom: the strip, the omnibox (the page's icon, the bookmark star and the site controls), pinned tabs as a
+-- row of small tiles (with a page's unread count), Bookmarks, recent agent chats, Tidy, New Tab and the space's tabs,
+-- and the foot (downloads, the space's name with its menu, the profile).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
@@ -26,6 +26,7 @@ local Activity = require("./activity")
 local Bookmarks = require("./bookmarks")
 local Extensions = require("./extensions")
 local Settings = require("./settings")
+local Header = require("./agent/header")
 local Resize = require("../kit/resize")
 local Tip = require("../kit/tooltip")
 local H = require("../host")
@@ -41,13 +42,13 @@ Sidebar.peek = ui.state("sidebar_peek", false)
 -- The width: the drag's while one goes on (never under the minimum: narrower, the sidebar slides off instead),
 -- else `kite.sidebar_width` (tracked).
 local dragging = ui.state("sidebar_dragging", false)
-local dragWidth = ui.state("sidebar_drag_width", 264)
+local dragWidth = ui.state("sidebar_drag_width", S.sidebar)
 function Sidebar.width(): number
 	return if dragging:get() then math.max(dragWidth:get(), S.sidebar_min) else H.sidebar_width:get()
 end
 
--- Compact: the omnibox drops its chips, rows their hints, the foot keeps the profile, the space and search.
-local NARROW = 240
+-- Compact: rows drop their hints and keep × for the pointer.
+local NARROW = 200
 function Sidebar.narrow(): boolean
 	return Sidebar.width() < NARROW
 end
@@ -86,9 +87,9 @@ local function stripRoom(): number
 	return Sidebar.width() - Sidebar.lightsInset() - 8 - S.icon_button
 end
 
--- Room for ⋯ and back, forward, reload; narrower, they go into ⋯ too.
+-- Room for back, forward and reload; narrower, they go into ⋯.
 local function navShown(): boolean
-	return stripRoom() >= 4 * S.icon_button
+	return stripRoom() >= 3 * S.icon_button
 end
 
 -- Back, forward and reload (stop while loading); the sidebar's strip and the page's own while it's hidden.
@@ -149,53 +150,34 @@ function Sidebar.lightsInset(): number
 	return if area then area.x + 2 else 78
 end
 
--- The strip's ⋯ when it's too narrow for Activity and the page popup: a menu with both (the popup opens from it), and
--- back, forward and reload when they don't fit either.
+-- The strip's ⋯ when it's too narrow for back, forward and reload.
 local moreOpen = ui.state("sidebar_more_open", false)
 Sidebar.moreOpen = moreOpen
 local function moreMenu(): any
-	return Extensions.button(Menu.menu {
+	return Menu.menu {
 		open = moreOpen,
 		label = "More",
-		w = 220,
+		w = 200,
 		placement = { side = "bottom", align = "start", offset = 6 },
 		anchor = B.icon { icon = "dots", tooltip = "More", on_click = function()
 			moreOpen:set(not moreOpen:peek())
 		end },
 		build = function()
-			local items = {}
-			if not navShown() then
-				local t = H.active()
-				table.insert(items, Menu.item { label = "Back", icon = "back", shortcut = "⌘[", disabled = not (t and t.can_back),
+			local t = H.active()
+			return ui.column {
+				Menu.item { label = "Back", icon = "back", shortcut = "⌘[", disabled = not (t and t.can_back), on_click = function()
+					H.act("back")
+				end },
+				Menu.item { label = "Forward", icon = "forward", shortcut = "⌘]", disabled = not (t and t.can_forward),
 					on_click = function()
-						H.act("back")
-					end })
-				table.insert(items, Menu.item { label = "Forward", icon = "forward", shortcut = "⌘]",
-					disabled = not (t and t.can_forward), on_click = function()
 						H.act("forward")
-					end })
-				table.insert(items, Menu.item { label = "Reload", icon = "reload", shortcut = "⌘R", on_click = function()
+					end },
+				Menu.item { label = "Reload", icon = "reload", shortcut = "⌘R", on_click = function()
 					H.act("reload")
-				end })
-				table.insert(items, Menu.separator())
-			end
-			if H.ai_enabled:peek() then
-				table.insert(items, Menu.item { label = "Agent Activity", icon = "activity", on_click = function()
-					H.act("toggle_activity")
-				end })
-			end
-			table.insert(items, Menu.item { label = "Page and Extensions", icon = "sliders", on_click = function()
-				ui.after(M.overlay_exit + 20, Extensions.toggle)
-			end })
-			return ui.column(items)
+				end },
+			}
 		end,
-	})
-end
-
--- Room after the traffic lights for the hide button, Activity (with its count), the page popup and back, forward,
--- reload; narrower, Activity and the popup go into ⋯.
-local function stripRoomy(): boolean
-	return stripRoom() >= if H.ai_enabled:get() then 162 else 120
+	}
 end
 
 local function toolbar()
@@ -206,13 +188,10 @@ local function toolbar()
 		pr = 8,
 		pl = Sidebar.lightsInset,
 		Sidebar.toggleButton(),
-		ui.show(stripRoomy, function()
-			return ui.row { items = "center", Activity.button(), Extensions.button() }
-		end, moreMenu),
 		ui.div { grow = 1 },
 		ui.show(navShown, function()
 			return ui.row { items = "center", Sidebar.navButtons() }
-		end),
+		end, moreMenu),
 	}
 end
 
@@ -326,25 +305,33 @@ local function omnibox()
 	return ui.row {
 		mx = 10,
 		h = S.field,
-		pl = 11,
-		pr = function()
-			return if Sidebar.narrow() then 11 else 4
-		end,
-		gap = 8,
+		pl = 9,
+		pr = 4,
+		gap = 7,
 		items = "center",
 		rounded = T.radius.md,
-		bg = ui.tween(focused, { from = C.field, to = C.inset, duration = M.fast, ease = M.ease.out }),
+		bg = ui.tween(focused, { from = C.raised, to = C.inset, duration = M.fast, ease = M.ease.out }),
 		border = 1,
-		border_color = ui.tween(focused, { from = C.line_subtle, to = C.accent, duration = M.base, ease = M.ease.out }),
+		border_color = ui.tween(focused, { from = C.clear, to = C.accent, duration = M.base, ease = M.ease.out }),
 		color = ui.tween(focused, { from = C.text_muted, to = C.accent_text, duration = M.base, ease = M.ease.out }),
+		-- The page's icon (the glass on a new tab, the lock chip on a private one).
 		ui.show(Pages.activePrivate, Pages.privateChip, function()
-			return Icons.icon("search", 15)
+			return ui.switch(function()
+				local t = H.active()
+				return if t and string.match(t.url, "^https?://") then tostring(t.id) else "search"
+			end, {
+				search = function()
+					return Icons.icon("search", 14)
+				end,
+			}, function(key: string)
+				return Tabtools.favicon(tonumber(key) :: number, 14)
+			end)
 		end),
 		ui.input {
 			ref = Sidebar.omnibox,
 			label = "Address and search",
 			value = text,
-			placeholder = "Search or enter address",
+			placeholder = "Search or URL",
 			placeholder_color = C.text_muted,
 			select_on_focus = true,
 			grow = 1,
@@ -355,7 +342,7 @@ local function omnibox()
 			bg = C.clear,
 			border = 0,
 			color = C.text,
-			text_size = T.type.body.size,
+			text_size = T.type.label.size,
 			caret_color = C.accent,
 			focus = { border = 0 },
 			on_focus = function()
@@ -402,18 +389,18 @@ local function omnibox()
 				return false
 			end,
 		},
-		-- Compact, just the address: the page's chips live in ⋯ › Page and Extensions, the star on ⌘D.
+		-- Wide, the page's chips; otherwise they live in the site controls.
 		ui.show(function()
-			return not Sidebar.narrow()
+			return Sidebar.width() >= 300
 		end, Pages.chips),
 		-- The star: bookmark the page (⌘D), or remove its bookmark.
 		ui.show(function()
 			local t = H.active()
-			return t ~= nil and string.match(t.url, "^https?://") ~= nil and not Sidebar.narrow()
+			return t ~= nil and string.match(t.url, "^https?://") ~= nil
 		end, function()
 			return B.pressable(Tip.add({
-				w = 26,
-				h = 26,
+				w = 22,
+				h = 22,
 				shrink = 0,
 				justify = "center",
 				rounded = T.radius.sm,
@@ -428,14 +415,26 @@ local function omnibox()
 					return if Bookmarks.marked() then "on" else "off"
 				end, {
 					on = function()
-						return Icons.icon("star_fill", 14)
+						return Icons.icon("star_fill", 13)
 					end,
 					off = function()
-						return Icons.icon("star", 14)
+						return Icons.icon("star", 13)
 					end,
 				}),
 			}, "Bookmark this page", "⌘D"))
 		end),
+		-- Site controls: the page's actions, its permissions and blockers, the extensions.
+		Extensions.button(B.pressable(Tip.add({
+			w = 22,
+			h = 22,
+			shrink = 0,
+			justify = "center",
+			rounded = T.radius.sm,
+			color = C.text_muted,
+			hover = { bg = C.selected, color = C.text },
+			on_click = Extensions.toggle,
+			Icons.icon("sliders", 13),
+		}, "Site controls"))),
 	}, suggestions(shown, sel, go)
 end
 
@@ -619,9 +618,9 @@ local function tabRow(id: number)
 		w = function()
 			return Sidebar.width() - 20 - Tabtools.depth(folder()) * 14
 		end,
-		pl = 11,
-		pr = 4,
-		gap = 10,
+		pl = 9,
+		pr = 2,
+		gap = 8,
 		relative = true,
 		rounded = T.radius.md,
 		bg = function()
@@ -668,7 +667,7 @@ local function tabRow(id: number)
 				overflow = "hidden",
 				layout_id = "tab_selection",
 				ui.div(Sh.fill({ absolute = true, left = 0, top = 0, bottom = 0, w = "70%" }, Sh.recipe.glow, C.accent, if T.dark then 0.34 else 0.22)),
-				ui.div { absolute = true, left = 0, top = 9, bottom = 9, w = 3, rounded = 2, bg = C.accent },
+				ui.div { absolute = true, left = 0, top = 8, bottom = 8, w = 2, rounded = 1, bg = C.accent },
 			}
 		end),
 		-- The kite tail sweeps the row while its page loads.
@@ -1082,10 +1081,12 @@ local function splitRow(): any
 	}
 end
 
--- The pinned grid's columns: three, two when the sidebar is narrow.
-local GRID_GAP = 6
+-- The pinned tiles: one row of small tiles while they fit (at least 34 points each), wrapping after; three across
+-- at most when there are few.
+local GRID_GAP, TILE_H = 4, 30
 local function gridColumns(): number
-	return if Sidebar.width() >= 190 then 3 else 2
+	local fit = math.max(math.floor((Sidebar.width() - 20 + GRID_GAP) / (34 + GRID_GAP)), 1)
+	return math.min(math.max(#Tabtools.pinned:get(), 3), fit)
 end
 
 -- A pinned tab in the grid: just its icon, lit while active.
@@ -1103,7 +1104,7 @@ local function pinnedTile(id: number): any
 	end)
 	return B.pressable(hoverCard(id, dragProps(id, {
 		press_scale = 1,
-		h = 44,
+		h = TILE_H,
 		w = function()
 			local n = gridColumns()
 			return (Sidebar.width() - 20 - GRID_GAP * (n - 1)) / n
@@ -1118,14 +1119,14 @@ local function pinnedTile(id: number): any
 				return C.accent_wash
 			end
 			local t = tab()
-			return if active:get() then C.selected elseif t and t.sleeping then C.clear else C.card
+			return if active:get() then C.selected elseif t and t.sleeping then C.clear else C.raised
 		end,
 		border = 1,
 		border_color = function()
 			if moving:get() then
 				return C.accent
 			end
-			return if active:get() then C.accent_line else C.line_subtle
+			return if active:get() then C.accent_line else C.clear
 		end,
 		hover = { bg = C.raised },
 		label = function()
@@ -1163,10 +1164,10 @@ local function pinnedTile(id: number): any
 			end, function()
 				return ui.div {
 					absolute = true,
-					left = 13,
-					top = 12,
-					w = 14,
-					h = 14,
+					left = 12,
+					top = 9,
+					w = 13,
+					h = 13,
 					rounded = T.radius.xs,
 					items = "center",
 					justify = "center",
@@ -1184,7 +1185,7 @@ local function pinnedTile(id: number): any
 				return ui.div {
 					absolute = true,
 					left = 10,
-					top = -7,
+					top = -5,
 					h = 15,
 					min_w = 15,
 					px = 4,
@@ -1193,7 +1194,7 @@ local function pinnedTile(id: number): any
 					justify = "center",
 					bg = C.danger,
 					border = 1.5,
-					border_color = C.card,
+					border_color = C.raised,
 					pointer_events = false,
 					ui.text {
 						function()
@@ -1223,7 +1224,7 @@ local function pinnedGrid(): any
 		local n = gridColumns()
 		local cellW = (Sidebar.width() - 20 + GRID_GAP) / n
 		local col = math.clamp(math.floor(x / cellW), 0, n - 1)
-		local row = math.max(math.floor(y / (44 + GRID_GAP)), 0)
+		local row = math.max(math.floor(y / (TILE_H + GRID_GAP)), 0)
 		local others = {}
 		for _, t in Tabtools.pinned:peek() do
 			if t ~= tab then
@@ -1242,7 +1243,7 @@ local function pinnedGrid(): any
 			return if cells() > 0 or Tabtools.dragging:get() ~= nil then 4 else 0
 		end,
 		min_h = function()
-			return if cells() == 0 and Tabtools.dragging:get() ~= nil then 44 else 0
+			return if cells() == 0 and Tabtools.dragging:get() ~= nil then TILE_H else 0
 		end,
 		rounded = T.radius.md,
 		border = function()
@@ -1290,11 +1291,11 @@ end
 
 local function newTabRow()
 	return B.pressable {
-		h = S.row - 2,
+		h = S.row,
 		mx = 10,
-		pl = 11,
-		pr = 12,
-		gap = 10,
+		pl = 9,
+		pr = 10,
+		gap = 8,
 		rounded = T.radius.md,
 		color = C.text_muted,
 		hover = { bg = C.raised, color = C.text },
@@ -1319,7 +1320,7 @@ local function newTabRow()
 			end
 			return items
 		end,
-		ui.div { w = S.icon, items = "center", Icons.icon("plus", 16) },
+		ui.div { w = S.icon, items = "center", Icons.icon("plus", 14) },
 		ui.text { "New Tab", grow = 1, truncate = true, text_size = T.type.body.size },
 		ui.show(function()
 			return not Sidebar.narrow()
@@ -1329,41 +1330,115 @@ local function newTabRow()
 	}
 end
 
--- The agent button at the sidebar's foot: the status orb, the open chat, and the panel's shortcut.
-local function agentRow()
-	return ui.show(H.ai_enabled, function()
-		return B.pressable {
-			h = function()
-				return if Sidebar.narrow() then S.row else 42
-			end,
-			mx = 10,
-			mb = 4,
-			pl = 10,
-			pr = 12,
-			gap = 10,
-			rounded = T.radius.lg,
-			color = C.text_secondary,
-			border = 1,
-			border_color = ui.tween(H.panel, { from = C.line_subtle, to = C.accent_line, duration = M.base, ease = M.ease.out }),
-			hover = { bg = C.raised, color = C.text },
-			bg = ui.tween(H.panel, { from = C.card, to = C.raised, duration = M.base, ease = M.ease.out }),
-			on_click = function()
-				H.act("toggle_panel")
-			end,
-			Orb { status = H.status, size = 20 },
-			ui.text {
-				function()
-					local chat = H.chat:get()
-					return if chat and chat.title ~= "New chat" then chat.title else "Agent"
-				end,
-				grow = 1,
-				truncate = true,
-				weight = 500,
-			},
+-- Recent agent chats, a line each: a chat glyph (its orb while it runs), the title and when it was last touched. The
+-- header folds them, and holds Activity and New Chat.
+local chatsOpen = ui.persist("sidebar_chats_open", true)
+local recentChats = ui.computed(function(): { any }
+	local list = {}
+	for _, c in H.chats:get() do
+		if (c :: any).parent == nil and #list < 4 then
+			table.insert(list, c)
+		end
+	end
+	return list
+end)
+
+-- "22:22" today, "4 Dec" before.
+local function when(t: number): string
+	if os.date("%Y%j", t) == os.date("%Y%j") then
+		return os.date("%H:%M", t) :: string
+	end
+	return (string.gsub(os.date("%d %b", t) :: string, "^0", ""))
+end
+
+local function chatRow(c: any): any
+	local running = ui.computed(function(): string?
+		for _, r in H.running:get() do
+			if r.chat == c.id then
+				return if r.pending_approval then "waiting" else r.status
+			end
+		end
+		return nil
+	end)
+	return B.pressable {
+		press_scale = 1,
+		h = S.row,
+		w = function()
+			return Sidebar.width() - 20
+		end,
+		mx = 10,
+		pl = 9,
+		pr = 8,
+		gap = 8,
+		rounded = T.radius.md,
+		color = C.text_secondary,
+		hover = { bg = C.raised, color = C.text },
+		label = c.title,
+		on_click = function()
+			H.act("open_chat", c.id)
+		end,
+		ui.div {
+			w = S.icon,
+			shrink = 0,
+			items = "center",
+			color = C.text_faint,
 			ui.show(function()
-				return not Sidebar.narrow()
+				return running:get() ~= nil
 			end, function()
-				return ui.text { "⌘E", color = C.text_faint, text_size = T.type.small.size }
+				return Orb {
+					status = function()
+						return running:get() or "working"
+					end,
+					size = 12,
+				}
+			end, function()
+				return Icons.icon("chat", 13)
+			end),
+		},
+		ui.text { c.title, grow = 1, min_w = 0, truncate = true, text_size = T.type.label.size },
+		ui.text { when(c.updated), shrink = 0, color = C.text_faint, text_size = T.type.small.size - 0.5, tabular = true },
+	}
+end
+
+local function chats(): any
+	return ui.show(H.ai_enabled, function()
+		return ui.column {
+			ui.row {
+				h = S.icon_button,
+				mx = 10,
+				pl = 4,
+				items = "center",
+				B.pressable {
+					press_scale = 1,
+					h = 22,
+					px = 5,
+					gap = 4,
+					rounded = T.radius.sm,
+					color = C.text_muted,
+					hover = { bg = C.raised, color = C.text_secondary },
+					role = "button",
+					label = "Chats",
+					on_click = function()
+						chatsOpen:set(not chatsOpen:peek())
+					end,
+					ui.text { "Chats", text_size = T.type.small.size, weight = 500 },
+					ui.div {
+						rotate = ui.tween(chatsOpen, { from = -90, to = 0, duration = M.base, ease = M.ease.out }),
+						Icons.icon("chevron_down", 10),
+					},
+				},
+				ui.div { grow = 1 },
+				Activity.button(),
+				B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", size = 13, on_click = Header.newChat },
+			},
+			ui.show(chatsOpen, function()
+				return ui.each(recentChats, chatRow, {
+					key = function(c: any)
+						return c.id .. c.title .. c.updated
+					end,
+					enter = { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
+					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+				})
 			end),
 		}
 	end)
@@ -1388,11 +1463,11 @@ local function profileSwitcher(): any
 		open = profileOpen,
 		label = "Profile for new tabs",
 		w = 240,
-		placement = { side = "top", align = "start", offset = 6 },
+		placement = { side = "top", align = "end", offset = 6 },
 		anchor = B.pressable(Tip.add({
-			h = 30,
-			pl = 4,
-			pr = 6,
+			h = 26,
+			pl = 3,
+			pr = 3,
 			gap = 6,
 			shrink = 0,
 			rounded = T.radius.pill,
@@ -1405,18 +1480,13 @@ local function profileSwitcher(): any
 			on_click = function()
 				profileOpen:set(not profileOpen:peek())
 			end,
-			Profiles.mark(spaceProfile, 22),
+			Profiles.mark(spaceProfile, 20),
 			ui.show(function()
 				return Sidebar.width() >= 300
 			end, function()
 				return ui.text { name, max_w = 72, truncate = true, text_size = T.type.label.size, weight = 500 }
 			end),
-			-- Compact, just the mark (the room goes to the space and ⋯).
-			ui.show(function()
-				return not Sidebar.narrow()
-			end, function()
-				return Icons.icon("chevron_down", 11)
-			end),
+
 		}, "Profile for new tabs")),
 		build = function()
 			local items = { Menu.header("NEW TABS OPEN IN") }
@@ -1437,59 +1507,18 @@ local function profileSwitcher(): any
 	}
 end
 
--- Search: the command palette (new tab and search, `open_palette`).
-local function searchButton(): any
-	return B.icon { icon = "search", tooltip = "Search tabs, bookmarks and history", keys = "⌘K", size = 15, on_click = function()
-		H.act("open_palette")
-	end }
-end
-
--- The compact foot's ⋯: the archive and downloads, their popovers opening from it.
-local footMoreOpen = ui.state("sidebar_foot_more_open", false)
-Sidebar.footMoreOpen = footMoreOpen
-local function footMore(): any
-	local function later(open: any): () -> ()
-		return function()
-			ui.after(M.overlay_exit + 20, function()
-				open:set(true)
-			end)
-		end
-	end
-	return Tabtools.archive(Pages.downloads(Menu.menu {
-		open = footMoreOpen,
-		label = "More",
-		w = 200,
-		placement = { side = "top", align = "end", offset = 6 },
-		anchor = B.icon { icon = "dots", tooltip = "More", on_click = function()
-			footMoreOpen:set(not footMoreOpen:peek())
-		end },
-		build = function()
-			return ui.column {
-				Menu.item { label = "Archive", icon = "archive", on_click = later(Tabtools.archiveOpen) },
-				Menu.item { label = "Downloads", icon = "download", on_click = later(Pages.downloadsOpen) },
-			}
-		end,
-	}))
-end
-
--- The foot's width left for the spaces: less its margins, the profile switcher (its name from 300), the gaps, the
--- archive, search and downloads.
-local function spaceRoom(): number
-	return Sidebar.width() - 20 - 50 - (if Sidebar.width() >= 300 then 78 else 0) - 8 - 3 * 30 - 2
-end
-
 -- The sidebar's content, as tall as its column.
 function Sidebar.view(): any
 	return ui.column {
 		w = Sidebar.width,
 		shrink = 0,
 		h_full = true,
-		gap = 6,
+		gap = 4,
 		toolbar(),
 		ui.column { gap = 4, omnibox() },
-		ui.div { h = 4 },
 		pinnedGrid(),
 		Bookmarks.section(Sidebar.width),
+		chats(),
 		Tabtools.header(Sidebar.narrow),
 		newTabRow(),
 		ui.scroll {
@@ -1508,21 +1537,26 @@ function Sidebar.view(): any
 				key = function(id: any)
 					return id
 				end,
-				gap = 2,
+				gap = 1,
 				pb = 8,
 				animate = { spring = T.spring() },
 				enter = { opacity = { 0, 1 }, y = { -6, 0 }, duration = M.medium, ease = M.ease.enter },
 				exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
 			}),
 		},
-		agentRow(),
-		-- Compact: the profile, the space and search, the rest in ⋯.
-		ui.show(Sidebar.narrow, function()
-			return ui.row { h = 40, mx = 6, mb = 6, gap = 2, items = "center", profileSwitcher(), Tabtools.spacePicker(),
-				ui.div { grow = 1 }, footMore(), searchButton() }
-		end, function()
-			return Tabtools.spaceBar(ui.row { gap = 2, items = "center", searchButton(), Pages.downloads() }, profileSwitcher(), spaceRoom)
-		end),
+		-- The foot: downloads, the space's name (its menu: spaces, the space's actions, the archive), the profile.
+		ui.row {
+			h = 36,
+			mx = 8,
+			mb = 4,
+			items = "center",
+			on_navigate = function(e: any)
+				H.act("space_step", if e.direction == "forward" then 1 else -1)
+			end,
+			ui.row { w = 40, shrink = 0, Pages.downloads() },
+			ui.row { grow = 1, min_w = 0, justify = "center", Tabtools.spacePicker() },
+			ui.row { w = 40, shrink = 0, justify = "end", profileSwitcher() },
+		},
 	}
 end
 

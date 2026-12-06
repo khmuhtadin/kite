@@ -360,6 +360,11 @@ wrap_request_context_handler! {
 /// Create `profile`'s request context (main thread). CEF loads its Chrome profile from disk after this returns,
 /// and a browser can't be created in it before: `then` runs when it can.
 fn load(profile: &str, then: impl FnOnce() + 'static) -> RequestContext {
+    let id = profile.to_string();
+    let then = move || {
+        crate::extensions::apply(&id);
+        then();
+    };
     let dir = cache_dir(profile);
     let _ = std::fs::create_dir_all(&dir);
     let settings =
@@ -456,6 +461,7 @@ pub fn invoke(name: &str, a: &Json) {
                 }
             });
             CONTEXTS.with(|c| c.borrow_mut().remove(id));
+            crate::extensions::forget_profile(id);
             publish();
             crate::agent_runner::publish();
         }

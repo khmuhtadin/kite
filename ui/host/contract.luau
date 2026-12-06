@@ -1049,4 +1049,18 @@ for _, name in { "skills_refresh", "skills_reveal" } do
 	table.insert(M.actions, name)
 end
 
+-- ── Sleeping tabs, memory mode, duplicates (settings phase 2, group b) ────────────────────────────────────────────
+-- `kite.tab_sleep`: TabSleep, saved in prefs.json. Hidden tabs sleep after `minutes` (0: the memory mode's time:
+--   lenient 6 hours, balanced 20 minutes, aggressive 5 minutes) unless `enabled` is false; pinned ones too unless
+--   `keep_pinned`. Tabs on screen, playing sound or using the camera or microphone never sleep.
+export type TabSleep = { enabled: boolean, minutes: number, keep_pinned: boolean, mode: string }
+-- Actions:
+--   set_tab_sleep         arg: { enabled: boolean?, minutes: number?, keep_pinned: boolean?, mode: string? } (each optional)
+--   sleep_other_tabs      no arg: every awake tab not on screen sleeps now (but those that stay awake)
+--   close_duplicate_tabs  no arg: the current space's unpinned tabs on one url keep the copy used last; a `kite.notice`
+--   set_space_profile     also takes { space: number, profile: string }
+for _, name in { "set_tab_sleep", "sleep_other_tabs", "close_duplicate_tabs" } do
+	table.insert(M.actions, name)
+end
+
 return M

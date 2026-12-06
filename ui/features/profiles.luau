@@ -136,8 +136,8 @@ function P.picker(props: { open: any, current: () -> string, pick: (string) -> (
 	end)
 end
 
--- Colour dots; the current one ringed.
-local function swatches(current: () -> string, pick: (string) -> ()): any
+-- Colour dots; the current one ringed (Settings › Spaces uses them too).
+function P.swatches(current: () -> string, pick: (string) -> ()): any
 	local dots = {}
 	for _, color in Tabtools.COLORS do
 		local on = ui.computed(function()
@@ -197,7 +197,16 @@ local function profileRow(p: Profile): any
 				return current().name
 			end,
 			note = function()
+				local n = 0
+				for _, s in H.spaces:get() do
+					if (H.space_profiles:get()[tostring(s.id)] or "default") == p.id then
+						n += 1
+					end
+				end
 				local tabs = plural(tabCount(p.id), "tab") .. " open"
+				if n > 0 then
+					tabs ..= " · new tabs of " .. plural(n, "space")
+				end
 				return if p.id == "default" then "Kite's own sign-ins · " .. tabs else tabs
 			end,
 			control = ui.show(confirming, function()
@@ -247,7 +256,7 @@ local function profileRow(p: Profile): any
 					ui.div {
 						h = T.size.field,
 						justify = "center",
-						swatches(function()
+						P.swatches(function()
 							return current().color
 						end, function(color: string)
 							H.act("edit_profile", { id = p.id, color = color })
@@ -285,7 +294,7 @@ local function newForm(): any
 				ui.div {
 					h = T.size.field,
 					justify = "center",
-					swatches(function()
+					P.swatches(function()
 						return color:get()
 					end, function(c: string)
 						color:set(c)
@@ -300,12 +309,14 @@ end
 function P.page(): any
 	return K.page(
 		"Profiles",
-		"Each profile keeps its own sign-ins, cookies and site data, so two accounts of one site stay open side by side. To sign in to a profile, open a tab in it and sign in. A chat's agent browses in the chat's profile.",
-		K.listCard(H.profiles, profileRow, function(p: any)
-			return p.id
-		end),
-		K.label("New profile"),
-		newForm(),
+		"Each profile keeps its own sign-ins, cookies and site data, so two accounts of one site stay open side by side. To sign in to a profile, open a tab in it and sign in. A chat's agent browses in the chat's profile, and each space opens new tabs in the profile set in Spaces.",
+		K.section {
+			title = "Profiles",
+			K.listCard(H.profiles, profileRow, function(p: any)
+				return p.id
+			end),
+		},
+		K.section { title = "New profile", newForm() },
 		K.callout("Private tabs stay apart from every profile, and agents never see them.")
 	)
 end

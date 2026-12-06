@@ -62,13 +62,6 @@ return function(H: any, mock: { [string]: any })
 			H.notice:set({ id = 9000 + os.time(), text = "Imported from " .. name .. ": 42 bookmarks, 9,250 history entries, 3 passwords, 2,113 sign-in cookies, 4 extensions found", kind = "success" })
 		end)
 	end
-	-- Gallery: Settings › Import after Arc came over (its Keychain refused for one entry).
-	function mock.import_done()
-		local d = done("arc", "Arc")
-		d.counts.cookies = nil
-		d.errors.cookies = "macOS didn't give Kite the Keychain password (Arc Safe Storage). Import again and choose Allow."
-		H.import:set(d)
-	end
 
 	-- ── Assistant and capabilities ──────────────────────────────────────────────────────────────────────────────
 	H.assistant:set({

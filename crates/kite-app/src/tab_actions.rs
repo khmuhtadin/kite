@@ -24,6 +24,8 @@ pub const ACTIONS: &[&str] = &[
     "set_archive_hours",
     "split_tabs",
     "close_split",
+    "unsplit_tab",
+    "move_split",
     "split_beside",
     "split_new_tab",
     "set_divider",
@@ -156,6 +158,16 @@ pub fn invoke(name: &str, a: &Json) {
                 t.split(&list);
             }
             "close_split" => t.model.close_split(),
+            "unsplit_tab" => {
+                if let Some(tab) = id(a) {
+                    t.model.unsplit(tab);
+                }
+            }
+            "move_split" => {
+                if let Some(before) = id(&a["before"]) {
+                    t.model.move_split_before(before);
+                }
+            }
             // A tab dropped on the page: beside it, on the side it was dropped.
             "split_beside" => {
                 if let (Some(active), Some(tab)) = (t.active_id(), id(&a["tab"])) {
@@ -192,6 +204,7 @@ pub fn invoke(name: &str, a: &Json) {
             "switcher_cancel" => t.end_switch(None, true),
             _ => unreachable!("not a tab action: {name}"),
         }
+        t.set_homes();
         t.changed();
     });
 }

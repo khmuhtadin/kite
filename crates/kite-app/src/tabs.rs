@@ -678,13 +678,60 @@ impl Tabs {
         self.publish();
     }
 
-    /// The user closed a tab: remember it in the recently closed list (private tabs never), then close it.
+    /// The user closed a tab: remember it in the recently closed list (private tabs never), then close it. A
+    /// pinned tab only unloads (unload_pinned).
     pub fn close_remembered(&mut self, id: TabId) {
+        if self.unload_pinned(id) {
+            return;
+        }
         if let Some(t) = self.tabs.iter().find(|t| t.id == id && !crate::private::is_private(t.id)) {
             let c = crate::closed::Closed { url: t.url.clone(), title: t.title.clone(), profile: crate::profiles::of_tab(id), closed: now() };
             crate::closed::push(&mut self.closed, c);
         }
         self.close(id);
+    }
+
+    /// Pinned tabs get their home address (tab_model::set_homes): the page they were pinned on.
+    pub fn set_homes(&mut self) {
+        let urls: Vec<(TabId, String)> = self.tabs.iter().map(|t| (t.id, t.url.clone())).collect();
+        self.model.set_homes(|id| urls.iter().find(|(t, _)| *t == id).map(|(_, u)| u.clone()));
+    }
+
+    /// Close a pinned tab's page but keep its tile: no browser, back at its home on the next click; the focus
+    /// moves to the next tab. False: not pinned.
+    fn unload_pinned(&mut self, id: TabId) -> bool {
+        self.set_homes();
+        let Some(home) = self.model.unload(id) else { return false };
+        let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t) && t != id).collect();
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return false };
+        if let Some(live) = tab.live.take() {
+            live.view.setHidden(true);
+            live.browser.host().unwrap().close_browser(1);
+        }
+        if !home.is_empty() {
+            tab.url = home;
+        }
+        tab.loading = false;
+        tab.progress = 0.0;
+        tab.picture = None;
+        tab.preview = None;
+        if tab.shot_shown {
+            tab.shot_shown = false;
+            self.host.image(&format!("shot{id}"), None);
+        }
+        crate::cdp::forget(id);
+        crate::previews::forget(id);
+        if self.active == Some(id) {
+            self.active = None;
+            let next = order.iter().find(|&&t| !self.model.place(t).is_some_and(|p| p.pinned)).or(order.first()).copied();
+            match next {
+                Some(next) => self.select(next),
+                None => self.open(next_id(), NEW_TAB_URL),
+            }
+            return true;
+        }
+        self.changed();
+        true
     }
 
     /// Reopen a recently closed tab (`index` in `kite.closed`; None: the newest) in its profile.
@@ -869,7 +916,7 @@ impl Tabs {
                 *index = if forward { (*index + 1) % n } else { (*index + n - 1) % n };
             }
             None => {
-                let tabs = self.model.mru_visible();
+                let tabs = self.model.switcher_order();
                 if tabs.len() < 2 {
                     return;
                 }

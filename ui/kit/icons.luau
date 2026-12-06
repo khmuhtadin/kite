@@ -20,6 +20,8 @@ local PATHS = {
 	search = svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
 	chevron_down = svg('<path d="M6 9l6 6 6-6"/>'),
 	chevron_right = svg('<path d="M9 6l6 6-6 6"/>'),
+	chevron_up = svg('<path d="M6 15l6-6 6 6"/>'),
+	chat = svg('<path d="M21 12a8.5 8.5 0 0 1-12.4 7.6L3 21l1.4-5.4A8.5 8.5 0 1 1 21 12z"/>'),
 	folder = svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
 	arrow_up = svg('<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>'),
 	square = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="#fff"/></svg>',

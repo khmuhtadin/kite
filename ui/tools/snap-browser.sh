@@ -9,9 +9,9 @@ BIN="${ZGX_BIN:-$HOME/Projects/kite-target/tools/bin}"
 mkdir -p "$OUT"
 ENTRIES=("$@")
 if [ ${#ENTRIES[@]} -eq 0 ]; then
-  ENTRIES=(browser shell:light shell:compact page:split page:peek page:switcher page:dialog:alert page:dialog:confirm
+  ENTRIES=(browser shell:light shell:comfortable shell:split page:split page:peek page:switcher page:dialog:alert page:dialog:confirm
     page:dialog:prompt page:dialog:beforeunload page:private page:locked page:zoom sidebar:tidying sidebar:light
-    pop:shield pop:boost pop:downloads pop:archive pop:space pop:spacemenu)
+    pop:shield pop:boost pop:downloads pop:archive pop:space)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!
@@ -26,7 +26,6 @@ for e in "${ENTRIES[@]}"; do
   i sleep 1100 >/dev/null
   out="$OUT/${e//:/-}.png"
   case "$e" in
-    pop:spacemenu) i snapshot 'role:menu' --out "$out" ;;
     pop:*) i snapshot "role:dialog \"$(label "$e")\"" --out "$out" ;;
     *) i snapshot '#stage' --out "$out" ;;
   esac

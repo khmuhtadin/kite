@@ -50,7 +50,7 @@ return function(H: any, mock: { [string]: any })
 	end
 
 	mock.set_sidebar_width = function(w: number?)
-		H.sidebar_width:set(math.clamp(math.floor((w or 264) + 0.5), 160, 480))
+		H.sidebar_width:set(math.clamp(math.floor((w or 210) + 0.5), 160, 480))
 	end
 	mock.toggle_bookmark = function()
 		local active: any = nil
@@ -183,7 +183,7 @@ return function(H: any, mock: { [string]: any })
 	local browserBefore = mock.browser
 	function mock.browser(name: string)
 		browserBefore(name)
-		H.sidebar_width:set(if name == "resize" then 360 else 264)
+		H.sidebar_width:set(if name == "resize" then 360 else 210)
 		siteInfo()
 	end
 end

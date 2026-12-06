@@ -5,7 +5,7 @@ use serde_json::{json, Value as Json};
 
 /// The defaults, and what each key accepts.
 fn defaults() -> Json {
-    json!({"theme": "auto", "density": "comfortable", "text_size": 13, "dither": true, "grain": true})
+    json!({"theme": "auto", "density": "compact", "text_size": 13, "dither": true, "grain": true})
 }
 
 fn valid(key: &str, v: &Json) -> bool {

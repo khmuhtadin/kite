@@ -1,7 +1,7 @@
 --!strict
 -- The panel's header, level with the traffic lights, as in Aside and Ask: the chat's title ▾ (its status orb; a gold
 -- count of approvals waiting anywhere), then new chat (⌘⇧E), full screen and close. The title opens the chat menu:
--- the project, the timeline and settings, the chats running now, and every chat (resting on one shows its first
+-- the timeline and settings, the chats running now, and every chat (resting on one shows its first
 -- lines). The agent and model are the composer's pill (loadouts).
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -11,7 +11,6 @@ local Popover = require("../../kit/popover")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
-local Projects = require("./projects")
 local Running = require("./running")
 local Timeline = require("./timeline")
 local History = require("./history")
@@ -134,7 +133,7 @@ local function chip(icon: string, text: string, on_click: () -> ()): any
 	}
 end
 
--- The title's menu: the project, timeline and settings; the chats running now; every chat.
+-- The title's menu: the timeline and settings; the chats running now; every chat.
 local function chatMenu(): any
 	local rows = {}
 	for _, c in H.chats:peek() do
@@ -153,7 +152,6 @@ local function chatMenu(): any
 			gap = 2,
 			min_w = 0,
 			items = "center",
-			Projects.picker(),
 			if steps > 0
 				then chip("clock", steps .. (if steps == 1 then " step" else " steps"), function()
 					Header.menuOpen:set(false)
@@ -192,7 +190,7 @@ local function titleButton(): any
 		on_click = function()
 			Header.menuOpen:set(not Header.menuOpen:peek())
 		end,
-		Orb { status = H.status, size = 16 },
+		Orb { status = H.status, size = 14 },
 		ui.text {
 			function()
 				local chat = H.chat:get()
@@ -201,10 +199,10 @@ local function titleButton(): any
 			shrink = 1,
 			min_w = 0,
 			truncate = true,
-			weight = 600,
+			weight = 500,
 			text_size = T.type.label.size,
 		},
-		ui.div { shrink = 0, color = C.text_muted, Icons.icon("chevron_down", 14) },
+		ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_down", 12) },
 		ui.show(function()
 			return H.pending_count:get() > 0
 		end, function()
@@ -261,11 +259,11 @@ function Header.view(): any
 				build = chatMenu,
 			},
 		},
-		B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", size = 15, on_click = Header.newChat },
-		B.icon { icon = "expand", tooltip = "Full screen", size = 15, on_click = function()
+		B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", size = 14, on_click = Header.newChat },
+		B.icon { icon = "expand", tooltip = "Full screen", size = 14, on_click = function()
 			H.act("agent_fullscreen")
 		end },
-		B.icon { icon = "close", tooltip = "Close panel", keys = "⌘E", on_click = function()
+		B.icon { icon = "close", tooltip = "Close panel", keys = "⌘E", size = 14, on_click = function()
 			H.act("toggle_panel")
 		end },
 	}

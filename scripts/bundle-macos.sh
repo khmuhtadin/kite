@@ -103,6 +103,9 @@ done
 # Luau UI.
 rsync -a --delete --exclude '.DS_Store' "$ROOT/ui/" "$APP/Contents/Resources/ui/"
 
+# Third-party licences.
+rsync -a --delete "$ROOT/licenses/" "$APP/Contents/Resources/licenses/"
+
 # Sign inside out (never --deep): the framework's libraries, the framework,
 # each helper with its entitlements, then the app. With a real identity the
 # executables get the hardened runtime (an ad-hoc one cannot have it: library

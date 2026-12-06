@@ -51,6 +51,7 @@ mod popups;
 mod prefs;
 mod previews;
 mod private;
+mod privacy;
 mod profiles;
 mod projects;
 mod providers;
@@ -193,6 +194,7 @@ fn main() {
             sidebar::install(&host);
             extensions::install(&host);
             import_engine::install(&host);
+            privacy::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

@@ -37,20 +37,8 @@ function G.page(): any
 		"General",
 		nil,
 		K.section {
-			title = "AI",
+			title = "Notifications",
 			K.card({
-				K.toggleRow {
-					title = "Kite AI",
-					note = function()
-						return if H.ai_enabled:get()
-							then "Agents, automations and the MCP server are on."
-							else "Off: no agent starts, automations wait, the MCP server stops and the agent panel hides."
-					end,
-					on = H.ai_enabled,
-					on_change = function(v: boolean)
-						H.act("set_ai_enabled", v)
-					end,
-				},
 				K.toggleRow {
 					title = "Notifications",
 					note = "While Kite is in the background: an automation finished, an approval waits, a subagent finished.",

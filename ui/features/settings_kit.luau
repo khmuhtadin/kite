@@ -31,7 +31,7 @@ local GROUP_R = 12
 local function read(v: any): any
 	if type(v) == "function" then
 		return v()
-	elseif type(v) == "table" and v.get then
+	elseif type(v) == "table" or type(v) == "userdata" then
 		return v:get()
 	end
 	return v

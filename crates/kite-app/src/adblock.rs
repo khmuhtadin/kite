@@ -109,7 +109,7 @@ fn kind(t: ResourceType) -> Option<&'static str> {
 
 /// CSS hiding the ad elements the lists name for `url`'s site.
 pub fn cosmetic_css(url: &str) -> Option<String> {
-    if !url.starts_with("http") || OFF.lock().unwrap().contains(&crate::pages::site(url)) {
+    if !url.starts_with("http") || !crate::privacy::block_ads() || OFF.lock().unwrap().contains(&crate::pages::site(url)) {
         return None;
     }
     let guard = ENGINE.read().unwrap();
@@ -185,6 +185,9 @@ wrap_resource_request_handler! {
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
             let Some(request) = request else { return ReturnValue::CONTINUE };
+            if crate::privacy::gpc() {
+                request.set_header_by_name(Some(&CefString::from("Sec-GPC")), Some(&CefString::from("1")), 1);
+            }
             let t = request.resource_type();
             if t == ResourceType::MAIN_FRAME {
                 // A new page: its count starts over.
@@ -194,6 +197,9 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE;
             }
             let Some(kind) = kind(t) else { return ReturnValue::CONTINUE };
+            if !crate::privacy::block_ads() {
+                return ReturnValue::CONTINUE;
+            }
             let page = browser
                 .and_then(|b| b.main_frame())
                 .map(|f| CefString::from(&f.url()).to_string())

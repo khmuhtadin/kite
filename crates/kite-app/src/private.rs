@@ -90,6 +90,7 @@ fn watch() {
             LOCKED.set(true);
             publish();
         }
+        forget_closed();
         let shown_private = tabs::with(|t| t.active_id()).flatten().is_some_and(is_private);
         let hide = LOCKED.get() && shown_private;
         CONTAINER.with(|c| {
@@ -101,6 +102,24 @@ fn watch() {
         });
         watch();
     });
+}
+
+/// Drop closed tabs from the private ones; once none is left, the in-memory session (cookies, cache) goes with
+/// them unless Settings › Private browsing keeps it until Kite quits (`private_erase`).
+fn forget_closed() {
+    let open: HashSet<TabId> = tabs::with(|t| t.urls().into_iter().map(|(id, _)| id).collect()).unwrap_or_default();
+    let mut private = PRIVATE.lock().unwrap();
+    let before = private.len();
+    private.retain(|id| open.contains(id));
+    let gone = private.len() != before;
+    let empty = private.is_empty();
+    drop(private);
+    if empty && crate::privacy::private_erase() {
+        CONTEXT.with(|c| c.borrow_mut().take());
+    }
+    if gone {
+        publish();
+    }
 }
 
 /// Ask for Touch ID (or the login password); unlock on success.

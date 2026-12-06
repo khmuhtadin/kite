@@ -231,7 +231,7 @@ fn filled(tab: TabId, id: i64) {
 
 /// What a person submitted on `tab` (main thread): offer to save it, or to update the saved password.
 fn submitted(tab: TabId, from: &str, username: String, password: String) {
-    if password.is_empty() || private::is_private(tab) {
+    if password.is_empty() || private::is_private(tab) || !crate::privacy::offer_save_logins() {
         return;
     }
     if AGENT_USED.lock().unwrap().get(&tab).is_some_and(|t| t.elapsed() < AGENT_QUIET) {

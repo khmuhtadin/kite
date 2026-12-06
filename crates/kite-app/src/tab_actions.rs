@@ -19,6 +19,7 @@ pub const ACTIONS: &[&str] = &[
     "delete_folder",
     "move_to_folder",
     "move_tab",
+    "move_folder",
     "restore_archived",
     "clear_archive",
     "set_archive_hours",
@@ -139,6 +140,13 @@ pub fn invoke(name: &str, a: &Json) {
                     t.model.move_before(tab, before);
                 } else if let (Some(tab), Some(after)) = (id(&a["tab"]), id(&a["after"])) {
                     t.model.move_after(tab, after);
+                }
+            }
+            "move_folder" => {
+                if let (Some(folder), Some(before)) = (id(&a["folder"]), id(&a["before"])) {
+                    t.model.move_folder(folder, before, false);
+                } else if let (Some(folder), Some(after)) = (id(&a["folder"]), id(&a["after"])) {
+                    t.model.move_folder(folder, after, true);
                 }
             }
             "restore_archived" => {

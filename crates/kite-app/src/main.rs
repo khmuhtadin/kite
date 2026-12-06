@@ -307,6 +307,8 @@ fn actions(host: &ScriptHost) {
     host.action("focus_page", |_| {
         tabs::with(|t| t.focus_page());
     });
+    // The sidebar foot menu's Quit Kite: as ⌘Q.
+    host.action("quit", |_| tabs::request_quit());
     // `kite.sidebar`: whether the tab sidebar shows, kept in `sidebar.json`.
     let path = data_dir().join("sidebar.json");
     let shown = Cell::new(std::fs::read_to_string(&path).map_or(true, |s| s.trim() != "false"));

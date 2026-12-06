@@ -591,16 +591,43 @@ local function liftedTile(id: number, w: number, h: number): any
 	}
 end
 
+-- Let go over the pinned grid: the tab goes where the grid showed it (last: pinned at the end).
+local function dropInGrid(tab: number)
+	local at = Tabtools.pinPreview:peek()
+	Tabtools.pinPreview:set(nil)
+	if not at or at.tab ~= tab then
+		return
+	end
+	if at.before ~= 0 then
+		H.act("move_tab", { tab = tab, before = at.before })
+		return
+	end
+	-- Last: after the last other tile (pin_tab leaves a pinned tab where it is).
+	local last = nil
+	for _, t in Tabtools.pinned:peek() do
+		if t ~= tab then
+			last = t
+		end
+	end
+	if last then
+		H.act("move_tab", { tab = tab, after = last })
+	else
+		H.act("pin_tab", { id = tab, pinned = true })
+	end
+end
+
 -- A tab's drag (`props.drag_preview` builds what follows the pointer).
 local function dragProps(id: number, props: { [string]: any }): { [string]: any }
 	props.on_drag = function()
 		Tabtools.dragging:set(id)
 		return { tab = id }
 	end
+	-- Let go over its own open slot (not a drop target: the dragged row is see-through), it lands where the list or
+	-- the grid shows it, as a drop on a row would.
 	props.on_drag_end = function()
 		Tabtools.dragging:set(nil)
-		Tabtools.pinPreview:set(nil)
-		Tabtools.listPreview:set(nil)
+		dropInGrid(id)
+		Tabtools.dropInList(id)
 		Tabtools.dropFolder:set(0)
 		Tabtools.splitSide:set("")
 	end
@@ -1172,11 +1199,11 @@ local function pinnedTile(id: number): any
 		local t = tab()
 		return t ~= nil and t.active
 	end)
-	-- The tile being dragged, where it would land: lit.
+	-- Dragged: its cell is an empty slot where it would land (the lifted copy follows the pointer); its icon stays
+	-- out of it, or two would show, the lifted one over the slot's. Dragged off the grid, its cell waits, faint.
 	local moving = ui.computed(function()
 		return Tabtools.dragging:get() == id and Tabtools.pinPreview:get() ~= nil
 	end)
-	-- Dragged off the grid: its cell waits, faint, for it to come back.
 	local away = ui.computed(function()
 		return Tabtools.dragging:get() == id and Tabtools.pinPreview:get() == nil
 	end)
@@ -1236,6 +1263,9 @@ local function pinnedTile(id: number): any
 			h = 20,
 			items = "center",
 			justify = "center",
+			opacity = function()
+				return if moving:get() then 0 else 1
+			end,
 			favicon(tab, id),
 			-- In the split: its mark on the icon's corner (the split's row shows it in the list).
 			ui.show(function()
@@ -1293,7 +1323,7 @@ end
 
 -- Pinned tabs (in every space) as a grid of icons, three a row (two when narrow). A tab dragged over it (a tile, or a row of the list)
 -- takes the cell under the pointer, the other tiles making room as it moves; let go, it is pinned there. Dragged off
--- the grid, the tiles go back. With none pinned it shows only during a drag, as a slot to drop on.
+-- the grid, the tiles go back. With none pinned it is empty.
 local function pinnedGrid(): any
 	local function cells(): number
 		return #Tabtools.pinned:get()
@@ -1315,22 +1345,13 @@ local function pinnedGrid(): any
 	end
 	return ui.div {
 		mx = 10,
+		-- With none pinned it takes no room, during a drag too: a slot opening above the list would push every row
+		-- down under the pointer as the drag starts (pin from the tab's menu).
 		mt = function()
-			return if cells() > 0 or Tabtools.dragging:get() ~= nil then 2 else 0
+			return if cells() > 0 then 2 else 0
 		end,
 		mb = function()
-			return if cells() > 0 or Tabtools.dragging:get() ~= nil then 4 else 0
-		end,
-		min_h = function()
-			return if cells() == 0 and Tabtools.dragging:get() ~= nil then TILE_H else 0
-		end,
-		rounded = T.radius.md,
-		border = function()
-			return if cells() == 0 and Tabtools.dragging:get() ~= nil then 1 else 0
-		end,
-		border_color = C.accent_line,
-		bg = function()
-			return if cells() == 0 and Tabtools.dragging:get() ~= nil then C.accent_wash else C.clear
+			return if cells() > 0 then 4 else 0
 		end,
 		drop_when = function(p: any)
 			return type(p) == "table" and p.tab ~= nil
@@ -1356,13 +1377,7 @@ local function pinnedGrid(): any
 			Tabtools.pinPreview:set(nil)
 		end,
 		on_drop = function(p: any)
-			local at = Tabtools.pinPreview:peek()
-			Tabtools.pinPreview:set(nil)
-			if at and at.before ~= 0 then
-				H.act("move_tab", { tab = p.tab, before = at.before })
-			else
-				H.act("pin_tab", { id = p.tab, pinned = true })
-			end
+			dropInGrid(p.tab)
 		end,
 		ui.each(Tabtools.pinned, pinnedTile, {
 			key = function(id: number)
@@ -1723,6 +1738,41 @@ local function profileSwitcher(): any
 	}
 end
 
+-- The foot menu's app entries, after the spaces and the space's actions: new tabs, the browser's panels,
+-- Settings and Quit. Panels open once the menu has gone.
+local function appMenuItems(): { any }
+	local function later(f: () -> ()): () -> ()
+		return function()
+			ui.after(M.overlay_exit + 20, f)
+		end
+	end
+	return {
+		Menu.separator(),
+		Menu.item { label = "New Tab", icon = "plus", shortcut = "⌘T", on_click = function()
+			H.act("new_tab")
+		end },
+		Menu.item { label = "New Private Tab", icon = "lock", shortcut = "⇧⌘N", on_click = function()
+			H.act("new_private_tab")
+		end },
+		Menu.separator(),
+		Menu.item { label = "Extensions", icon = "puzzle", on_click = later(function()
+			Extensions.view:set("manage")
+			Extensions.open:set(true)
+		end) },
+		Menu.item { label = "Downloads", icon = "download", on_click = later(function()
+			Pages.downloadsOpen:set(true)
+		end) },
+		Menu.separator(),
+		Menu.item { label = "Settings", icon = "gear", shortcut = "⌘,", on_click = later(function()
+			Settings.show()
+		end) },
+		Menu.separator(),
+		Menu.item { label = "Quit Kite", icon = "power", shortcut = "⌘Q", danger = true, on_click = function()
+			H.act("quit")
+		end },
+	}
+end
+
 -- The sidebar's content, as tall as its column.
 local height = ui.state("sidebar_height", 800)
 function Sidebar.view(): any
@@ -1780,7 +1830,7 @@ function Sidebar.view(): any
 				H.act("space_step", if e.direction == "forward" then 1 else -1)
 			end,
 			ui.row { w = 40, shrink = 0, Pages.downloads() },
-			ui.row { grow = 1, min_w = 0, justify = "center", Tabtools.spacePicker() },
+			ui.row { grow = 1, min_w = 0, justify = "center", Tabtools.spacePicker(appMenuItems) },
 			ui.row { w = 40, shrink = 0, justify = "end", profileSwitcher() },
 		},
 	}

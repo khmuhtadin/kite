@@ -563,7 +563,8 @@ function Bookmarks.section(width: () -> number, height: () -> number): any
 		return math.min(content(), math.clamp(h, lo, hi))
 	end
 	return ui.show(function()
-		return #H.bookmarks:get() > 0 or Tabtools.dragging:get() ~= nil
+		-- Not opened by a drag when there are none: it would push the tab list down under the pointer.
+		return #H.bookmarks:get() > 0
 	end, function()
 		return ui.column {
 			gap = 2,

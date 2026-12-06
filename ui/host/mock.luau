@@ -972,7 +972,7 @@ return function(H: any): { [string]: any }
 		mock.select_tab(id)
 	end
 	-- What needs the real tab model or an agent does nothing here.
-	for _, name in { "new_folder", "delete_folder", "move_tab", "split_tabs", "split_beside", "split_preview", "split_new_tab", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
+	for _, name in { "new_folder", "delete_folder", "move_tab", "move_folder", "quit", "split_tabs", "split_beside", "split_preview", "split_new_tab", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
 		mock[name] = function() end
 	end
 	-- ── Agent UX (contract "Agent UX") ──────────────────────────────────────────────────────────────────────────

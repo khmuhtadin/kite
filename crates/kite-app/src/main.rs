@@ -66,6 +66,7 @@ mod steer;
 mod store_glue;
 mod tab_actions;
 mod tab_model;
+mod tab_sleep;
 mod timeline;
 mod tabs;
 mod tasks;
@@ -189,6 +190,7 @@ fn main() {
             computer::install(&host);
             pages::install(&host);
             tab_actions::install(&host);
+            tab_sleep::install(&host);
             palette::install(&host);
             profiles::install(&host);
             sidebar::install(&host);

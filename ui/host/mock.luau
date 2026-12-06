@@ -2327,6 +2327,26 @@ return function(H: any): { [string]: any }
 			openTab()
 		end
 	end
+	-- Sleeping tabs, memory mode, duplicates (contract: settings phase 2, group b).
+	mock.set_tab_sleep = function(a: any)
+		H.tab_sleep:update(function(t)
+			for k, v in a do
+				t[k] = v
+			end
+		end)
+	end
+	mock.sleep_other_tabs = function()
+		H.tabs:update(function(tabs)
+			for _, t in tabs do
+				if not t.active and not (H.tab_sleep:peek().keep_pinned and (t :: any).pinned) then
+					t.sleeping = true
+				end
+			end
+		end)
+	end
+	mock.close_duplicate_tabs = function()
+		H.notice:set({ id = os.time(), text = "No duplicate tabs", kind = "success" })
+	end
 	require("./mock_computer")(H, mock)
 	require("./mock_fullagent")(H, mock)
 	require("./mock_panel")(H, mock)

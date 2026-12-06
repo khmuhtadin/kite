@@ -2,7 +2,7 @@
 //! that the Luau layout places (`ui.host_view { name = "web" }`). Only the
 //! active tab's view is shown.
 //!
-//! Sleep: a tab not shown for `KITE_TAB_SLEEP_MINUTES` (default 20) closes its
+//! Sleep: a tab not shown for a while (tab_sleep.rs; default 20 minutes) closes its
 //! browser and keeps its url, title, favicon and a screenshot taken as it was
 //! last hidden; selecting it opens the url again. The active tab, and tabs
 //! playing audio or using the camera or microphone, never sleep.
@@ -717,17 +717,51 @@ impl Tabs {
         devtools(&live.browser, PLAYING_ID, "Runtime.evaluate", json!({"expression": PLAYING_JS, "returnByValue": true}));
     }
 
-    /// Every awake tab not shown for the sleep timeout.
+    /// Every awake tab not shown for the sleep timeout (tab_sleep.rs); pinned ones too unless kept awake.
     pub fn sleep_idle(&mut self) {
+        let Some(after) = crate::tab_sleep::after() else { return };
         let idle: Vec<TabId> = self
             .tabs
             .iter()
-            .filter(|t| t.live.is_some() && t.seen.elapsed() >= sleep_after())
+            .filter(|t| t.live.is_some() && t.seen.elapsed() >= after && self.may_sleep(t.id))
             .map(|t| t.id)
             .collect();
         for id in idle {
             self.sleep(id);
         }
+    }
+
+    fn may_sleep(&self, id: TabId) -> bool {
+        !(crate::tab_sleep::keep_pinned() && self.model.place(id).is_some_and(|p| p.pinned))
+    }
+
+    /// "Sleep other tabs now": every awake tab not shown, but those that stay awake.
+    pub fn sleep_others(&mut self) {
+        let awake: Vec<TabId> = self.tabs.iter().filter(|t| t.live.is_some() && self.may_sleep(t.id)).map(|t| t.id).collect();
+        for id in awake {
+            self.sleep(id);
+        }
+    }
+
+    /// "Close duplicates": the current space's unpinned tabs open on one url keep the copy used last.
+    pub fn close_duplicates(&mut self) {
+        let list: Vec<(TabId, String, u64)> = self
+            .model
+            .places
+            .iter()
+            .filter(|p| p.space == self.model.space && !p.pinned)
+            .filter_map(|p| {
+                let t = self.tabs.iter().find(|t| t.id == p.id)?;
+                Some((p.id, t.url.clone(), if Some(p.id) == self.active { u64::MAX } else { p.used }))
+            })
+            .collect();
+        let close = crate::tab_sleep::duplicates(&list);
+        let n = close.len();
+        for id in close {
+            self.close(id);
+        }
+        let text = if n == 0 { "No duplicate tabs".to_string() } else { format!("Closed {n} duplicate tab{}", if n == 1 { "" } else { "s" }) };
+        crate::agent_runner::notice(json!({"text": text, "kind": "success"}));
     }
 
     /// Agent tabs whose group finished go to sleep, and those nobody looked at close later (orchestra::release).
@@ -1560,11 +1594,6 @@ const PLAYING_ID: i32 = SHOT_ID + 1;
 /// "tab is audible" signal).
 const PLAYING_JS: &str =
     "[...document.querySelectorAll('audio,video')].some(m => !m.paused && !m.muted && m.volume > 0)";
-
-fn sleep_after() -> Duration {
-    let minutes = std::env::var("KITE_TAB_SLEEP_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(20);
-    Duration::from_secs(minutes * 60)
-}
 
 /// Checks for idle tabs once a minute, from now on.
 pub fn start_sleep_timer() {

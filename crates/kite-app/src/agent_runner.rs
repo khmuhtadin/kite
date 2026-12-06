@@ -455,7 +455,16 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
     let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
     projects::attach_new_chat(id);
     crate::fullscreen::carry(open_id(), id);
+    let start = loadouts::default_loadout().filter(|l| l.agent == agent);
     with(|st| {
+        if let Some(l) = start {
+            if let Some(m) = l.model {
+                st.chat_models.insert(id, m);
+            }
+            if let Some(e) = l.effort {
+                st.chat_efforts.insert(id, e);
+            }
+        }
         st.chats.insert(id, Chat::new(id, "New chat".into(), agent, cwd));
         if let Some(left) = st.open {
             memory::chat_left(left);
@@ -876,6 +885,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         if fresh && !st.plain.contains(&id) {
             preface.push_str(&crate::assistant::preamble());
             preface.push_str(&memory::preamble());
+            preface.push_str(&loadouts::instructions_for(&c.agent, model.as_deref(), effort.as_deref()));
         }
         if fresh && kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());

@@ -1,30 +1,32 @@
 --!strict
--- Settings › Models: the loadouts (`kite.loadouts`), named presets of an agent, a model and a reasoning effort that
--- the composer's model pill offers (⌥1..⌥9 in this order, ⌥⇥ cycles). Add, edit, move up or down, delete; every
--- change saves the whole list (`save_loadouts`).
+-- Settings › Models, laid out as Ask's: Loadouts (`kite.loadouts`: named presets of an agent, a model, a reasoning
+-- effort and instructions; one can be the default new chats start on), Switching (⌥1..⌥9 in this order, ⌥⇥ cycles)
+-- and Background work. A row opens its editor in place; every change saves the whole list (`save_loadouts`).
 --   Models.page()
+--   Models.edit(i)     opens loadout i's editor (0: a new one)
+--   Models.editing     the open editor's index, or nil
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Logos = require("../kit/logos")
-local Menu = require("../kit/menu")
-local Field = require("../kit/field")
 local Toast = require("../kit/toast")
 local H = require("../host")
 local Names = require("./agent/names")
 local Loadouts = require("./agent/loadouts")
+local General = require("./settings_general")
+local AI = require("./settings_ai")
 local K = require("./settings_kit")
 
 local C = T.color
 local Models = {}
 
--- The form: the loadout being edited (its index; 0 = a new one; nil = closed) and its fields.
 local editing = ui.state("models_editing", nil :: number?)
 local form = {
 	name = ui.state("models_name", ""),
 	agent = ui.state("models_agent", ""),
-	model = ui.state("models_model", nil :: string?),
-	effort = ui.state("models_effort", nil :: string?),
+	model = ui.state("models_model", ""), -- "" = the agent's default
+	effort = ui.state("models_effort", ""), -- "" = the agent's default
+	instructions = ui.state("models_instructions", ""),
 }
 Models.editing = editing
 
@@ -41,199 +43,240 @@ local function copy(): { any }
 end
 
 local function edit(i: number)
-	local l = H.loadouts:peek()[i]
+	local l: any = H.loadouts:peek()[i]
 	if l == nil then
 		local first = H.agents:peek()[1]
-		l = { name = "", agent = if first then first.id else "claude-code", model = nil, effort = nil }
+		l = { name = "", agent = if first then first.id else "claude-code" }
 	end
 	form.name:set(l.name)
 	form.agent:set(l.agent)
-	form.model:set(l.model)
-	form.effort:set(l.effort)
+	form.model:set(l.model or "")
+	form.effort:set(l.effort or "")
+	form.instructions:set(l.instructions or "")
 	editing:set(i)
 end
-
 Models.edit = edit
 
-local function efforts(): { string }
-	local a = H.agent(form.agent:get()) :: any
-	return if a and a.efforts then a.efforts else {}
+local function agentOf(id: string): any
+	return H.agent(id) or { id = id, name = id, kind = "acp", models = {} }
 end
 
--- "Claude Code · Opus · High".
+-- "Opus · High", "Default model · Default reasoning".
 local function describe(l: any): string
-	local parts = { Names.name(H.agent(l.agent) or { id = l.agent, name = l.agent, kind = "acp", models = {} }), Names.model(l.model) }
+	local parts = { Names.name(agentOf(l.agent)), Names.model(l.model) }
 	if l.effort then
 		table.insert(parts, Loadouts.effortLabel(l.effort))
 	end
 	return table.concat(parts, "  ·  ")
 end
 
-local function picker(props: { id: string, label: string, current: () -> any, build: () -> { any } }): any
-	local open = ui.state(props.id, false)
-	return Menu.menu {
-		open = open,
-		label = props.label,
-		w = 260,
-		anchor = B.pressable {
-			press_scale = 0.98,
-			h = 34,
-			px = 10,
-			gap = 8,
-			min_w = 0,
-			w_full = true,
-			rounded = T.radius.md,
-			bg = C.inset,
-			border = 1,
-			border_color = C.line,
-			hover = { border_color = C.line_strong },
-			role = "button",
-			label = props.label,
-			on_click = function()
-				open:set(not open:peek())
-			end,
-			props.current(),
-			ui.div { grow = 1 },
-			ui.div { color = C.text_faint, Icons.icon("chevron_down", 13) },
-		},
-		build = function()
-			return ui.column(props.build())
-		end,
-	}
-end
-
-local function agentPicker(): any
-	return picker {
-		id = "models_agent_open",
-		label = "Agent",
-		current = function()
-			return ui.presence(form.agent, function(id: string)
-				return ui.row {
-					gap = 8,
-					items = "center",
-					min_w = 0,
-					Logos.mark(id, 15),
-					ui.text { Names.name(H.agent(id) or { id = id, name = id, kind = "acp", models = {} }), truncate = true, text_size = T.type.label.size },
-				}
-			end)
-		end,
-		build = function()
-			local items = {}
-			for _, a in H.agents:peek() do
-				table.insert(items, Menu.item {
-					label = Names.name(a),
-					lead = Logos.mark(a.id, 16),
-					checked = form.agent:peek() == a.id,
-					detail = if a.signed_in == false then "Sign in" else nil,
-					on_click = function()
-						form.agent:set(a.id)
-						form.model:set(nil)
-						local list = (a :: any).efforts or {}
-						if not table.find(list, form.effort:peek() or "") then
-							form.effort:set(nil)
-						end
-					end,
-				})
+local function input(state: any, label: string, placeholder: string, on_enter: () -> ()): any
+	return ui.input {
+		label = label,
+		value = state,
+		placeholder = placeholder,
+		placeholder_color = C.text_faint,
+		w = 240,
+		h = 28,
+		px = 10,
+		rounded = T.radius.md,
+		bg = C.raised,
+		border = 1,
+		border_color = C.clear,
+		focus = { border_color = C.accent },
+		color = C.text,
+		caret_color = C.accent,
+		text_size = T.type.small.size + 0.5,
+		on_key = function(e: any): boolean?
+			if e.key == "Enter" then
+				on_enter()
+				return true
 			end
-			return items
+			return nil
 		end,
 	}
 end
 
-local function modelPicker(): any
-	return picker {
-		id = "models_model_open",
-		label = "Model",
-		current = function()
-			return ui.text {
-				function()
-					return Names.model(form.model:get())
-				end,
-				truncate = true,
-				text_size = T.type.label.size,
-			}
+-- A label at the left, the control at the right of it.
+local function field(label: string, control: any, top: boolean?): any
+	return ui.row {
+		w_full = true,
+		gap = 12,
+		items = if top then "start" else "center",
+		ui.text { label, w = 96, shrink = 0, pt = if top then 6 else nil, color = C.text_secondary, text_size = T.type.small.size + 0.5 },
+		ui.column { grow = 1, min_w = 0, items = "start", control },
+	}
+end
+
+local function commit()
+	local name = string.match(form.name:peek(), "^%s*(.-)%s*$") or ""
+	if name == "" then
+		Toast.show("Give the loadout a name")
+		return
+	end
+	local list = copy()
+	local i = editing:peek() or 0
+	local before: any = list[i] or {}
+	local l = {
+		name = name,
+		agent = form.agent:peek(),
+		model = if form.model:peek() == "" then nil else form.model:peek(),
+		effort = if form.effort:peek() == "" then nil else form.effort:peek(),
+		instructions = form.instructions:peek(),
+		default = before.default == true,
+	}
+	if i == 0 then
+		table.insert(list, l)
+	else
+		list[i] = l
+	end
+	save(list)
+	editing:set(nil)
+end
+
+local function agentSelect(): any
+	local options: { { any } } = {}
+	for _, a in H.agents:peek() do
+		table.insert(options, { a.id, Names.name(a) })
+	end
+	return K.select {
+		label = "Loadout agent",
+		w = 240,
+		value = function()
+			return form.agent:get()
 		end,
-		build = function()
-			local a = H.agent(form.agent:peek())
-			local items = { Menu.item { label = "Default", checked = form.model:peek() == nil, on_click = function()
-				form.model:set(nil)
-			end } }
-			for _, m in (if a then a.models else {}) do
-				table.insert(items, Menu.item {
-					label = Names.model(m),
-					detail = if Names.model(m) ~= m then m else nil,
-					checked = form.model:peek() == m,
-					on_click = function()
-						form.model:set(m)
-					end,
-				})
+		options = options,
+		on_pick = function(id: any)
+			form.agent:set(id)
+			form.model:set("")
+			local efforts = (agentOf(id) :: any).efforts or {}
+			if not table.find(efforts, form.effort:peek()) then
+				form.effort:set("")
 			end
-			return items
 		end,
 	}
 end
 
-local function formCard(): any
-	local function commit()
-		local name = string.match(form.name:peek(), "^%s*(.-)%s*$") or ""
-		if name == "" then
-			Toast.show("Give the loadout a name")
-			return
-		end
-		local l = { name = name, agent = form.agent:peek(), model = form.model:peek(), effort = form.effort:peek() }
+local function modelSelect(id: string): any
+	local options: { { any } } = { { "", "Default" } }
+	for _, m in agentOf(id).models do
+		table.insert(options, { m, Names.model(m) })
+	end
+	return K.select {
+		label = "Loadout model",
+		w = 240,
+		value = function()
+			return form.model:get()
+		end,
+		options = options,
+		on_pick = function(m: any)
+			form.model:set(m)
+		end,
+	}
+end
+
+local function effortPicker(id: string): any
+	local efforts = (agentOf(id) :: any).efforts or {}
+	if #efforts == 0 then
+		return ui.text { "This agent takes no reasoning effort.", color = C.text_muted, text_size = T.type.small.size + 0.5 }
+	end
+	local options: { { any } } = { { "", "Default" } }
+	for _, e in efforts do
+		table.insert(options, { e, Loadouts.effortLabel(e) })
+	end
+	return K.segmented {
+		label = "Reasoning",
+		value = function()
+			return form.effort:get()
+		end,
+		options = options,
+		on_pick = function(e: any)
+			form.effort:set(e)
+		end,
+	}
+end
+
+-- Under a loadout's row (or the list, for a new one): its fields, then what can be done with it.
+local function editor(i: number): any
+	local n = #H.loadouts:peek()
+	local l: any = H.loadouts:peek()[i]
+	local function move(to: number)
 		local list = copy()
-		local i = editing:peek() or 0
-		if i == 0 then
-			table.insert(list, l)
-		else
-			list[i] = l
+		list[i], list[to] = list[to], list[i]
+		save(list)
+		editing:set(to)
+	end
+	local function setDefault(on: boolean)
+		local list = copy()
+		for j, x in list do
+			x.default = on and j == i
 		end
 		save(list)
-		editing:set(nil)
+	end
+	local actions: { any } = {}
+	if l then
+		actions = {
+			B.icon { icon = "arrow_up", tooltip = "Move up", size = 14, disabled = i == 1, on_click = function()
+				move(i - 1)
+			end },
+			B.icon { icon = "arrow_down", tooltip = "Move down", size = 14, disabled = i == n, on_click = function()
+				move(i + 1)
+			end },
+			K.action { label = if l.default then "Clear default" else "Make default", tone = "ghost", on_click = function()
+				setDefault(not l.default)
+			end },
+			K.action { label = "Duplicate", tone = "ghost", on_click = function()
+				local list = copy()
+				local dup = table.clone(list[i])
+				dup.name ..= " copy"
+				dup.default = false
+				table.insert(list, i + 1, dup)
+				save(list)
+				editing:set(nil)
+			end },
+			K.action { label = "Delete", tone = "ghost", on_click = function()
+				local list = copy()
+				table.remove(list, i)
+				save(list)
+				editing:set(nil)
+				Toast.show("Deleted " .. l.name)
+			end },
+			K.action { label = "Test in new chat", tone = "ghost", on_click = function()
+				H.act("new_chat", { agent = l.agent })
+				Loadouts.apply(l)
+				AI.close()
+			end },
+		}
 	end
 	return ui.column {
-		p = 16,
-		gap = 14,
-		rounded = T.radius.lg,
-		bg = C.card,
-		border = 1,
-		border_color = C.line,
-		Field { label = "Name", value = form.name, placeholder = "Opus", on_enter = commit },
+		w_full = true,
+		pl = 56,
+		pr = 16,
+		pt = 4,
+		pb = 14,
+		gap = 10,
+		field("Name", input(form.name, "Loadout name", "Opus", commit)),
+		field("Agent", agentSelect()),
+		field("Model", ui.presence(form.agent, modelSelect)),
+		field("Reasoning", ui.presence(form.agent, effortPicker)),
+		field("Instructions", K.textarea {
+			label = "Loadout instructions",
+			value = form.instructions,
+			placeholder = "Optional. For example: answer in British English.",
+			h = 72,
+		}, true),
 		ui.row {
-			gap = 10,
-			ui.column { grow = 1, basis = 0, min_w = 0, gap = 7, ui.text { "Agent", color = C.text_secondary, text_size = T.type.label.size, weight = 500 }, agentPicker() },
-			ui.column { grow = 1, basis = 0, min_w = 0, gap = 7, ui.text { "Model", color = C.text_secondary, text_size = T.type.label.size, weight = 500 }, modelPicker() },
+			w_full = true,
+			pt = 4,
+			gap = 4,
+			items = "center",
+			table.unpack(actions),
 		},
-		ui.show(function()
-			return #efforts() > 0
-		end, function()
-			return ui.column {
-				gap = 7,
-				ui.row {
-					ui.text { "Reasoning", grow = 1, color = C.text_secondary, text_size = T.type.label.size, weight = 500 },
-					ui.text {
-						function()
-							return Loadouts.effortLabel(form.effort:get())
-						end,
-						color = C.text_muted,
-						text_size = T.type.small.size,
-					},
-				},
-				Loadouts.slider {
-					value = function()
-						return form.effort:get()
-					end,
-					efforts = efforts,
-					on_pick = function(e: string?)
-						form.effort:set(e)
-					end,
-				},
-			}
-		end),
 		ui.row {
+			w_full = true,
 			gap = 8,
 			justify = "end",
-			B.button { "Cancel", tone = "ghost", size = "sm", on_click = function()
+			K.action { label = "Cancel", tone = "ghost", on_click = function()
 				editing:set(nil)
 			end },
 			B.button { "Save", tone = "primary", size = "sm", on_click = commit },
@@ -241,55 +284,61 @@ local function formCard(): any
 	}
 end
 
-local function row(l: any, i: number, n: number): any
-	local function move(to: number)
-		local list = copy()
-		list[i], list[to] = list[to], list[i]
-		save(list)
-	end
-	return ui.row {
-		px = 14,
-		py = 11,
-		gap = 12,
-		items = "center",
-		ui.div {
-			w = 32,
-			h = 32,
-			shrink = 0,
-			rounded = T.radius.md,
-			items = "center",
-			justify = "center",
-			bg = C.inset,
-			border = 1,
-			border_color = C.line_subtle,
-			Logos.mark(l.agent, 17),
+local function keycap(text: string): any
+	return ui.text {
+		text,
+		px = 7,
+		h = 22,
+		line_height = 22,
+		rounded = T.radius.xs,
+		bg = C.inset,
+		border = 1,
+		border_color = C.line_subtle,
+		font = T.font.mono,
+		text_size = T.type.mono.size,
+		color = C.text,
+	}
+end
+
+local function row(l: any, i: number): any
+	return ui.column {
+		w_full = true,
+		K.row {
+			lead = ui.div {
+				w = 28,
+				h = 28,
+				rounded = T.radius.md,
+				items = "center",
+				justify = "center",
+				bg = C.raised,
+				Logos.mark(l.agent, 15),
+			},
+			title = l.name,
+			note = describe(l),
+			on_click = function()
+				if editing:peek() == i then
+					editing:set(nil)
+				else
+					edit(i)
+				end
+			end,
+			controls = {
+				if l.default then K.pill("Default", C.accent_text, C.accent_wash) else nil,
+				if i <= 9 then keycap("⌥" .. i) else nil,
+				ui.div {
+					color = C.text_faint,
+					rotate = function()
+						return if editing:get() == i then 90 else 0
+					end,
+					Icons.icon("chevron_right", 14),
+				},
+			},
 		},
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			gap = 3,
-			ui.text { l.name, weight = 500, text_size = T.type.label.size + 0.5, truncate = true },
-			ui.text { describe(l), color = C.text_muted, text_size = T.type.small.size, truncate = true },
-		},
-		if i <= 9 then ui.text { "⌥" .. i, shrink = 0, color = C.text_faint, text_size = T.type.small.size, pr = 4 } else nil,
-		B.icon { icon = "arrow_up", tooltip = "Move up", size = 14, disabled = i == 1, on_click = function()
-			move(i - 1)
-		end },
-		B.icon { icon = "arrow_down", tooltip = "Move down", size = 14, disabled = i == n, on_click = function()
-			move(i + 1)
-		end },
-		B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = function()
-			edit(i)
-		end },
-		B.icon { icon = "trash", tooltip = "Delete", size = 14, on_click = function()
-			local list = copy()
-			table.remove(list, i)
-			save(list)
-			if editing:peek() == i then
-				editing:set(nil)
-			end
-			Toast.show("Deleted " .. l.name)
-		end },
+		ui.show(function()
+			return editing:get() == i
+		end, function()
+			return editor(i)
+		end),
 	}
 end
 
@@ -298,17 +347,29 @@ local function list(): any
 		-- Rebuilt when the list changes (rows know their place).
 		local parts = {}
 		for _, l in H.loadouts:get() do
-			table.insert(parts, l.name .. "|" .. l.agent .. "|" .. (l.model or "") .. "|" .. (l.effort or ""))
+			local x = l :: any
+			table.insert(parts, table.concat({ x.name, x.agent, x.model or "", x.effort or "", x.instructions or "", tostring(x.default) }, "|"))
 		end
 		return table.concat(parts, ";")
 	end, function()
 		local all = H.loadouts:peek()
-		if #all == 0 then
-			return K.emptyNote("No loadouts yet", "Add one: the composer's model pill then offers it, with ⌥1 to ⌥9.")
-		end
 		local rows = {}
 		for i, l in all do
-			table.insert(rows, row(l, i, #all))
+			table.insert(rows, row(l, i))
+		end
+		table.insert(rows, ui.show(function()
+			return editing:get() == 0
+		end, function()
+			return ui.column { w_full = true, pt = 14, editor(0) }
+		end))
+		if #all == 0 then
+			table.insert(rows, K.row {
+				title = "No loadouts yet",
+				note = "Connect a provider, or add your own with New loadout.",
+				control = K.action { label = "Providers", on_click = function()
+					General.go("agents")
+				end },
+			})
 		end
 		return K.card(rows)
 	end)
@@ -317,14 +378,41 @@ end
 function Models.page(): any
 	return K.page(
 		"Models",
-		"Loadouts are presets of an agent, a model and how hard it reasons. Pick one from the composer's model pill, with ⌥1 to ⌥9, or cycle with ⌥⇥.",
-		K.label("Loadouts", B.button { "New loadout", tone = "ghost", size = "sm", icon = "plus", on_click = function()
-			edit(0)
-		end }),
-		list(),
-		ui.show(function()
-			return editing:get() ~= nil
-		end, formCard)
+		"Loadouts are presets of an agent, a model and how hard it reasons. Pick one from the composer's model pill.",
+		K.section {
+			title = "Loadouts",
+			action = ui.row {
+				gap = 12,
+				items = "center",
+				K.hint("Order sets ⌥1–9"),
+				K.action { label = "New loadout", icon = "plus", on_click = function()
+					edit(0)
+				end },
+			},
+			list(),
+		},
+		K.section {
+			title = "Switching",
+			K.card({
+				K.row { title = "Switch to a loadout", note = "In the composer, in the order above.", control = keycap("⌥1–9") },
+				K.row { title = "Next loadout", note = "Cycles through them.", control = keycap("⌥⇥") },
+			}),
+		},
+		K.section {
+			title = "Background work",
+			K.card({
+				K.toggleRow {
+					title = "Delegate sub-tasks to subagents",
+					note = "Agents split big tasks across subagents that work in parallel.",
+					on = function()
+						return (H.capabilities:get() :: any).subagents == true
+					end,
+					on_change = function(v: boolean)
+						H.act("set_capability", { name = "subagents", on = v })
+					end,
+				},
+			}),
+		}
 	)
 end
 

@@ -161,6 +161,17 @@ fn run(host: &ScriptHost, line: &str) {
                 scroll(v[0], v[1], v[2] as i32);
             }
         }
+        // The main window's size in points, its top left kept.
+        "size" => {
+            let v: Vec<f64> = arg.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            let mtm = objc2::MainThreadMarker::new().unwrap();
+            if let (2, Some(window)) = (v.len(), main_window(mtm)) {
+                let f = window.frame();
+                let top = f.origin.y + f.size.height;
+                let rect = objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(f.origin.x, top - v[1]), objc2_foundation::NSSize::new(v[0], v[1]));
+                window.setFrame_display(rect, true);
+            }
+        }
         "key" => cmd_key(arg.chars().next().unwrap_or('a')),
         "press" => press(arg),
         "type" => {
@@ -366,7 +377,7 @@ fn scroll(x: f64, y: f64, lines: i32) {
         // An NSEvent made from a CGEvent has no window: its location is the screen's (from the bottom left). Placed
         // so that it reads as the point in the window.
         CGEventSetLocation(cg, global);
-        let event: Option<objc2::rc::Retained<NSEvent>> = objc2::msg_send![objc2::class!(NSEvent), eventWithCGEvent: cg];
+        let event: Option<objc2::rc::Retained<NSEvent>> = objc2::msg_send![objc2::class!(NSEvent), eventWithCGEvent: cg.cast::<CGEvent>()];
         CFRelease(cg);
         if let Some(event) = event {
             view.scrollWheel(&event);
@@ -496,6 +507,15 @@ struct CGRect {
     h: f64,
 }
 type CFTypeRef = *const c_void;
+
+/// Opaque, typed so objc2's checks see `^{__CGEvent=}` for `eventWithCGEvent:`.
+#[repr(C)]
+struct CGEvent {
+    _private: [u8; 0],
+}
+unsafe impl objc2::encode::RefEncode for CGEvent {
+    const ENCODING_REF: objc2::encode::Encoding = objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("__CGEvent", &[]));
+}
 
 // computer_mac.rs declares it too, with its own CGRect.
 #[allow(clashing_extern_declarations)]

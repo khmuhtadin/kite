@@ -11,7 +11,6 @@ local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Popover = require("../kit/popover")
 local Menu = require("../kit/menu")
-local Toggle = require("../kit/toggle")
 local Field = require("../kit/field")
 local Toast = require("../kit/toast")
 local H = require("../host")
@@ -473,33 +472,27 @@ function P.page(): any
 		"Passwords",
 		"Logins Kite fills for you. They are sealed with a key kept in your Mac's Keychain. Agents can fill them on the site they belong to, with your OK, but never read them.",
 		K.card({
-			K.row {
+			K.toggleRow {
 				lead = K.iconTile("fingerprint"),
 				title = "Ask for Touch ID before filling",
 				note = "Your fingerprint or Mac password before a saved login goes into a page",
-				control = Toggle {
-					label = "Ask for Touch ID before filling",
-					on = function()
-						return H.passwords:get().touch_id
-					end,
-					on_change = function(v: boolean)
-						H.act("set_autofill_touch_id", v)
-					end,
-				},
+				on = function()
+					return H.passwords:get().touch_id
+				end,
+				on_change = function(v: boolean)
+					H.act("set_autofill_touch_id", v)
+				end,
 			},
-			K.row {
+			K.toggleRow {
 				lead = K.iconTile("key"),
 				title = "Offer to save logins",
 				note = "After you sign in on a site, Kite asks whether to save the login",
-				control = Toggle {
-					label = "Offer to save logins",
-					on = function()
-						return H.privacy:get().offer_save_logins == true
-					end,
-					on_change = function(v: boolean)
-						H.act("set_privacy", { offer_save_logins = v })
-					end,
-				},
+				on = function()
+					return H.privacy:get().offer_save_logins == true
+				end,
+				on_change = function(v: boolean)
+					H.act("set_privacy", { offer_save_logins = v })
+				end,
 			},
 		}),
 		K.label(

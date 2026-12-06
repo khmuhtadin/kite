@@ -215,7 +215,7 @@ function K.select(props: { label: string, value: any, options: { { any } }, on_p
 	local node: { [any]: any } = {
 		open = open,
 		label = props.label,
-		w = math.max(props.w or 0, 200),
+		w = math.max(props.w or 0, 240),
 		anchor = B.pressable {
 			press_scale = 1,
 			h = 28,

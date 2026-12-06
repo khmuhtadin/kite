@@ -376,17 +376,6 @@ function Settings.content(): any
 		w_full = true,
 		min_h = 0,
 		bg = C.window,
-		-- "/" focuses the search.
-		on_key = function(e: any): boolean?
-			if e.key == "/" and not e.editing then
-				local el = searchRef:get()
-				if el then
-					el:focus()
-					return true
-				end
-			end
-			return nil
-		end,
 		nav(),
 		ui.column {
 			grow = 1,
@@ -459,6 +448,17 @@ function Settings.dialog(): any
 		bare = true,
 		w = Settings.W,
 		h = Settings.H,
+		-- "/" focuses the search.
+		on_key = function(e: any): boolean?
+			if e.key == "/" and not e.editing then
+				local el = searchRef:get()
+				if el then
+					el:focus()
+					return true
+				end
+			end
+			return nil
+		end,
 		Settings.content(),
 	}
 end

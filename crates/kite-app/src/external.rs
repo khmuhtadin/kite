@@ -1,8 +1,8 @@
 //! "Use Kite with Claude Code / Codex" (`connect_external` / `disconnect_external`): kite-agents writes
-//! the MCP bridge and the kite-browser skill into the user's own agent config. `kite.external` tells
+//! the MCP bridge and the kite-browser entry skill (it points them to `kite guide`) into the user's own agent config. `kite.external` tells
 //! which are connected. Claude's state is kept in `external.json` (asking `claude` is slow); Codex's is
 //! read from its config.toml.
-use crate::{agent_runner, library, main_thread};
+use crate::{agent_runner, main_thread};
 use kite_agents::external;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -66,11 +66,10 @@ pub fn set(agent: String, on: bool) {
     std::thread::spawn(move || {
         // The `kite` command when it is installed: it stays right when Kite.app moves.
         let exe = if cli_installed() { cli_link() } else { std::env::current_exe().unwrap() };
-        let skill = library::KITE_BROWSER;
         let result = match (agent.as_str(), on) {
-            ("claude-code", true) => external::connect_claude(&home(), &exe, skill),
+            ("claude-code", true) => external::connect_claude(&home(), &exe),
             ("claude-code", false) => external::disconnect_claude(&home(), &exe),
-            ("codex", true) => external::connect_codex(&home(), &exe, skill),
+            ("codex", true) => external::connect_codex(&home(), &exe),
             ("codex", false) => external::disconnect_codex(&home()),
             _ => Err(anyhow::anyhow!("unknown agent {agent}")),
         };

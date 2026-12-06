@@ -3,6 +3,7 @@
 //! tools outside agents get (`run_task`, `session_*`, `memory_search`, `kite_history_search`).
 use crate::{bridge, config_path, post, McpConfig};
 use anyhow::{bail, Context};
+use kite_agents::external;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ pub const USAGE: &str = "Usage:
   kite memory search \"query\"
   kite history search \"query\"
   kite mcp [--memory]                MCP server on stdio for other agents (--memory: read-only memory and history)
+  kite guide                         how agents should use Kite (works without Kite running)
+  kite guide --install-skill         put the kite-browser skill into Claude Code's and Codex's skills
   kite <url>                         open a page in Kite
 
 Exit codes: 0 done, 1 failed or timed out, 2 bad usage.";
@@ -38,6 +41,8 @@ pub enum Cmd {
     Help,
     Version,
     Mcp { memory: bool },
+    /// Print the guide for agents; `install`: install the entry skill instead.
+    Guide { install: bool },
     Run(Run),
     /// Call one tool and print its answer (`session ...`, `memory search`, `history search`).
     Tool { name: &'static str, args: Value },
@@ -70,6 +75,11 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [] => Ok(Cmd::Mcp { memory: false }),
             ["--memory"] => Ok(Cmd::Mcp { memory: true }),
             _ => Err("usage: kite mcp [--memory]".into()),
+        },
+        "guide" => match words[..] {
+            [] => Ok(Cmd::Guide { install: false }),
+            ["--install-skill"] => Ok(Cmd::Guide { install: true }),
+            _ => Err("usage: kite guide [--install-skill]".into()),
         },
         "run" => parse_run(rest),
         "session" => {
@@ -187,6 +197,16 @@ pub fn main(args: &[String]) -> Option<i32> {
             Ok(0)
         }
         Cmd::Mcp { memory } => bridge(&config_path(), memory).map(|()| 0),
+        Cmd::Guide { install: false } => {
+            print!("{}", guide(&external::skill_paths(&home())));
+            Ok(0)
+        }
+        Cmd::Guide { install: true } => external::install_skill(&home()).map(|dirs| {
+            for dir in dirs {
+                println!("installed {}", dir.display());
+            }
+            0
+        }),
         Cmd::Run(r) => connect(true).map(|cfg| run(&cfg, &r, &mut std::io::stdout(), &mut std::io::stderr())),
         Cmd::Tool { name, args } => connect(false).and_then(|cfg| call(&cfg, name, &args)).map(|text| {
             println!("{text}");
@@ -197,6 +217,22 @@ pub fn main(args: &[String]) -> Option<i32> {
         eprintln!("kite: {e:#}");
         1
     }))
+}
+
+pub const GUIDE: &str = include_str!("../../kite-app/skills/external/kite-browser/GUIDE.md");
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+}
+
+/// [`GUIDE`], after a note when an installed kite-browser skill (of `skills`) is older than the one in this binary.
+pub fn guide(skills: &[PathBuf]) -> String {
+    let old = external::outdated_skills(skills);
+    if old.is_empty() {
+        return GUIDE.to_string();
+    }
+    let list: Vec<String> = old.iter().map(|p| p.display().to_string()).collect();
+    format!("Note: a newer kite-browser skill is available ({} is older). Refresh it with `kite guide --install-skill` (or Kite › Settings › MCP servers › Use Kite with ... › Connect).\n\n{GUIDE}", list.join(", "))
 }
 
 /// The running Kite's server. `launch`: start Kite when it is not running and wait for it.
@@ -437,6 +473,26 @@ mod tests {
     }
 
     #[test]
+    fn guide() {
+        assert_eq!(parsed(&["guide"]), Ok(Cmd::Guide { install: false }));
+        assert_eq!(parsed(&["guide", "--install-skill"]), Ok(Cmd::Guide { install: true }));
+        assert!(parsed(&["guide", "--bogus"]).is_err());
+        assert!(GUIDE.contains("kite run") && GUIDE.contains("kite mcp") && GUIDE.contains("--profile"));
+        let home = std::env::temp_dir().join(format!("kite-guide-{}", std::process::id()));
+        let skill = home.join(".agents/skills/kite-browser/SKILL.md");
+        let skills = [skill.clone()];
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(super::guide(&skills), GUIDE, "nothing installed: no note");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        std::fs::write(&skill, "---\nname: kite-browser\n---\n").unwrap();
+        let text = super::guide(&skills);
+        assert!(text.starts_with("Note: a newer kite-browser skill") && text.contains("--install-skill") && text.ends_with(GUIDE), "{text}");
+        std::fs::write(&skill, external::SKILL_MD).unwrap();
+        assert_eq!(super::guide(&skills), GUIDE, "up to date");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn durations() {
         let secs = |t| parse_duration(t).map(|d| d.as_secs());
         assert_eq!((secs("90"), secs("90s"), secs("10m"), secs("2h")), (Some(90), Some(90), Some(600), Some(7200)));
@@ -450,6 +506,7 @@ mod tests {
             assert_eq!(exit_code(status), 1, "{status}");
         }
         assert_eq!(main(&["run".to_string()]), Some(2), "bad usage");
+        assert_eq!(main(&["guide".to_string(), "x".to_string()]), Some(2), "bad usage");
         assert_eq!(main(&[]), None, "no command: the browser starts");
     }
 }

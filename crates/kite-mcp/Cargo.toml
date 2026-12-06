@@ -13,6 +13,7 @@ tiny_http = "0.12"
 ureq = { version = "3", features = ["json"] }
 kite-automation = { path = "../kite-automation" }
 kite-perm = { path = "../kite-perm" }
+kite-agents = { path = "../kite-agents" }
 
 [dev-dependencies]
 kite-automation = { path = "../kite-automation", features = ["ws"] }

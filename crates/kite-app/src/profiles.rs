@@ -475,9 +475,10 @@ pub fn invoke(name: &str, a: &Json) {
             let url = s("url").map(tabs::fix_url).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
             open(&profile, &url);
         }
+        // arg: a profile id (the current space), or { space, profile }.
         "set_space_profile" => {
-            let Some(profile) = a.as_str() else { return };
-            let Some(space) = tabs::with(|t| t.model.space) else { return };
+            let Some(profile) = a.as_str().or(s("profile")) else { return };
+            let Some(space) = a["space"].as_u64().or_else(|| tabs::with(|t| t.model.space)) else { return };
             set_space_profile(space, profile);
         }
         "set_chat_profile" => {

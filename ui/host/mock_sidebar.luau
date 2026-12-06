@@ -129,8 +129,10 @@ return function(H: any, mock: { [string]: any })
 			end
 		end)
 	end
-	mock.set_space_profile = function(id: string)
-		H.space_profiles:set_key(tostring(H.space:peek()), if id == "default" then nil else id)
+	mock.set_space_profile = function(a: any)
+		local id = if type(a) == "table" then a.profile else a
+		local space = if type(a) == "table" then a.space else H.space:peek()
+		H.space_profiles:set_key(tostring(space), if id == "default" then nil else id)
 	end
 	mock.site_info = siteInfo
 	for _, name in { "open_devtools", "share_page", "screenshot_page", "reader_mode", "extensions_reveal", "open_palette" } do
@@ -151,8 +153,9 @@ return function(H: any, mock: { [string]: any })
 		end
 		return "default"
 	end
-	mock.extension_toggle = function(id: string)
-		local p = activeProfile()
+	mock.extension_toggle = function(a: any)
+		local id = if type(a) == "table" then a.id else a
+		local p = if type(a) == "table" and a.profile then a.profile else activeProfile()
 		H.extensions:update(function(list)
 			for _, e in list do
 				if e.id == id and e.profiles[p] ~= nil then
@@ -162,11 +165,13 @@ return function(H: any, mock: { [string]: any })
 			end
 		end)
 	end
-	mock.extension_remove = function(id: string)
+	mock.extension_remove = function(a: any)
+		local id = if type(a) == "table" then a.id else a
+		local p = if type(a) == "table" and a.profile then a.profile else activeProfile()
 		H.extensions:update(function(list)
 			for i, e in list do
 				if e.id == id then
-					e.profiles[activeProfile()] = nil
+					e.profiles[p] = nil
 					if next(e.profiles) == nil then
 						table.remove(list, i)
 					end

@@ -376,7 +376,10 @@ pub fn invoke(name: &str, arg: &Value) {
             }
             let title = if s("title").is_empty() { url.clone() } else { s("title") };
             let folder = a["folder"].as_str().unwrap_or(TOP_FOLDER).to_string();
-            store_glue::with(|st| st.add_bookmark(&url, &title, &folder));
+            match a["index"].as_u64() {
+                Some(index) => store_glue::with_mut(|st| st.add_bookmark_at(&url, &title, &folder, index as usize)),
+                None => store_glue::with(|st| st.add_bookmark(&url, &title, &folder)),
+            };
             publish_bookmarks();
         }
         "remove_bookmark" => {

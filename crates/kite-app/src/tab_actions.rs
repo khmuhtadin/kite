@@ -24,6 +24,8 @@ pub const ACTIONS: &[&str] = &[
     "set_archive_hours",
     "split_tabs",
     "close_split",
+    "split_beside",
+    "split_new_tab",
     "set_divider",
     "open_peek",
     "close_peek",
@@ -130,8 +132,8 @@ pub fn invoke(name: &str, a: &Json) {
                 }
             }
             "move_tab" => {
-                if let (Some(tab), Some(index)) = (id(&a["tab"]), id(&a["index"])) {
-                    t.model.move_tab(tab, index as usize);
+                if let (Some(tab), Some(before)) = (id(&a["tab"]), id(&a["before"])) {
+                    t.model.move_before(tab, before);
                 }
             }
             "restore_archived" => {
@@ -154,6 +156,24 @@ pub fn invoke(name: &str, a: &Json) {
                 t.split(&list);
             }
             "close_split" => t.model.close_split(),
+            // A tab dropped on the page: beside it, on the side it was dropped.
+            "split_beside" => {
+                if let (Some(active), Some(tab)) = (t.active_id(), id(&a["tab"])) {
+                    if t.model.split_beside(active, tab, a["side"].as_str() == Some("left")) {
+                        let panes = t.model.split.clone();
+                        return t.split(&panes);
+                    }
+                }
+            }
+            // ⌘\: a new tab beside the page; again, the split closes (the focused pane stays).
+            "split_new_tab" => {
+                let active = t.active_id();
+                if active.is_some_and(|a| t.model.split.contains(&a)) {
+                    t.model.close_split();
+                } else if let Some(active) = active {
+                    return t.split_new_tab(active);
+                }
+            }
             "set_divider" => {
                 if let (Some(i), Some(at)) = (id(&a["index"]), a["at"].as_f64()) {
                     t.model.set_divider(i as usize, at);

@@ -84,6 +84,22 @@ fn bookmarks_add_list_remove() {
 }
 
 #[test]
+fn bookmarks_added_at_a_place() {
+    let (_d, mut s) = store();
+    let urls = |s: &Store, f: &str| s.list_bookmarks(Some(f)).unwrap().into_iter().map(|b| b.url).collect::<Vec<_>>();
+    s.add_bookmark_at("https://a.com", "A", "Bar", 0).unwrap();
+    s.add_bookmark_at("https://b.com", "B", "Bar", 9).unwrap();
+    s.add_bookmark_at("https://c.com", "C", "Bar", 1).unwrap();
+    assert_eq!(urls(&s, "Bar"), ["https://a.com", "https://c.com", "https://b.com"], "between a and b");
+    s.add_bookmark_at("https://d.com", "D", "Bar", 0).unwrap();
+    assert_eq!(urls(&s, "Bar")[0], "https://d.com", "first");
+    s.add_bookmark_at("https://b.com", "B", "Bar", 0).unwrap();
+    assert_eq!(urls(&s, "Bar"), ["https://b.com", "https://d.com", "https://a.com", "https://c.com"], "one b, moved");
+    s.add_bookmark_at("https://e.com", "E", "Bar/Dev", 0).unwrap();
+    assert_eq!(urls(&s, "Bar/Dev"), ["https://e.com"], "into a folder");
+}
+
+#[test]
 fn bookmarks_move_and_rename() {
     let (_d, mut s) = store();
     for u in ["https://a.com", "https://b.com", "https://c.com"] {

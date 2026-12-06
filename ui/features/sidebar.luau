@@ -485,7 +485,14 @@ end
 
 local function dragProps(id: number, props: { [string]: any }): { [string]: any }
 	props.on_drag = function()
+		Tabtools.dragging:set(id)
 		return { tab = id }
+	end
+	props.on_drag_end = function()
+		Tabtools.dragging:set(nil)
+		Tabtools.pinPreview:set(nil)
+		Tabtools.dropFolder:set(0)
+		Tabtools.splitSide:set("")
 	end
 	props.drag_preview = function()
 		return ui.row {
@@ -625,7 +632,8 @@ local function tabRow(id: number)
 		on_hover = function(inside: boolean)
 			hovered:set(inside)
 		end,
-		on_press = function()
+		-- A click selects; a drag moves the tab and selects nothing.
+		on_click = function()
 			H.act("select_tab", id)
 		end,
 		on_aux_click = function()
@@ -755,7 +763,10 @@ local function pinnedTile(id: number): any
 		local t = tab()
 		return t ~= nil and t.active
 	end)
-	local dropping = ui.use_state(false)
+	-- The tile being dragged, where it would land: lit.
+	local moving = ui.computed(function()
+		return Tabtools.dragging:get() == id and Tabtools.pinPreview:get() ~= nil
+	end)
 	return B.pressable(hoverCard(id, dragProps(id, {
 		press_scale = 1,
 		h = 44,
@@ -767,13 +778,16 @@ local function pinnedTile(id: number): any
 		overflow = "hidden",
 		rounded = T.radius.md,
 		bg = function()
-			if dropping:get() then
+			if moving:get() then
 				return C.accent_wash
 			end
 			return if active:get() then C.selected else C.card
 		end,
 		border = 1,
 		border_color = function()
+			if moving:get() then
+				return C.accent
+			end
 			return if active:get() then C.accent_line else C.line_subtle
 		end,
 		hover = { bg = C.raised },
@@ -781,24 +795,12 @@ local function pinnedTile(id: number): any
 			local t = tab()
 			return if t then t.title else ""
 		end,
-		on_press = function()
+		-- A click selects; a drag moves the tab and selects nothing.
+		on_click = function()
 			H.act("select_tab", id)
 		end,
 		context_menu = function()
 			return Tabtools.tabMenu(id)
-		end,
-		drop_when = function(p: any)
-			return type(p) == "table" and p.tab ~= nil and p.tab ~= id
-		end,
-		on_drag_over = function()
-			dropping:set(true)
-		end,
-		on_drag_leave = function()
-			dropping:set(false)
-		end,
-		on_drop = function(p: any)
-			dropping:set(false)
-			Tabtools.dropOnTab(p.tab, id)
 		end,
 		ui.show(active, function()
 			return ui.div(Sh.fill({ absolute = true, left = 0, top = 0, right = 0, bottom = 0, pointer_events = false },
@@ -853,50 +855,81 @@ local function pinnedTile(id: number): any
 	})))
 end
 
--- Pinned tabs (in every space) as a grid of icons; dropping a tab on it pins the tab.
+-- Pinned tabs (in every space) as a grid of icons, three a row. A tab dragged over it (a tile, or a row of the list)
+-- takes the cell under the pointer, the other tiles making room as it moves; let go, it is pinned there. Dragged off
+-- the grid, the tiles go back. With none pinned it shows only during a drag, as a slot to drop on.
+local GRID_GAP = 6
 local function pinnedGrid(): any
-	local over = ui.use_state(false)
-	return ui.show(function()
-		return #Tabtools.pinned:get() > 0
-	end, function()
-		return ui.each(Tabtools.pinned, pinnedTile, {
+	local function cells(): number
+		return #Tabtools.pinned:get()
+	end
+	-- The cell at a point of the grid (0-based), as an index among the other tiles.
+	local function slot(x: number, y: number, tab: number): { tab: number, before: number }
+		local cellW = (Sidebar.width() - 20 + GRID_GAP) / 3
+		local col = math.clamp(math.floor(x / cellW), 0, 2)
+		local row = math.max(math.floor(y / (44 + GRID_GAP)), 0)
+		local others = {}
+		for _, t in Tabtools.pinned:peek() do
+			if t ~= tab then
+				table.insert(others, t)
+			end
+		end
+		local at = math.min(row * 3 + col + 1, #others + 1)
+		return { tab = tab, before = others[at] or 0 }
+	end
+	return ui.div {
+		mx = 10,
+		mt = function()
+			return if cells() > 0 or Tabtools.dragging:get() ~= nil then 2 else 0
+		end,
+		mb = function()
+			return if cells() > 0 or Tabtools.dragging:get() ~= nil then 4 else 0
+		end,
+		min_h = function()
+			return if cells() == 0 and Tabtools.dragging:get() ~= nil then 44 else 0
+		end,
+		rounded = T.radius.md,
+		border = function()
+			return if cells() == 0 and Tabtools.dragging:get() ~= nil then 1 else 0
+		end,
+		border_color = C.accent_line,
+		bg = function()
+			return if cells() == 0 and Tabtools.dragging:get() ~= nil then C.accent_wash else C.clear
+		end,
+		drop_when = function(p: any)
+			return type(p) == "table" and p.tab ~= nil
+		end,
+		on_drag_over = function(p: any, e: any)
+			local next = slot(e.local_x, e.local_y, p.tab)
+			local cur = Tabtools.pinPreview:peek()
+			if not cur or cur.tab ~= next.tab or cur.before ~= next.before then
+				Tabtools.pinPreview:set(next)
+			end
+		end,
+		on_drag_leave = function()
+			Tabtools.pinPreview:set(nil)
+		end,
+		on_drop = function(p: any)
+			local at = Tabtools.pinPreview:peek()
+			Tabtools.pinPreview:set(nil)
+			if at and at.before ~= 0 then
+				H.act("move_tab", { tab = p.tab, before = at.before })
+			else
+				H.act("pin_tab", { id = p.tab, pinned = true })
+			end
+		end,
+		ui.each(Tabtools.pinned, pinnedTile, {
 			key = function(id: number)
 				return id
 			end,
 			direction = "row",
 			flex_wrap = true,
-			gap = 6,
-			mx = 10,
-			mt = 2,
-			mb = 4,
+			gap = GRID_GAP,
 			animate = { spring = T.spring() },
 			enter = { opacity = { 0, 1 }, scale = { 0.9, 1 }, duration = M.medium, ease = M.ease.enter },
 			exit = { opacity = { 1, 0 }, scale = { 1, 0.9 }, duration = M.exit, ease = M.ease.exit },
-		})
-	end, function()
-		-- No pinned tabs yet: a slim drop zone shows while a tab is dragged over it.
-		return ui.div {
-			h = 6,
-			mx = 10,
-			rounded = T.radius.sm,
-			bg = function()
-				return if over:get() then C.accent_wash else C.clear
-			end,
-			drop_when = function(p: any)
-				return type(p) == "table" and p.tab ~= nil
-			end,
-			on_drag_over = function()
-				over:set(true)
-			end,
-			on_drag_leave = function()
-				over:set(false)
-			end,
-			on_drop = function(p: any)
-				over:set(false)
-				H.act("pin_tab", { id = p.tab, pinned = true })
-			end,
-		}
-	end)
+		}),
+	}
 end
 
 local function newTabRow()

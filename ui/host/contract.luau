@@ -245,19 +245,24 @@ export type Switcher = { tabs: { number }, index: number }
 --   switch_space     arg: number (selects its most recent tab, or opens one)
 --   space_step       arg: 1 | -1 (next / previous space, wrapping; the sidebar's swipe)
 --   space_index      arg: number 1..9 (⌃1–9)
---   move_to_space    arg: { tab: number, space: number }
---   pin_tab          arg: { id: number?, pinned: boolean? } (nil id: the active tab; nil pinned: toggle)
+--   move_to_space    arg: { tab: number, space: number } (first among its tabs, out of folders, unpinned)
+--   pin_tab          arg: { id: number?, pinned: boolean? } (nil id: the active tab; nil pinned: toggle; pinned: last
+--                    in the grid)
 --   new_folder       arg: { name: string?, pinned: boolean?, parent: number?, color: string?, tabs: { number }? }
 --                    pinned: in the pinned area, else in the current space; color makes it a tab group
 --   edit_folder      arg: { id: number, name: string?, color: string | false | nil, open: boolean? } (open: fold)
 --   delete_folder    arg: number (its tabs and folders go to its parent)
 --   move_to_folder   arg: { tab: number, folder: number? } (a pinned-area folder pins the tab; nil: out of folders)
---   move_tab         arg: { tab: number, index: number } (0-based index in the model's order)
+--   move_tab         arg: { tab: number, before: number } (a tab dropped on tab `before`: just before it, in its
+--                    folder, space or the pinned grid; pinned tabs keep this order in every space)
 --   restore_archived arg: number (0-based index in `kite.archive`; reopens it as a tab)
 --   clear_archive    no arg
 --   set_archive_hours arg: number (0 = never)
 --   split_tabs       arg: { number }? (2..4 tab ids; nil: the active tab and the most recent other one)
 --   close_split      no arg
+--   split_beside     arg: { tab: number, side: "left" | "right" } (a tab dropped on the page: a pane at that end of
+--                    the active tab's split, or a split of the two; not the active tab itself, at most 4 panes)
+--   split_new_tab    no arg (⌘\: a new tab to the right of the active one, focused; in a split: closes it)
 --   set_divider      arg: { index: number, at: number } (0-based divider; at: 0..1 of the content width)
 --   open_peek        arg: string (URL)
 --   close_peek, peek_to_tab   no arg (peek_to_tab keeps the page: it becomes the active tab)
@@ -419,7 +424,7 @@ for _, name in { "zoom_in", "zoom_out", "zoom_reset", "new_private_tab" } do
 end
 for _, name in { "new_space", "edit_space", "delete_space", "switch_space", "space_step", "space_index", "move_to_space",
 	"pin_tab", "new_folder", "edit_folder", "delete_folder", "move_to_folder", "move_tab", "restore_archived", "clear_archive",
-	"set_archive_hours", "split_tabs", "close_split", "set_divider", "open_peek", "close_peek", "peek_to_tab",
+	"set_archive_hours", "split_tabs", "close_split", "split_beside", "split_new_tab", "set_divider", "open_peek", "close_peek", "peek_to_tab",
 	"switch_tab", "switch_tab_back", "switcher_pick", "switcher_cancel", "tidy_tabs" } do
 	table.insert(M.actions, name)
 end
@@ -821,7 +826,7 @@ export type SiteInfo = {
 -- Actions:
 --   set_sidebar_width       arg: number? (nil: the default)
 --   toggle_bookmark         no arg: bookmark the active page (top level), or remove its bookmarks
---   add_bookmark            arg: { url: string, title: string?, folder: string? }
+--   add_bookmark            arg: { url: string, title: string?, folder: string?, index: number? } (0-based; nil: last)
 --   remove_bookmark         arg: number (id)
 --   move_bookmark           arg: { id: number, folder: string, index: number? } (0-based; nil: last)
 --   rename_bookmark_folder  arg: { from: string, to: string } (the folder's last part; its subfolders follow)

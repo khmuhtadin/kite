@@ -921,7 +921,7 @@ return function(H: any): { [string]: any }
 		mock.select_tab(id)
 	end
 	-- What needs the real tab model or an agent does nothing here.
-	for _, name in { "new_folder", "delete_folder", "move_tab", "split_tabs", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
+	for _, name in { "new_folder", "delete_folder", "move_tab", "split_tabs", "split_beside", "split_new_tab", "set_divider", "switch_tab", "switch_tab_back", "tidy_tabs" } do
 		mock[name] = function() end
 	end
 	-- ── Agent UX (contract "Agent UX") ──────────────────────────────────────────────────────────────────────────
@@ -1766,14 +1766,28 @@ return function(H: any): { [string]: any }
 		end)
 	end
 
-	mock.move_tab = function(a: { tab: number, index: number })
+	-- Before tab `before`, taking its folder and pin.
+	mock.move_tab = function(a: { tab: number, before: number })
 		H.tabs:update(function(tabs)
+			local moved, to = nil, nil
 			for i, t in tabs do
 				if t.id == a.tab then
-					local moved = table.remove(tabs, i)
-					table.insert(tabs, math.clamp(a.index + 1, 1, #tabs + 1), moved)
-					return
+					moved = table.remove(tabs, i)
+					break
 				end
+			end
+			for i, t in tabs do
+				if t.id == a.before then
+					to = i
+				end
+			end
+			if moved and to then
+				local dst = tabs[to] :: any
+				(moved :: any).folder = dst.folder;
+				(moved :: any).pinned = dst.pinned
+				table.insert(tabs, to, moved)
+			elseif moved then
+				table.insert(tabs, moved)
 			end
 		end)
 	end

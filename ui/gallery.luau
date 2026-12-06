@@ -116,6 +116,11 @@ end
 for _, e in { "settings:assistant", "settings:capabilities", "settings:import-done", "page:permission" } do
 	table.insert(ENTRIES, e)
 end
+-- Drag and drop: a tab over a tab group (lit), over the pinned grid (it takes the cell, the tiles make room), over the
+-- page (its right half lit); and the split ⌘\ makes, a new-tab pane beside the page.
+for _, e in { "dnd:group", "dnd:pinned", "dnd:split", "page:splitnew" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
@@ -214,6 +219,39 @@ ui.effect(function()
 		end)
 	end
 	Bookmarks.folders:set(if e == "sidebar:bookmarks" then { ["Bookmarks Bar/Dev"] = true } else {})
+	Tabtools.dragging:set(nil)
+	Tabtools.pinPreview:set(nil)
+	Tabtools.dropFolder:set(0)
+	Tabtools.splitSide:set("")
+	if string.sub(e, 1, 4) == "dnd:" or e == "page:splitnew" then
+		ui.after(400, function()
+			-- A tab of the space, not the active one, not in a folder.
+			local tab = 0
+			for _, t in H.tabs:peek() do
+				local p = t :: any
+				if not p.active and not p.pinned and p.folder == nil and p.visible ~= false and tab == 0 then
+					tab = t.id
+				end
+			end
+			if e == "page:splitnew" then
+				local active = H.active()
+				H.act("new_tab")
+				local fresh = H.active()
+				if active and fresh then
+					H.split:set({ tabs = { active.id, fresh.id }, ratios = { 0.5, 0.5 }, shown = true, gap = 6 })
+				end
+				return
+			end
+			Tabtools.dragging:set(tab)
+			if e == "dnd:group" then
+				Tabtools.dropFolder:set(11)
+			elseif e == "dnd:pinned" then
+				Tabtools.pinPreview:set({ tab = tab, before = Tabtools.pinned:peek()[1] or 0 })
+			else
+				Tabtools.splitSide:set("right")
+			end
+		end)
+	end
 	H.mock.set_space_profile(if e == "pop:profiles" then "work" else "default")
 	if e == "page:autofill" then
 		ui.after(500, function()
@@ -227,7 +265,7 @@ ui.effect(function()
 			POPS[pop]:set(true)
 		end)
 	elseif e == "browser" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab"
-		or string.sub(e, 1, 7) == "palette" then
+		or string.sub(e, 1, 7) == "palette" or string.sub(e, 1, 4) == "dnd:" then
 		H.panel:set(false)
 	else
 		H.panel:set(true)
@@ -386,6 +424,7 @@ end
 
 local function stage(e: string): any
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
+		or string.sub(e, 1, 4) == "dnd:"
 		or e == "sidebar:resize" or string.match(e, "^sidebar:w%d+$")
 		or string.sub(e, 1, 8) == "activity" or string.sub(e, 1, 6) == "newtab" or string.sub(e, 1, 7) == "palette" or string.sub(e, 1, 10) == "fullscreen" then
 		return Shell.view()

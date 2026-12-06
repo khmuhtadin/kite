@@ -142,11 +142,7 @@ pub fn focus_ui_for(command: &str) {
     if !["focus_omnibox", "new_tab", "open_palette", "quick_search", "new_chat", "toggle_panel"].contains(&command) {
         return;
     }
-    // Kite's window: the one the pages are in.
-    let window = with(|t| t.tabs.iter().find_map(|t| t.live.as_ref().and_then(|l| l.view.window()))).flatten();
-    if let Some((window, view)) = window.and_then(|w| w.contentView().map(|v| (w, v))) {
-        window.makeFirstResponder(Some(&view));
-    }
+    with(|t| t.focus_ui());
 }
 
 /// The tab model is borrowed (a nested run loop under a CEF call).
@@ -630,7 +626,7 @@ impl Tabs {
                 None => bounds,
             };
             // A new tab's blank page stays hidden: Kite draws the new-tab view there.
-            let shown = !covered && self.peek.is_none() && (pane.is_some() || (Some(tab.id) == self.active && tab.url != NEW_TAB_URL));
+            let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active) && tab.url != NEW_TAB_URL;
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
@@ -793,6 +789,25 @@ impl Tabs {
         }
     }
 
+    /// ⌘\: a new tab (Kite's new-tab page, in the page's profile) to the right of `active`, and focused: the
+    /// window's own view takes the keys back from the page, for the new-tab field.
+    pub fn split_new_tab(&mut self, active: TabId) {
+        let id = next_id();
+        crate::profiles::set_tab(id, &crate::profiles::of_tab(active));
+        self.open(id, NEW_TAB_URL);
+        self.split(&[active, id]);
+        self.focus_ui();
+    }
+
+    /// The keyboard to Kite's own view (its fields), away from a page.
+    pub fn focus_ui(&self) {
+        // Kite's window: the one the pages are in.
+        let window = self.tabs.iter().find_map(|t| t.live.as_ref().and_then(|l| l.view.window()));
+        if let Some((window, view)) = window.and_then(|w| w.contentView().map(|v| (w, v))) {
+            window.makeFirstResponder(Some(&view));
+        }
+    }
+
     // --- Peek ---
 
     pub fn open_peek(&mut self, url: &str) {
@@ -920,6 +935,7 @@ impl Tabs {
         let code = match key {
             '[' => 0xDB,
             ']' => 0xDD,
+            '\\' => 0xDC,
             c => c.to_ascii_uppercase() as i32,
         };
         let event = KeyEvent {
@@ -1301,6 +1317,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
         0x44 => Some("bookmark_page"),  // D
+        0xDC => Some("split_new_tab"),  // \
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0
@@ -1451,6 +1468,13 @@ pub fn context_ready() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_shortcuts() {
+        let key = |code: i32| KeyEvent { type_: KeyEventType::RAWKEYDOWN, modifiers: EVENTFLAG_COMMAND_DOWN, windows_key_code: code, ..Default::default() };
+        assert_eq!(shortcut(&key(0xDC)), Some("split_new_tab"), "⌘\\");
+        assert_eq!(shortcut(&key(0x54)), Some("new_tab"));
+    }
 
     #[test]
     fn typed_text_becomes_a_url() {

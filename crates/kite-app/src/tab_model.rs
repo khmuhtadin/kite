@@ -206,28 +206,34 @@ impl TabModel {
         self.spaces[(i + step).rem_euclid(n) as usize].id
     }
 
+    /// A tab into a space, first among its tabs (out of any folder, unpinned).
     pub fn move_to_space(&mut self, tab: TabId, space: SpaceId) {
         if !self.spaces.iter().any(|s| s.id == space) {
             return;
         }
-        if let Some(p) = self.place_mut(tab) {
-            p.space = space;
-            p.pinned = false;
-            p.folder = None;
-        }
+        let Some(from) = self.places.iter().position(|p| p.id == tab) else { return };
+        let mut place = self.places.remove(from);
+        place.space = space;
+        place.pinned = false;
+        place.folder = None;
+        let at = self.places.iter().position(|p| p.space == space && !p.pinned).unwrap_or(self.places.len());
+        self.places.insert(at, place);
     }
 
     // --- Pins and folders ---
 
+    /// Pin a tab (last in the pinned grid) or unpin it (into the current space).
     pub fn pin(&mut self, tab: TabId, pinned: bool) {
         let space = self.space;
-        if let Some(p) = self.place_mut(tab) {
-            p.pinned = pinned;
-            p.folder = None;
-            if !pinned {
-                p.space = space;
-            }
+        let Some(from) = self.places.iter().position(|p| p.id == tab) else { return };
+        let mut place = self.places.remove(from);
+        place.folder = None;
+        if !pinned {
+            place.space = space;
         }
+        let at = if pinned && !place.pinned { self.places.iter().rposition(|p| p.pinned).map_or(0, |i| i + 1) } else { from };
+        place.pinned = pinned;
+        self.places.insert(at, place);
     }
 
     /// A folder in the pinned area (`pinned`) or in the current space; with a
@@ -283,11 +289,19 @@ impl TabModel {
         }
     }
 
-    /// Move a tab to `index` in the sidebar order.
-    pub fn move_tab(&mut self, tab: TabId, index: usize) {
+    /// A tab dropped on tab `dst`: it goes where `dst` is (its space, folder, the pinned grid or not), just before it.
+    pub fn move_before(&mut self, tab: TabId, dst: TabId) {
+        if tab == dst {
+            return;
+        }
+        let Some(to) = self.place(dst).cloned() else { return };
         let Some(from) = self.places.iter().position(|p| p.id == tab) else { return };
-        let place = self.places.remove(from);
-        self.places.insert(index.min(self.places.len()), place);
+        let mut place = self.places.remove(from);
+        place.space = to.space;
+        place.pinned = to.pinned;
+        place.folder = to.folder;
+        let at = self.places.iter().position(|p| p.id == dst).unwrap_or(self.places.len());
+        self.places.insert(at, place);
     }
 
     /// Whether a tab shows in the sidebar: every folder above it is open.
@@ -368,6 +382,26 @@ impl TabModel {
         }
         self.ratios = vec![1.0 / list.len() as f64; list.len()];
         self.split = list;
+    }
+
+    /// Put `tab` beside the split `active` is in (or beside `active` alone), at its left or right end. False:
+    /// nothing changed (the tab is `active`, or the split is full).
+    pub fn split_beside(&mut self, active: TabId, tab: TabId, left: bool) -> bool {
+        if tab == active || self.place(tab).is_none() {
+            return false;
+        }
+        let mut list = if self.split.contains(&active) { self.split.clone() } else { vec![active] };
+        list.retain(|&t| t != tab);
+        if list.len() >= MAX_SPLIT {
+            return false;
+        }
+        if left {
+            list.insert(0, tab);
+        } else {
+            list.push(tab);
+        }
+        self.set_split(&list);
+        true
     }
 
     pub fn close_split(&mut self) {
@@ -478,6 +512,84 @@ mod tests {
         m.move_to_folder(2, Some(group));
         assert!(!m.place(2).unwrap().pinned);
         assert_eq!(m.loose(), Vec::<TabId>::new());
+    }
+
+    #[test]
+    fn drops_into_groups_and_folders() {
+        let mut m = model(4);
+        let group = m.new_folder("Reading", false, None, Some("blue"));
+        let plain = m.new_folder("Plain", false, None, None);
+        let nested = m.new_folder("Inner", false, Some(plain), None);
+        // Onto a group's header, a folder's, a nested folder's.
+        m.move_to_folder(1, Some(group));
+        m.move_to_folder(2, Some(group));
+        m.move_to_folder(3, Some(nested));
+        assert_eq!(m.place(1).unwrap().folder, Some(group));
+        assert_eq!(m.place(3).unwrap().folder, Some(nested));
+        // Reorder within the group: 2 onto 1 goes before it.
+        m.move_before(2, 1);
+        let order: Vec<TabId> = m.places.iter().filter(|p| p.folder == Some(group)).map(|p| p.id).collect();
+        assert_eq!(order, vec![2, 1]);
+        // Onto a tab in the space's root: out of the group, before that tab.
+        m.move_before(1, 4);
+        assert_eq!(m.place(1).unwrap().folder, None);
+        assert_eq!(m.places.iter().map(|p| p.id).collect::<Vec<_>>(), vec![2, 3, 1, 4]);
+        // Onto the space's header: out of any folder, first in the space.
+        m.move_to_space(2, 1);
+        assert_eq!(m.place(2).unwrap().folder, None);
+        assert_eq!(m.loose()[0], 2);
+        // Onto a tab inside the nested folder: into it.
+        m.move_before(4, 3);
+        assert_eq!(m.place(4).unwrap().folder, Some(nested));
+        // A folded group still takes a drop on its header.
+        m.edit_folder(group, None, None, Some(false));
+        m.move_to_folder(4, Some(group));
+        assert_eq!(m.place(4).unwrap().folder, Some(group));
+        assert!(!m.unfolded(4));
+    }
+
+    #[test]
+    fn pinned_grid_order() {
+        let mut m = model(4);
+        m.pin(3, true);
+        m.pin(1, true);
+        let pinned = |m: &TabModel| m.places.iter().filter(|p| p.pinned).map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(pinned(&m), vec![3, 1], "pinned last in the grid");
+        // A pinned tile dropped on another goes before it.
+        m.move_before(1, 3);
+        assert_eq!(pinned(&m), vec![1, 3]);
+        // A tab row dropped on a tile is pinned there.
+        m.move_before(4, 3);
+        assert_eq!(pinned(&m), vec![1, 4, 3]);
+        assert!(m.place(4).unwrap().folder.is_none());
+        // The order is the same in every space.
+        let work = m.new_space("Work", "", "");
+        m.switch_space(work);
+        assert_eq!(m.mru_visible(), vec![1, 4, 3]);
+        // A tile dropped on a tab row is unpinned there, in that row's space.
+        m.add(5, 0);
+        m.move_before(4, 5);
+        assert_eq!(pinned(&m), vec![1, 3]);
+        assert_eq!(m.place(4).unwrap().space, work);
+        // It survives saving.
+        let saved: TabModel = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(pinned(&saved), vec![1, 3]);
+    }
+
+    #[test]
+    fn split_beside_a_drop() {
+        let mut m = model(6);
+        assert!(!m.split_beside(1, 1, false), "the active tab on its own page");
+        assert!(m.split_beside(1, 2, false));
+        assert_eq!(m.split, vec![1, 2]);
+        assert!(m.split_beside(1, 3, true));
+        assert_eq!(m.split, vec![3, 1, 2]);
+        assert!(m.split_beside(1, 2, true), "a pane moves to the side it was dropped on");
+        assert_eq!(m.split, vec![2, 3, 1]);
+        assert!(m.split_beside(1, 4, false));
+        assert!(!m.split_beside(1, 5, false), "four panes at most");
+        assert_eq!(m.split, vec![2, 3, 1, 4]);
+        assert!((m.ratios.iter().sum::<f64>() - 1.0).abs() < 1e-9);
     }
 
     #[test]

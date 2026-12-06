@@ -38,6 +38,10 @@ local COMMANDS = {
 	{ "Agent activity", "", "activity", function() H.act("toggle_activity") end },
 	{ "Summarize page", "", "sparkle", function() H.act("summarize_page") end },
 	{ "Split view", "", "columns", function() H.act("split_tabs") end },
+	{ "Split with new tab", "⌘\\", "columns", function()
+		H.act("split_new_tab")
+		Tabtools.focusNewTab()
+	end },
 	{ "Tidy tabs", "", "layers", function() H.act("tidy_tabs") end },
 	{ "Settings", "⌘,", "gear", function() Settings.show() end },
 }

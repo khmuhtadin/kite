@@ -10,6 +10,7 @@ local Sh = require("../kit/shaders")
 local Menu = require("../kit/menu")
 local Tip = require("../kit/tooltip")
 local H = require("../host")
+local Tabtools = require("./tabtools")
 
 local C, M = T.color, T.motion
 local Newtab = {}
@@ -19,10 +20,10 @@ Newtab.mode = ui.persist("newtab_mode", "search")
 Newtab.text = ui.state("newtab_text", "")
 local field = ui.ref()
 
--- The active tab is a new tab (and no split shows): the view is up.
+-- The active tab is a new tab: the view is up (in a split, over its pane).
 function Newtab.shown(): boolean
 	local t = H.active()
-	return t ~= nil and t.url == Newtab.URL and not H.split:get().shown
+	return t ~= nil and t.url == Newtab.URL
 end
 
 -- Give the field the keyboard (⌘T; the view also takes it as it mounts).
@@ -250,11 +251,17 @@ local function bar(): any
 				ref = field,
 				label = "Search or type a URL",
 				value = Newtab.text,
+				-- Shorter in a split pane, so it fits on one line.
 				placeholder = function()
-					return if agentMode() then "Ask the agent to do anything" else "Search or type a URL"
+					local narrow = H.split:get().shown
+					if agentMode() then
+						return if narrow then "Ask…" else "Ask the agent to do anything"
+					end
+					return if narrow then "Search…" else "Search or type a URL"
 				end,
 				placeholder_color = C.text_faint,
 				grow = 1,
+				min_w = 0,
 				h = 40,
 				px = 0,
 				py = 0,
@@ -312,17 +319,49 @@ local function bar(): any
 	}
 end
 
+Tabtools.focusNewTab = Newtab.focus
+
 function Newtab.view(): any
-	return ui.show(Newtab.shown, function()
+	local width = ui.use_state(0)
+	-- In a split, the active pane's box; else the whole page.
+	local function box(): (number, number)
+		local split = H.split:get()
+		local t = H.active()
+		local i = if split.shown and t then table.find(split.tabs, t.id) else nil
+		if not i then
+			return 0, width:get()
+		end
+		return Tabtools.pane(width:get(), i)
+	end
+	return ui.div {
+		absolute = true,
+		left = 0,
+		top = 0,
+		right = 0,
+		bottom = 0,
+		pointer_events = false,
+		on_resize = function(size: any)
+			width:set(size.w)
+		end,
+		ui.show(Newtab.shown, function()
 		local ref = ui.ref()
 		return ui.column {
 			ref = ref,
 			absolute = true,
-			left = 0,
+			pointer_events = true,
+			left = function()
+				return (box())
+			end,
+			w = function()
+				local _, w = box()
+				return w
+			end,
 			top = 0,
-			right = 0,
 			bottom = 0,
-			px = 40,
+			-- Narrower in a split pane.
+			px = function()
+				return if H.split:get().shown then 20 else 40
+			end,
 			pb = 72,
 			gap = 28,
 			items = "center",
@@ -336,7 +375,8 @@ function Newtab.view(): any
 			orb(),
 			bar(),
 		}
-	end)
+		end),
+	}
 end
 
 return Newtab

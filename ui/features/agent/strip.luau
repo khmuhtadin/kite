@@ -87,7 +87,10 @@ local function line(): any
 		ui.text {
 			function()
 				local c = lead()
-				return if c and c.step then Sub.step(c.step) else ""
+				if c and (c.status == "working" or c.status == "waiting") then
+					return if c.step then Sub.step(c.step) else ""
+				end
+				return Sub.summary()
 			end,
 			shrink = 1,
 			min_w = 0,

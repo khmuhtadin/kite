@@ -932,4 +932,14 @@ end
 for _, name in { "unsplit_tab", "move_split" } do
 	table.insert(M.actions, name)
 end
+
+-- ── Import wizard (fx/impui, fx/impengine) ──────────────────────────────────────────────────────────────────────
+-- - action `scan_import_sources` → `kite.import_sources`: { { browser: string, name: string, icon: string (host image key of the browser's real app icon), profiles: { { id: string, name: string, email: string?, avatar: string?, counts: { bookmarks, history, passwords, cookies, extensions, pinned, spaces, open_tabs: number }, needs: string? ("full_disk_access" | "keychain") } } } }
+-- - action `import_profiles { items: { { browser, profile, target: "new" | <kite profile id>, name: string?, kinds: { bookmarks, history, passwords, cookies, extensions, pins, spaces, open_tabs: boolean } } } }`
+-- - `kite.import_progress`: { running, current: { browser, profile, kind, done, total }?, results: { { browser, profile, kite_profile, counts, errors: { string } } } }
+-- - action `cancel_import`; `kite.profiles[]` gains `icon: string?`, `source: string?`.
+for _, name in { "scan_import_sources", "import_profiles", "cancel_import" } do
+	table.insert(M.actions, name)
+end
+
 return M

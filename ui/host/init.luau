@@ -91,6 +91,9 @@ H.loadouts = ui.shared("kite.loadouts", {} :: { contract.Loadout })
 H.permission_prompt = ui.shared("kite.permission_prompt", {} :: { contract.PermissionPrompt })
 H.site_permissions = ui.shared("kite.site_permissions", {} :: { contract.SitePermission })
 H.import = ui.shared("kite.import", nil :: contract.ImportProgress?)
+-- The import wizard (contract "Import wizard"): browsers and profiles on this Mac, and the running or last import.
+H.import_sources = ui.shared("kite.import_sources", {} :: { any })
+H.import_progress = ui.shared("kite.import_progress", { running = false, current = nil, results = {} } :: any)
 H.assistant = ui.shared("kite.assistant", {
 	name = "Kite", language = "system", system_language = "English", tone = "balanced", instructions = "",
 	default_agent = "", default_folder = "", languages = {},

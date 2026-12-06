@@ -641,3 +641,29 @@ fn memory_distills_a_chat_with_a_fake_model() {
     s.set_memory_chat_skipped(chat, false).unwrap();
     assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none());
 }
+
+#[test]
+fn older_db_gets_profile_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kite.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE history (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, visited_at INTEGER NOT NULL);
+         CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, folder TEXT NOT NULL,
+           created_at INTEGER NOT NULL, UNIQUE(url, folder));
+         INSERT INTO bookmarks VALUES (7, 'https://a.com/', 'A', 'Bar', 1);
+         CREATE TABLE vault (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, username TEXT NOT NULL, secret_enc BLOB NOT NULL,
+           note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0);",
+    )
+    .unwrap();
+    drop(db);
+    let mut s = Store::open(&path).unwrap();
+    let b = s.list_bookmarks(None).unwrap();
+    assert_eq!((b[0].id, b[0].profile.as_str()), (7, "default"));
+    let list = vec![("https://a.com/".to_string(), "A".to_string(), "Bar".to_string())];
+    assert_eq!(s.import_bookmarks_in(&list, "work").unwrap(), 1, "the same url and folder in another profile");
+    assert_eq!(s.import_bookmarks_in(&list, "default").unwrap(), 0);
+    assert!(s.vault_entries().unwrap().is_empty());
+    drop(s);
+    Store::open(&path).unwrap();
+}

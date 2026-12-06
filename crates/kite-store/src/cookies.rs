@@ -121,6 +121,29 @@ pub fn read_chrome_cookies(path: &Path, password: &str) -> anyhow::Result<Vec<Ch
     Ok(out)
 }
 
+/// Every cookie of a Firefox or Zen profile's `cookies.sqlite` (not encrypted). Expiry becomes Chromium's time.
+pub fn read_firefox_cookies(path: &Path) -> anyhow::Result<Vec<ChromeCookie>> {
+    let (_dir, db) = crate::import_more::open_copy(path)?;
+    let mut stmt = db.prepare("SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies")?;
+    let rows = stmt.query_map([], |r| {
+        let expiry: i64 = r.get(4)?;
+        // Seconds (newer Firefox: milliseconds) since 1970.
+        let secs = if expiry > 100_000_000_000 { expiry / 1000 } else { expiry };
+        Ok(ChromeCookie {
+            host: r.get(0)?,
+            name: r.get(1)?,
+            value: r.get(2)?,
+            path: r.get(3)?,
+            // 0: a session cookie.
+            expires_utc: if secs == 0 { 0 } else { (secs + 11_644_473_600) * 1_000_000 },
+            secure: r.get::<_, i64>(5)? != 0,
+            httponly: r.get::<_, i64>(6)? != 0,
+            samesite: r.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +198,20 @@ mod tests {
         assert_eq!(got[0].value, "tok-42");
         assert!(got[0].secure && got[0].httponly);
         assert_eq!(got[1].value, "p");
+    }
+
+    #[test]
+    fn reads_firefox_cookies() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cookies.sqlite");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE moz_cookies (host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER);
+             INSERT INTO moz_cookies VALUES ('.a.com', 'sid', 'v1', '/', 1700000000, 1, 1, 1);",
+        )
+        .unwrap();
+        drop(db);
+        let got = read_firefox_cookies(&path).unwrap();
+        assert_eq!((got[0].value.as_str(), got[0].expires_utc, got[0].samesite), ("v1", 13_344_473_600_000_000, 1));
     }
 }

@@ -6,6 +6,7 @@ mod chats;
 pub mod cookies;
 mod history;
 pub mod import_more;
+pub mod browsers;
 mod maintenance;
 mod memory;
 mod projects;
@@ -36,7 +37,8 @@ CREATE TABLE IF NOT EXISTS history (
     id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
     title TEXT NOT NULL,
-    visited_at INTEGER NOT NULL
+    visited_at INTEGER NOT NULL,
+    profile TEXT NOT NULL DEFAULT 'default'
 );
 CREATE INDEX IF NOT EXISTS history_visited_at ON history(visited_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(title, url);
@@ -47,7 +49,9 @@ CREATE TABLE IF NOT EXISTS bookmarks (
     title TEXT NOT NULL,
     folder TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    UNIQUE(url, folder)
+    position INTEGER NOT NULL DEFAULT 0,
+    profile TEXT NOT NULL DEFAULT 'default',
+    UNIQUE(url, folder, profile)
 );
 
 CREATE TABLE IF NOT EXISTS session (
@@ -116,7 +120,9 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         projects::migrate(&conn)?;
         bookmarks::migrate(&conn)?;
+        history::migrate(&conn)?;
         conn.execute_batch(vault::SCHEMA)?;
+        vault::migrate(&conn)?;
         Ok(Store { conn })
     }
 }

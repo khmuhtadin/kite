@@ -28,6 +28,16 @@ CREATE INDEX IF NOT EXISTS vault_origin ON vault(origin);
 CREATE TABLE IF NOT EXISTS vault_never (origin TEXT PRIMARY KEY);
 ";
 
+/// Entries keep the Kite `profile` they were saved in (imports tag theirs); an older kite.db gets the column at open.
+pub(crate) fn migrate(conn: &Connection) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('vault')")?;
+    let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    if !columns.iter().any(|c| c == "profile") {
+        conn.execute_batch("ALTER TABLE vault ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'")?;
+    }
+    Ok(())
+}
+
 /// The vault key. No Debug or Display: it is never printed.
 pub struct VaultKey(pub [u8; 32]);
 
@@ -43,6 +53,8 @@ pub struct VaultEntry {
     pub updated: i64,
     /// Unix seconds of the last fill; 0 = never.
     pub last_used: i64,
+    /// The Kite profile it was saved or imported in.
+    pub profile: String,
 }
 
 /// A login read from a CSV export or another browser. Debug prints no password.
@@ -306,10 +318,11 @@ fn entry(r: &rusqlite::Row) -> rusqlite::Result<VaultEntry> {
         created: r.get(4)?,
         updated: r.get(5)?,
         last_used: r.get(6)?,
+        profile: r.get(7)?,
     })
 }
 
-const COLUMNS: &str = "id, origin, username, note, created, updated, last_used";
+const COLUMNS: &str = "id, origin, username, note, created, updated, last_used, profile";
 
 impl Store {
     pub fn vault_add(&self, key: &VaultKey, origin: &str, username: &str, secret: &str, note: &str) -> anyhow::Result<i64> {
@@ -332,6 +345,13 @@ impl Store {
     pub fn vault_matching(&self, page_origin: &str) -> anyhow::Result<Vec<VaultEntry>> {
         let mut all: Vec<VaultEntry> = self.vault_entries()?.into_iter().filter(|e| origin_matches(&e.origin, page_origin)).collect();
         all.sort_by_key(|e| std::cmp::Reverse((e.last_used, e.updated)));
+        Ok(all)
+    }
+
+    /// `vault_matching`, the entries of Kite profile `profile` first.
+    pub fn vault_matching_in(&self, page_origin: &str, profile: &str) -> anyhow::Result<Vec<VaultEntry>> {
+        let mut all = self.vault_matching(page_origin)?;
+        all.sort_by_key(|e| e.profile != profile);
         Ok(all)
     }
 
@@ -383,21 +403,26 @@ impl Store {
     /// Add logins (an import); one saved for the same origin and username gets the new password and note.
     /// Returns (added, updated).
     pub fn vault_import(&mut self, key: &VaultKey, logins: &[Login]) -> anyhow::Result<(usize, usize)> {
+        self.vault_import_in(key, logins, "default")
+    }
+
+    /// `vault_import` into Kite profile `profile`: the same origin and username in another profile is its own entry.
+    pub fn vault_import_in(&mut self, key: &VaultKey, logins: &[Login], profile: &str) -> anyhow::Result<(usize, usize)> {
         let tx = self.conn.transaction()?;
         let (mut added, mut updated) = (0, 0);
         let t = now();
         for l in logins {
             let blob = seal(key, &l.origin, &l.password);
             let n = tx.execute(
-                "UPDATE vault SET secret_enc = ?3, note = ?4, updated = ?5 WHERE origin = ?1 AND username = ?2",
-                params![l.origin, l.username, blob, l.note, t],
+                "UPDATE vault SET secret_enc = ?3, note = ?4, updated = ?5 WHERE origin = ?1 AND username = ?2 AND profile = ?6",
+                params![l.origin, l.username, blob, l.note, t, profile],
             )?;
             if n > 0 {
                 updated += 1;
             } else {
                 tx.execute(
-                    "INSERT INTO vault (origin, username, secret_enc, note, created, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                    params![l.origin, l.username, blob, l.note, t],
+                    "INSERT INTO vault (origin, username, secret_enc, note, created, updated, profile) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+                    params![l.origin, l.username, blob, l.note, t, profile],
                 )?;
                 added += 1;
             }
@@ -515,6 +540,7 @@ mod tests {
             created: 0,
             updated: 0,
             last_used: 0,
+            profile: "default".into(),
         };
         let csv = export_csv(&[(e("https://a.com", "ann", "n,1"), "p\"w,\n2".into()), (e("https://*.b.com", "bo", ""), "x".into())]);
         assert!(csv.starts_with("name,url,username,password,note\n\"a.com\",\"https://a.com\""));

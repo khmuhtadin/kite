@@ -96,7 +96,7 @@ pub fn publish_bookmarks() {
             }
         }
         let icon = ICONS.with(|i| i.borrow().contains(&host)).then(|| format!("host:bfav_{host}"));
-        out.push(json!({"id": b.id, "url": b.url, "title": if b.title.is_empty() { &b.url } else { &b.title }, "folder": b.folder, "icon": icon}));
+        out.push(json!({"id": b.id, "url": b.url, "title": if b.title.is_empty() { &b.url } else { &b.title }, "folder": b.folder, "icon": icon, "profile": b.profile}));
     }
     agent_runner::set_shared("kite.bookmarks", Json::Array(out));
 }

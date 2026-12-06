@@ -1,8 +1,8 @@
 --!strict
 -- Dialogs: zgx's `ui.modal` (centred over a dimmed window, focus trapped, Escape closes) with a title bar and the
 -- overlay elevation, scaling in over 200 ms. The title is set in the display face.
---   Dialog { open = state, title = "Settings", w = 560, bare = true?, …children }   bare: no title bar (the content
---   draws its own and its close)
+--   Dialog { open = state, title = "Settings", w = 560, bare = true?, on_key = fn?, …children }   bare: no title bar
+--   (the content draws its own and its close); on_key: keys inside the dialog that nothing focused took
 local T = require("./tokens")
 local B = require("./button")
 
@@ -33,6 +33,7 @@ return function(props: { [string]: any }): any
 		color = C.text,
 		text_size = T.type.body.size,
 		on_close = props.on_close,
+		on_key = props.on_key,
 		ui.column {
 			ref = ref,
 			grow = 1,

@@ -22,6 +22,7 @@ local Sidebar = require("./features/sidebar")
 local Projects = require("./features/agent/projects")
 local Composer = require("./features/agent/composer")
 local Running = require("./features/agent/running")
+local SubagentGroup = require("./features/subagents")
 local MemoryPage = require("./features/settings_memory")
 local Timeline = require("./features/agent/timeline")
 
@@ -92,7 +93,7 @@ for _, e in { "settings:computer", "approval:computer", "panel:computer", "activ
 end
 -- Full-screen chat and live subagents: the conversation full-screen with the page (and with its Subagents tab), and
 -- the panel while three subagents research n8n (live list, a finished one's result, Claude Code's own subagent).
-for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live" } do
+for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live", "panel:subagents-collapsed" } do
 	table.insert(ENTRIES, e)
 end
 local Full = require("./features/agent_full")
@@ -148,6 +149,8 @@ ui.effect(function()
 	local e = entry:get()
 	if string.sub(e, 1, 9) == "approval:" then
 		H.mock.scenario(e)
+	elseif e == "panel:subagents-collapsed" then
+		H.mock.scenario("subagents-live")
 	elseif string.sub(e, 1, 6) == "panel:" then
 		H.mock.scenario(string.sub(e, 7))
 	else
@@ -156,6 +159,7 @@ ui.effect(function()
 	Projects.page:set(if e == "panel:project" then 1 else 0)
 	Projects.creating:set(e == "panel:newproject")
 	Running.expanded:set(e == "panel:running")
+	SubagentGroup.collapsed:set(if e == "panel:subagents-collapsed" then { ["20"] = true } else {})
 	Timeline.expanded:set(e == "panel:timeline")
 	H.mock.activity(if e == "activity" or e == "activity:computer" then "live" elseif e == "activity:empty" then "empty" else "closed")
 	H.mock.computer(if e == "settings:computer" then "settings" elseif e == "panel:computer" or e == "activity:computer" then "active" else "off")

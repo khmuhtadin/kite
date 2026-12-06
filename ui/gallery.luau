@@ -50,9 +50,9 @@ for _, e in { "panel:context", "panel:mention", "panel:selection" } do
 end
 -- Browser features (sidebar, page overlays, popovers) and appearance.
 local BROWSER = {
-	"browser", "shell:light", "shell:compact", "page:split", "page:peek", "page:switcher", "page:dialog:alert",
+	"browser", "shell:light", "shell:comfortable", "shell:split", "page:split", "page:peek", "page:switcher", "page:dialog:alert",
 	"page:dialog:confirm", "page:dialog:prompt", "page:dialog:beforeunload", "page:private", "page:locked", "page:zoom",
-	"sidebar:tidying", "sidebar:light", "pop:shield", "pop:boost", "pop:downloads", "pop:archive", "pop:space", "pop:spacemenu",
+	"sidebar:tidying", "sidebar:light", "pop:shield", "pop:boost", "pop:downloads", "pop:archive", "pop:space",
 }
 for _, e in BROWSER do
 	table.insert(ENTRIES, e)
@@ -110,7 +110,7 @@ for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions", "pop:prof
 end
 -- The sidebar at its narrowest, compact, default and wider widths: the strip and the foot fit at each; and dragged
 -- under the collapse threshold (it slides off and fades: let go, it folds away).
-for _, e in { "sidebar:w160", "sidebar:w180", "sidebar:w200", "sidebar:w240", "sidebar:w264", "sidebar:w320", "sidebar:w480",
+for _, e in { "sidebar:w160", "sidebar:w180", "sidebar:w200", "sidebar:w210", "sidebar:w240", "sidebar:w320", "sidebar:w480",
 	"sidebar:collapsing", "pop:more", "pop:spaces" } do
 	table.insert(ENTRIES, e)
 end
@@ -139,7 +139,7 @@ local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
 local Bookmarks = require("./features/bookmarks")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
-	space = Tabtools.editOpen, spacemenu = Tabtools.menuOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen,
+	space = Tabtools.editOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen,
 	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
@@ -201,6 +201,7 @@ ui.effect(function()
 	local width = tonumber(string.match(e, "^sidebar:w(%d+)$"))
 	local collapsing = e == "sidebar:collapsing"
 	local page = string.match(e, "^page:(.+)$") or (if width or collapsing then nil else string.match(e, "^sidebar:(.+)$"))
+		or (if e == "shell:split" then "split2" else nil)
 	H.mock.browser(page or (if string.sub(e, 1, 6) == "newtab" then "newtab" else "plain"))
 	if e == "pop:more" or e == "pop:spaces" then
 		width = 240
@@ -220,9 +221,9 @@ ui.effect(function()
 		end)
 	end
 	local light = e == "shell:light" or e == "sidebar:light"
-	local compact = e == "shell:compact"
-	H.appearance:set({ theme = if light then "light" else "dark", density = if compact then "compact" else "comfortable",
-		text_size = if compact then 15 else 13, dither = true, grain = true })
+	local comfortable = e == "shell:comfortable"
+	H.appearance:set({ theme = if light then "light" else "dark", density = if comfortable then "comfortable" else "compact",
+		text_size = if comfortable then 15 else 13, dither = true, grain = true })
 	for _, open in POPS do
 		open:set(false)
 	end

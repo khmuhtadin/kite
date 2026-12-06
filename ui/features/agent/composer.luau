@@ -1,12 +1,11 @@
 --!strict
--- The composer, as in Aside and Ask: a multiline field (Enter sends, Shift+Enter breaks the line) that grows to
--- eight lines. Sent while the agent works, a message steers the running turn (⌥Enter queues it instead). Over the
--- field, what goes with the message: the active tab (its readable text, url and selection; × leaves it out of this
--- message) and what `@` added (tabs, history, memory, files of the chat's folder); typing `@` opens the picker. Under
--- it: + (add context, the project folder, remember this chat, and while it works queue and take over), the
--- confirmation toggle (red: this chat skips every approval), the model pill (loadouts and reasoning), the mic
--- (click to dictate and click again, or hold to talk: the words go into the field as they come) and send, which turns
--- into stop while the agent works and nothing is typed. The chat browses in the profile of its tab (no picker here).
+-- The composer, as in Aside and Ask: a field (Enter sends, Shift+Enter breaks the line) that grows to eight lines. Sent while the agent works, a message steers the running turn (⌥Enter queues it instead). Over the
+-- field, what goes with the message: the active tab as a small card (its readable text, url and selection; × leaves
+-- it out of this message) and what `@` added (tabs, history, memory, files of the chat's folder); typing `@` opens the
+-- picker. Beside the field: + (add context, summarize the page, the project folder, remember this chat, and while it
+-- works queue and take over), the mic (click to dictate and click again, or hold to talk: the words go into the field
+-- as they come) and send, which turns into stop while the agent works and nothing is typed. Under the card: the
+-- project, the confirmation toggle (red: this chat skips every approval) and the model pill (loadouts and reasoning). The chat browses in the profile of its tab (no picker here).
 -- While you've taken over, a banner stands in for it: hand back, with what you did. The draft is kept per tab.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -14,9 +13,9 @@ local Icons = require("../../kit/icons")
 local Menu = require("../../kit/menu")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
-local Names = require("./names")
 local Page = require("./pagecard")
 local Loadouts = require("./loadouts")
+local Projects = require("./projects")
 local Pages = require("../pages")
 local Tabtools = require("../tabtools")
 
@@ -28,7 +27,7 @@ Composer.field = ui.ref()
 Composer.openSettings = function(_page: string?) end
 local draft = ui.state("composer_draft", "")
 Composer.draft = draft
-local LINE = 21
+local LINE = 20
 
 -- What `@` added ({ Attachment }), and the tab whose page chip was removed for this message (0: none).
 Composer.attached = ui.state("composer_attached", {} :: { any })
@@ -212,6 +211,9 @@ local function plusMenu(): any
 					draft:set(if text == "" or string.match(text, "%s$") then text .. "@" else text .. " @")
 					Composer.focus()
 				end },
+				Menu.item { label = "Summarize this page", icon = "reader", disabled = H.active() == nil, on_click = function()
+					H.act("summarize_page")
+				end },
 				Menu.item {
 					label = "Project folder",
 					icon = "folder",
@@ -296,13 +298,17 @@ local function sendButton(): any
 	return round({
 		bg = ui.tween(none, { from = C.accent, to = C.selected, duration = M.base, ease = M.ease.out }),
 		color = ui.tween(none, { from = C.on_accent, to = C.text_faint, duration = M.base, ease = M.ease.out }),
+		w = 28,
+		h = 28,
 		on_click = send,
-		Icons.icon("arrow_up", 16),
+		Icons.icon("arrow_up", 15),
 	}, if busy() then "Steer" else "Send", "↵")
 end
 
 local function stopButton(): any
 	return round({
+		w = 28,
+		h = 28,
 		bg = C.text,
 		color = C.on_ink,
 		hover = { bg = C.text_secondary },
@@ -357,8 +363,8 @@ local function micButton(listening: any): any
 	local pressedAt = 0
 	local wasListening = false
 	return round({
-		w = 30,
-		h = 30,
+		w = 28,
+		h = 28,
 		color = ui.tween(listening, { from = C.text_secondary, to = C.on_accent, duration = M.fast }),
 		bg = ui.tween(listening, { from = C.clear, to = C.danger, duration = M.fast }),
 		hover = { bg = C.raised },
@@ -454,6 +460,75 @@ local function chip(lead: any, title: any, detail: any, remove: () -> ()): any
 	}
 end
 
+-- The active tab, as a small card: its icon, title and "TAB host"; × leaves it out of this message.
+local function pageCard(id: number): any
+	return ui.row {
+		h = 40,
+		pl = 9,
+		pr = 4,
+		gap = 9,
+		min_w = 0,
+		max_w = 260,
+		items = "center",
+		rounded = T.radius.lg,
+		bg = C.raised,
+		ui.div {
+			w = 24,
+			h = 24,
+			shrink = 0,
+			rounded = T.radius.pill,
+			items = "center",
+			justify = "center",
+			bg = C.inset,
+			Tabtools.favicon(id, 14),
+		},
+		ui.column {
+			min_w = 0,
+			shrink = 1,
+			gap = 1,
+			ui.text {
+				function()
+					local t = H.tab(id)
+					return if t then t.title else ""
+				end,
+				text_size = T.type.small.size,
+				weight = 500,
+				truncate = true,
+			},
+			ui.row {
+				gap = 5,
+				min_w = 0,
+				ui.text { "TAB", text_size = 9.5, weight = 600, letter_spacing = 0.5, color = C.text_faint },
+				ui.text {
+					function()
+						local t = H.tab(id)
+						return if t then host(t.url) else ""
+					end,
+					text_size = 11,
+					color = C.text_muted,
+					truncate = true,
+					min_w = 0,
+				},
+			},
+		},
+		B.pressable {
+			w = 20,
+			h = 20,
+			shrink = 0,
+			justify = "center",
+			rounded = T.radius.pill,
+			color = C.text_faint,
+			hover = { bg = C.selected, color = C.text },
+			role = "button",
+			label = "Remove",
+			on_click = function()
+				Composer.pageOff:set(id)
+			end,
+			Icons.icon("close", 10),
+		},
+	}
+end
+
 -- The active tab and what `@` added, over the field.
 local function contextChips(): any
 	local keys = ui.computed(function(): { string }
@@ -481,16 +556,7 @@ local function contextChips(): any
 		return ui.each(keys, function(key: string): any
 			local page = string.match(key, "^page:(%d+)$")
 			if page then
-				local id = tonumber(page) :: number
-				return chip(Tabtools.favicon(id, 14), function()
-					local t = H.tab(id)
-					return if t then t.title else ""
-				end, function()
-					local t = H.tab(id)
-					return if t then host(t.url) else ""
-				end, function()
-					Composer.pageOff:set(id)
-				end)
+				return pageCard(tonumber(page) :: number)
 			end
 			local a = find(key)
 			local lead = if a.kind == "tab" and H.tab(tonumber(a.ref) or 0) then Tabtools.favicon(tonumber(a.ref) :: number, 14) else Icons.icon(KIND_ICON[a.kind] or "file", 13)
@@ -625,17 +691,15 @@ local function composer(): any
 		end
 	end)
 	return ui.column { mentionPicker(), ui.column {
-		mx = 12,
-		mb = 12,
-		px = 14,
-		pt = 12,
-		pb = 9,
+		mx = 10,
+		px = 8,
+		pt = 8,
+		pb = 8,
 		gap = 8,
 		rounded = T.radius.xl,
 		bg = C.field,
 		border = 1,
-		border_color = ui.tween(focused, { from = C.line, to = C.accent_line, duration = M.base, ease = M.ease.out }),
-		shadow = T.shadow.card,
+		border_color = ui.tween(focused, { from = C.line_subtle, to = C.accent_line, duration = M.base, ease = M.ease.out }),
 		cursor = "text",
 		on_click = Composer.focus,
 		ui.show(function()
@@ -643,104 +707,104 @@ local function composer(): any
 		end, queueList),
 		contextChips(),
 		ui.show(listening, listeningStrip),
-		ui.textarea {
-			ref = Composer.field,
-			label = "Message",
-			value = draft,
-			wrap = true,
-			placeholder = function()
-				if H.status() == "working" then
-					return "Steer it: add to what it's doing…"
-				elseif pageTab() then
-					return "Ask about this page, or @ to add more…"
-				end
-				local chat = H.chat:get()
-				local a = H.agent(if chat then chat.agent else nil)
-				return "Ask " .. (if a then Names.name(a) else "the agent") .. " to do something…"
-			end,
-			placeholder_color = C.text_faint,
-			w_full = true,
-			h = function()
-				local text = draft:get()
-				local lines = 1
-				for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-					lines += math.floor(#line / 44)
-				end
-				local _, breaks = string.gsub(text, "\n", "")
-				lines += breaks
-				return math.clamp(lines, if listening:get() then 1 else 2, 8) * LINE + 4
-			end,
-			px = 0,
-			py = 2,
-			bg = C.clear,
-			border = 0,
-			focus = { border = 0 },
-			color = C.text,
-			caret_color = C.accent,
-			text_size = T.type.body.size,
-			line_height = LINE,
-			on_focus = function()
-				focused:set(true)
-			end,
-			on_blur = function()
-				focused:set(false)
-			end,
-			on_key = function(e: any)
-				if e.key == "Enter" and e.alt and busy() then
-					queue()
-					return true
-				end
-				local n = #mentionItems:peek()
-				if mention:peek() ~= nil then
-					if e.key == "Escape" then
-						escaped = draft:peek()
-						mention:set(nil)
-						return true
-					elseif e.key == "ArrowDown" and n > 0 then
-						mentionSel:set(mentionSel:peek() % n + 1)
-						return true
-					elseif e.key == "ArrowUp" and n > 0 then
-						mentionSel:set((mentionSel:peek() - 2) % n + 1)
-						return true
-					elseif (e.key == "Enter" or e.key == "Tab") and n > 0 then
-						pick(mentionItems:peek()[math.min(mentionSel:peek(), n)])
-						return true
-					end
-				end
-				if e.key == "Enter" and not e.shift then
-					send()
-					return true
-				end
-				return false
-			end,
-		},
 		ui.row {
-			items = "center",
+			items = "end",
 			gap = 4,
-			ml = -4,
-			mr = -3,
 			min_w = 0,
 			plusMenu(),
-			confirmToggle(),
-			ui.div { grow = 1, min_w = 4 },
-			Loadouts.pill(),
+			ui.textarea {
+				ref = Composer.field,
+				label = "Message",
+				value = draft,
+				wrap = true,
+				placeholder = function()
+					return if H.status() == "working" then "Steer it: add to what it's doing…" else "Ask anything, or @ a tab or file"
+				end,
+				placeholder_color = C.text_faint,
+				grow = 1,
+				min_w = 0,
+				h = function()
+					local text = draft:get()
+					local lines = 1
+					for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
+						lines += math.floor(#line / 36)
+					end
+					local _, breaks = string.gsub(text, "\n", "")
+					lines += breaks
+					return math.clamp(lines, 1, 8) * LINE + 8
+				end,
+				px = 2,
+				py = 4,
+				bg = C.clear,
+				border = 0,
+				focus = { border = 0 },
+				color = C.text,
+				caret_color = C.accent,
+				text_size = T.type.body.size,
+				line_height = LINE,
+				on_focus = function()
+					focused:set(true)
+				end,
+				on_blur = function()
+					focused:set(false)
+				end,
+				on_key = function(e: any)
+					if e.key == "Enter" and e.alt and busy() then
+						queue()
+						return true
+					end
+					local n = #mentionItems:peek()
+					if mention:peek() ~= nil then
+						if e.key == "Escape" then
+							escaped = draft:peek()
+							mention:set(nil)
+							return true
+						elseif e.key == "ArrowDown" and n > 0 then
+							mentionSel:set(mentionSel:peek() % n + 1)
+							return true
+						elseif e.key == "ArrowUp" and n > 0 then
+							mentionSel:set((mentionSel:peek() - 2) % n + 1)
+							return true
+						elseif (e.key == "Enter" or e.key == "Tab") and n > 0 then
+							pick(mentionItems:peek()[math.min(mentionSel:peek(), n)])
+							return true
+						end
+					end
+					if e.key == "Enter" and not e.shift then
+						send()
+						return true
+					end
+					return false
+				end,
+			},
 			micButton(listening),
 			ui.div {
-				w = 32,
-				h = 32,
+				w = 28,
+				h = 28,
 				shrink = 0,
 				ui.presence(function()
 					return if busy() and empty() then "stop" else "send"
 				end, function(which: string)
 					return if which == "stop" then stopButton() else sendButton()
 				end, {
-					w = 32,
-					h = 32,
+					w = 28,
+					h = 28,
 					enter = { opacity = { 0, 1 }, scale = { 0.8, 1 }, duration = M.base, ease = M.ease.enter },
 					exit = { opacity = { 1, 0 }, scale = { 1, 0.8 }, duration = M.exit, ease = M.ease.exit },
 				}),
 			},
 		},
+	}, ui.row {
+		h = 34,
+		mx = 10,
+		mb = 4,
+		gap = 2,
+		min_w = 0,
+		items = "center",
+		Projects.picker(),
+		confirmToggle(),
+		ui.div { grow = 1, min_w = 4 },
+		Loadouts.pill(),
 	} }
 end
 
@@ -753,10 +817,10 @@ local function takenOver(): any
 		note:set("")
 	end
 	return ui.column {
-		mx = 12,
-		mb = 12,
-		p = 14,
-		gap = 12,
+		mx = 10,
+		mb = 10,
+		p = 12,
+		gap = 10,
 		rounded = T.radius.xl,
 		bg = C.warning_surface,
 		border = 1,

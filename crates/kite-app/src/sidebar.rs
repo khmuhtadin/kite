@@ -13,7 +13,7 @@ use zgx_script::{ScriptHost, Value};
 
 pub const MIN_WIDTH: f64 = 160.0;
 pub const MAX_WIDTH: f64 = 480.0;
-pub const DEFAULT_WIDTH: f64 = 264.0;
+pub const DEFAULT_WIDTH: f64 = 210.0;
 /// Where new bookmarks go; it shows as the top level (Chrome's imports put everything under it too).
 pub const TOP_FOLDER: &str = "Bookmarks Bar";
 

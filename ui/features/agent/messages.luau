@@ -7,10 +7,7 @@ local Icons = require("../../kit/icons")
 local Orb = require("../../kit/orb")
 local Sh = require("../../kit/shaders")
 local H = require("../../host")
-local Names = require("./names")
 local Blocks = require("./blocks")
-local Page = require("./pagecard")
-local External = require("./external")
 local Subagents = require("../subagents")
 local contract = require("../../host/contract")
 type Message = contract.Message
@@ -308,87 +305,21 @@ local function row(id: number): any
 	return assistantRow(id)
 end
 
--- Nothing said yet: Kite's mark in a dithered halo, the agent's name in the display face, what it can do, and a few
--- starting points that send at once.
-local STARTERS = {
-	{ icon = "folder", text = "Tidy up the project folder and tell me what changed" },
-}
-
-local function starter(s: { icon: string, text: string }): any
-	return B.pressable {
-		press_scale = 0.98,
-		h = 40,
-		px = 12,
-		gap = 10,
-		w_full = true,
-		rounded = T.radius.md,
-		bg = C.card,
-		border = 1,
-		border_color = C.line_subtle,
-		color = C.text_secondary,
-		hover = { bg = C.raised, color = C.text, border_color = C.line },
-		role = "button",
-		label = s.text,
-		on_click = function()
-			H.act("send_message", s.text)
-		end,
-		ui.div { color = C.accent_text, Icons.icon(s.icon, 15) },
-		ui.text { s.text, grow = 1, truncate = true, text_size = T.type.label.size },
-		ui.div { color = C.text_faint, Icons.icon("arrow_up", 13) },
-	}
-end
-
+-- Nothing said yet: only Kite's orb in its dithered halo, centred.
 local function empty(): any
-	local starters = {}
-	for _, s in STARTERS do
-		table.insert(starters, starter(s))
-	end
-	return ui.scroll {
+	return ui.column {
 		grow = 1,
 		min_h = 0,
-		ui.column {
-		min_h = "100%",
 		items = "center",
 		justify = "center",
-		gap = 18,
-		px = 24,
-		py = 16,
 		ui.div {
-			w = 104,
-			h = 104,
+			w = 88,
+			h = 88,
 			items = "center",
 			justify = "center",
 			relative = true,
-			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 104, h = 104, rounded = 52 }, Sh.recipe.halo, C.accent, 0.5)),
-			Orb { status = H.status, size = 46 },
-		},
-		ui.column {
-			items = "center",
-			gap = 8,
-			ui.text {
-				function()
-					local chat = H.chat:get()
-					local a = H.agent(if chat then chat.agent else nil)
-					return if a then "What should\n" .. Names.name(a) .. " do?" else "Where should\nKite fly today?"
-				end,
-				font = T.font.display,
-				text_size = T.type.display.size,
-				weight = T.type.display.weight,
-				align = "center",
-				wrap = true,
-				line_height = 34,
-			},
-			ui.text {
-				"It reads and edits files in the project folder, runs commands and uses your tabs. Anything risky asks first.",
-				wrap = true,
-				align = "center",
-				color = C.text_muted,
-				line_height = 21,
-				max_w = 300,
-			},
-		},
-		ui.column { gap = 6, w_full = true, max_w = 340, Page.starter(), table.unpack(starters) },
-		External.view(),
+			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 88, h = 88, rounded = 44 }, Sh.recipe.halo, C.accent, 0.45)),
+			Orb { status = H.status, size = 38 },
 		},
 	}
 end

@@ -396,11 +396,6 @@ local function pane(page: () -> any): any
 				return ui.column {
 					grow = 1,
 					min_h = 0,
-					rounded = T.radius.card,
-					overflow = "hidden",
-					bg = C.card,
-					border = 1,
-					border_color = C.line_subtle,
 					Subagents.list(function()
 						Full.paneMode:set("page")
 					end),

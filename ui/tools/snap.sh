@@ -18,7 +18,7 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     approval:kite_settings approval:tasks settings:general settings:automations settings:skills settings:memory settings:risky
     panel:context panel:mention panel:selection activity activity:empty panel:timeline settings:passwords page:autofill
     page:savelogin settings:awareness settings:awareness-off settings:computer approval:computer panel:computer activity:computer newtab newtab:agent palette palette:query
-    fullscreen fullscreen:subagents panel:subagents-live
+    fullscreen fullscreen:subagents panel:subagents-live panel:subagents-collapsed
     sidebar:resize sidebar:bookmarks pop:extensions pop:profiles sidebar:w160 sidebar:w180 sidebar:w200 sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 sidebar:collapsing pop:more pop:spaces
     dnd:group dnd:pinned dnd:split dnd:split-left dnd:split3 page:splitnew sidebar:split2 sidebar:split3 sidebar:splitpinned sidebar:pinclosed)
 fi

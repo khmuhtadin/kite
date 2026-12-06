@@ -134,6 +134,9 @@ pub const ACTIONS: &[&str] = &[
     "zoom_in",
     "zoom_out",
     "zoom_reset",
+    "page_zoom_in",
+    "page_zoom_out",
+    "page_zoom_reset",
     "set_ui_zoom",
     "new_private_tab",
     "unlock_private",
@@ -190,9 +193,12 @@ pub fn invoke(name: &str, arg: &Value) {
                 crate::dialogs::respond(tab, v["accept"].as_bool().unwrap_or(false), v["text"].as_str().map(str::to_string));
             }
         }
-        "zoom_in" => crate::zoom::step(1),
-        "zoom_out" => crate::zoom::step(-1),
-        "zoom_reset" => crate::zoom::step(0),
+        "zoom_in" => crate::zoom::step_app(1),
+        "zoom_out" => crate::zoom::step_app(-1),
+        "zoom_reset" => crate::zoom::step_app(0),
+        "page_zoom_in" => crate::zoom::step(1),
+        "page_zoom_out" => crate::zoom::step(-1),
+        "page_zoom_reset" => crate::zoom::step(0),
         "set_ui_zoom" => {
             if let Some(z) = arg.as_f64() {
                 crate::zoom::set_ui(z);

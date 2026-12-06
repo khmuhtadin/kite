@@ -627,7 +627,9 @@ impl Tabs {
         let bounds = self.container.bounds();
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
-        let rects = split_rects(w, &self.model.ratios, SPLIT_GAP);
+        // The container is in AppKit's points; Kite's UI (the gap it draws, the peek's bar) in zgx's, the app's zoom over them.
+        let zoom = crate::zoom::ui();
+        let rects = split_rects(w, &self.model.ratios, SPLIT_GAP * zoom);
         // The switcher and the Activity view are drawn where the pages are.
         let covered = self.switcher.is_some() || crate::activity::open();
         for tab in &self.tabs {
@@ -642,7 +644,7 @@ impl Tabs {
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
-            let (x, y) = PEEK_INSET;
+            let (x, y) = (PEEK_INSET.0 * zoom, PEEK_INSET.1 * zoom);
             let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
             show(live, frame, !covered, !covered, false);
         }
@@ -956,6 +958,11 @@ impl Tabs {
     /// A tab's browser, for CDP (cdp.rs).
     pub fn browser(&self, id: TabId) -> Option<Browser> {
         self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
+    }
+
+    /// Every open page's browser, the peek's too.
+    pub fn browsers(&self) -> Vec<Browser> {
+        self.tabs.iter().chain(&self.peek).filter_map(|t| t.live.as_ref().map(|l| l.browser.clone())).collect()
     }
 
     fn active_tab(&self) -> Option<&Tab> {
@@ -1337,6 +1344,7 @@ wrap_life_span_handler! {
 /// Cmd-key events reach the page first; the browser's own shortcuts are
 /// taken here, before the page sees them, and run as the Luau command.
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
+const EVENTFLAG_ALT_DOWN: u32 = 1 << 3;
 const EVENTFLAG_CONTROL_DOWN: u32 = 1 << 2;
 const EVENTFLAG_COMMAND_DOWN: u32 = 1 << 7;
 const SPACE_COMMANDS: [&str; 9] =
@@ -1358,6 +1366,15 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
     }
     if event.modifiers & EVENTFLAG_COMMAND_DOWN == 0 {
         return None;
+    }
+    // ⌥⌘+ ⌥⌘− ⌥⌘0: the page's own zoom (its site's).
+    if event.modifiers & EVENTFLAG_ALT_DOWN != 0 {
+        return match event.windows_key_code {
+            0xBB => Some("page_zoom_in"),
+            0xBD => Some("page_zoom_out"),
+            0x30 => Some("page_zoom_reset"),
+            _ => None,
+        };
     }
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
         return match event.windows_key_code {

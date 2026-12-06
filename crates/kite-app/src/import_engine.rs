@@ -496,7 +496,10 @@ fn import_cookies(b: &'static Browser, found: &Found, profile: &str, keys: &mut 
 fn import_extensions(b: &Browser, found: &Found, profile: &str) -> anyhow::Result<usize> {
     anyhow::ensure!(b.family == Family::Chromium, "{} add-ons don't run in Kite", b.name);
     let dirs = crate::extensions::installed(std::slice::from_ref(&found.profile.dir));
-    Ok(crate::extensions::register_for_profile(profile, &dirs)?.len())
+    // New ones only: importing again adds nothing.
+    let had: Vec<String> = crate::extensions::list(profile).into_iter().map(|l| l.extension.id).collect();
+    let ids = crate::extensions::register_for_profile(profile, &dirs)?;
+    Ok(ids.iter().filter(|id| !had.contains(id)).count())
 }
 
 fn import_tabs(found: &Found, kinds: Kinds, profile: &str) -> Placed {

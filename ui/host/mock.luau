@@ -2355,5 +2355,20 @@ return function(H: any): { [string]: any }
 	require("./mock_import")(H, mock)
 	require("./mock_working")(H, mock)
 	require("./mock_settings_ai")(H, mock)
+	-- Privacy and About (settings-c).
+	H.version:set("0.1.0")
+	H.adblock:update(function(a)
+		table.insert(a.off, "nytimes.com")
+	end)
+	mock.set_privacy = function(arg: { [string]: boolean })
+		H.privacy:update(function(p: any)
+			for k, v in arg do
+				p[k] = v
+			end
+		end)
+	end
+	mock.clear_browsing_data = function(arg: { history: boolean?, cookies: boolean?, cache: boolean? })
+		H.notice:set({ id = os.clock(), text = "Cleared browsing data", kind = "success" })
+	end
 	return mock
 end

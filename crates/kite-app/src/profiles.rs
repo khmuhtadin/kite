@@ -410,6 +410,15 @@ pub fn cookie_manager(profile: &str) -> Option<CookieManager> {
     }
 }
 
+/// A profile's request context (main thread), the global one for the default profile; None for a profile that is
+/// gone (privacy.rs clears its cache).
+pub fn request_context_of(profile: &str) -> Option<RequestContext> {
+    if !STATE.lock().unwrap().saved.exists(profile) {
+        return None;
+    }
+    context(profile).or_else(request_context_get_global_context)
+}
+
 /// Open `url` in a new tab of `profile` (main thread).
 pub fn open(profile: &str, url: &str) {
     let id = tabs::next_id();

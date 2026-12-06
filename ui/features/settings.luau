@@ -18,6 +18,7 @@ local Passwords = require("./passwords")
 local ComputerPage = require("./settings_computer")
 local ModelsPage = require("./settings_models")
 local Assistant = require("./settings_assistant")
+local ImportWizard = require("./import_wizard")
 
 local C, M = T.color, T.motion
 local Settings = {}
@@ -28,6 +29,7 @@ Settings.MCP_LINE = Tools.MCP_LINE
 AI.close = function()
 	Settings.open:set(false)
 end
+ImportWizard.close = AI.close
 
 local GROUPS = {
 	{ label = "Kite", pages = {
@@ -49,7 +51,7 @@ local GROUPS = {
 	{ label = "Data", pages = {
 		{ id = "passwords", label = "Passwords", icon = "key", build = Passwords.page },
 		{ id = "bin", label = "Bin", icon = "trash", build = Safety.bin },
-		{ id = "import", label = "Import", icon = "download", build = Tools.import },
+		{ id = "import", label = "Import", icon = "download", build = ImportWizard.page },
 	} },
 }
 -- Older names for pages (agents and `kite.open_settings` use some of them).

@@ -7,6 +7,7 @@ local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Tabtools = require("./tabtools")
 local Settings = require("./settings")
+local ImportWizard = require("./import_wizard")
 local H = require("../host")
 
 local C, M = T.color, T.motion
@@ -44,6 +45,10 @@ local COMMANDS = {
 	end },
 	{ "Tidy tabs", "", "layers", function() H.act("tidy_tabs") end },
 	{ "Settings", "⌘,", "gear", function() Settings.show() end },
+	{ "Import from another browser…", "", "download", function()
+		ImportWizard.reset()
+		Settings.show("import")
+	end },
 }
 
 function Palette.commands()

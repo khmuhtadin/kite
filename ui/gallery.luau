@@ -113,7 +113,7 @@ for _, e in { "sidebar:w240", "sidebar:w264", "sidebar:w320", "sidebar:w480", "p
 	table.insert(ENTRIES, e)
 end
 -- Platform: Settings › Assistant and Capabilities, Import after a run, a site asking for the camera and microphone.
-for _, e in { "settings:assistant", "settings:capabilities", "settings:import-done", "page:permission" } do
+for _, e in { "settings:assistant", "settings:capabilities", "page:permission" } do
 	table.insert(ENTRIES, e)
 end
 -- Drag and drop: a tab over a tab group (lit), over the pinned grid (it takes the cell, the tiles make room), over the
@@ -121,6 +121,11 @@ end
 for _, e in { "dnd:group", "dnd:pinned", "dnd:split", "page:splitnew" } do
 	table.insert(ENTRIES, e)
 end
+-- The import wizard: its steps, Safari waiting for Full Disk Access, and the first-run welcome.
+for _, e in { "import:browsers", "import:profiles", "import:review", "import:progress", "import:done", "import:safari-fda", "import:welcome" } do
+	table.insert(ENTRIES, e)
+end
+local ImportWizard = require("./features/import_wizard")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
@@ -170,10 +175,15 @@ ui.effect(function()
 		pageName = "memory"
 		MemoryPage.show(memoryTab)
 	end
-	H.import:set(nil)
-	if pageName == "import-done" then
+	-- The import wizard (Settings › Import): each step over the mock's Dia, Aside, Ask and Safari.
+	local imp = string.match(e, "^import:(.+)$")
+	if imp == "welcome" then
+		pageName = nil
+	elseif imp then
 		pageName = "import"
-		H.mock.import_done()
+	end
+	if imp or pageName == "import" then
+		ImportWizard.scene(if imp == nil or imp == "welcome" then "browsers" else imp)
 	end
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
 	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
@@ -430,7 +440,9 @@ local function stage(e: string): any
 		return Shell.view()
 	elseif string.sub(e, 1, 8) == "sidebar:" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
-	elseif string.sub(e, 1, 8) == "settings" then
+	elseif e == "import:welcome" then
+		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(ui.scroll { grow = 1, ui.column { px = 32, pt = 26, pb = 32, ImportWizard.welcome() } }, 720) } }
+	elseif string.sub(e, 1, 8) == "settings" or string.sub(e, 1, 7) == "import:" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(Settings.content(), 860) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }

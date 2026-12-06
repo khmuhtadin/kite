@@ -56,7 +56,8 @@ plist() { # path executable identifier is-helper
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
   $( [ "$4" = 1 ] && echo '<key>LSUIElement</key><true/>' )
-  $( [ "$4" = 0 ] && echo '<key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
+  $( [ "$4" = 0 ] && echo '<key>CFBundleIconFile</key><string>Kite.icns</string>
+  <key>NSCameraUsageDescription</key><string>A website wants to use the camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>Kite uses the microphone for dictation in the agent composer, and when a website asks for it.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Kite turns your speech into text on this Mac (on-device) when you dictate to an agent.</string>
   <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>
@@ -78,6 +79,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resourc
 # Main executable.
 put "$BIN/kite" "$APP/Contents/MacOS/Kite"
 plist "$APP/Contents/Info.plist" Kite "$ID" 0
+put "$ROOT/brand/Kite.icns" "$APP/Contents/Resources/Kite.icns"
 
 # CEF framework, without what Kite never loads: locales other than English
 # and Indonesian, and SwiftShader (software WebGL when there is no GPU; every

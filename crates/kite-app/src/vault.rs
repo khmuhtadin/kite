@@ -183,7 +183,8 @@ fn publish_autofill() {
     let mut list = Vec::new();
     for tab in forms {
         let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { continue };
-        let logins = store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default();
+        let profile = crate::profiles::of_tab(tab);
+        let logins = store_glue::with(|s| s.vault_matching_in(&origin, &profile)).unwrap_or_default();
         if logins.is_empty() {
             continue;
         }
@@ -301,9 +302,12 @@ pub fn agent_fill(tab: TabId, within: Option<&str>, approved_url: &str) -> anyho
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
     anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
-    let entry = store_glue::with(|s| s.vault_matching(&origin))
+    let profile = crate::profiles::of_tab(tab);
+    // Never another profile's sign-in (the default profile's are shared).
+    let entry = store_glue::with(|s| s.vault_matching_in(&origin, &profile))
         .unwrap_or_default()
         .into_iter()
+        .filter(|e| e.profile == profile || e.profile == crate::profiles::DEFAULT)
         .next()
         .ok_or_else(|| anyhow::anyhow!("no login is saved for {origin}; ask the user to sign in themselves"))?;
     let pw = secret(entry.id)?;
@@ -497,6 +501,20 @@ pub(crate) fn import_logins(id: &str, password: &str) -> anyhow::Result<(usize, 
         publish_autofill();
     });
     Ok(done)
+}
+
+/// One Chromium profile's `Login Data` into the vault, tagged with Kite profile `profile` (a worker thread).
+/// Returns how many were added or updated.
+pub(crate) fn import_profile_logins(file: &std::path::Path, password: &str, profile: &str) -> anyhow::Result<usize> {
+    let logins = vault::read_chrome_logins(file, password)?;
+    let key = key()?;
+    let (added, updated) =
+        store_glue::with_mut(|s| s.vault_import_in(&key, &logins, profile)).ok_or_else(|| anyhow::anyhow!("could not save them"))?;
+    main_thread::run(|| {
+        publish_list();
+        publish_autofill();
+    });
+    Ok(added + updated)
 }
 
 /// `passwords_export` (the UI confirmed): Touch ID, then a save panel; the CSV is written owner-only.

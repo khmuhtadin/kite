@@ -453,7 +453,7 @@ table.insert(M.actions, "take_tab")
 -- ── Profiles (sub-profiles: separate sign-ins side by side) ─────────────────────────────────────────────────────
 -- `kite.profiles`: { Profile }, "default" first (never deleted). Each profile has its own cookies and storage (a
 --   persistent CEF context); signing in inside a profile is just browsing in it. Private tabs are apart from all.
-export type Profile = { id: string, name: string, color: string } -- color: a Tabtools colour name
+export type Profile = { id: string, name: string, color: string, icon: string?, source: string? } -- color: a Tabtools colour name
 -- `kite.tabs[]` also has `profile: string` (Profile id; popups and peeks join their tab's).
 -- `kite.chat` also has `profile: string`: the profile its agent browses in (`open`, `request`, its subagents);
 --   `kite.running[]` also has `profile: string`. Chats on different profiles run side by side.
@@ -801,7 +801,7 @@ end
 --   99 → "99+").
 -- `kite.bookmarks`: { Bookmark } by folder, then position. Folder "Bookmarks Bar" (or "") is the top level;
 --   "Bookmarks Bar/Dev" shows as "Dev". `icon`: "host:bfav_<host>", the site's favicon once Kite has it.
-export type Bookmark = { id: number, url: string, title: string, folder: string, icon: string? }
+export type Bookmark = { id: number, url: string, title: string, folder: string, icon: string?, profile: string? }
 -- `kite.space_profiles`: { [string]: string } space id (as text) → the profile new tabs of that space open in
 --   (`new_tab`); a space not listed opens them in "default".
 -- `kite.extensions`: { Extension } unpacked Chrome extensions (enabled ones load at launch, into "default").
@@ -938,6 +938,14 @@ end
 -- - action `import_profiles { items: { { browser, profile, target: "new" | <kite profile id>, name: string?, kinds: { bookmarks, history, passwords, cookies, extensions, pins, spaces, open_tabs: boolean } } } }`
 -- - `kite.import_progress`: { running, current: { browser, profile, kind, done, total }?, results: { { browser, profile, kite_profile, counts, errors: { string } } } }
 -- - action `cancel_import`; `kite.profiles[]` gains `icon: string?`, `source: string?`.
+-- Engine (fx/impengine): `kite.bookmarks[]` gain `profile` (the Kite profile an import put them in; "default"
+--   otherwise); history and saved logins are tagged the same way and autofill offers the tab's profile's logins first.
+--   A new profile from an import gets the source's picture (`icon`: "host:profile-<id>") and `source` ("arc · Work");
+--   importing the same source into "new" again reuses it. Favorites and pinned tabs go to the pinned grid; each
+--   source space becomes a Kite space (its new tabs open in the profile) with its pinned tabs, folders and open tabs
+--   (asleep); open tabs outside a space go to a space named after the profile. Nothing is added twice.
+--   `current.kind` is a `kinds` key; `done`/`total` count its items. `new_tab` with an `x-apple.systempreferences:`
+--   URL opens that System Settings pane instead of a tab.
 for _, name in { "scan_import_sources", "import_profiles", "cancel_import" } do
 	table.insert(M.actions, name)
 end

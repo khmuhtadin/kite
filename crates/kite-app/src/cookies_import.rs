@@ -66,12 +66,33 @@ fn now_1601() -> i64 {
     unix + 11_644_473_600_000_000
 }
 
-/// Main thread. Returns how many CEF accepted. Expired cookies are skipped.
-pub(crate) fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
-    let Some(manager) = crate::profiles::cookie_manager(into) else { return 0 };
+/// Where imported cookies go: one Kite profile's cookie store (CEF), or a list in tests.
+pub(crate) trait CookieWriter {
+    /// False when the store refused it.
+    fn set(&mut self, cookie: &ChromeCookie) -> bool;
+    fn flush(&mut self) {}
+}
+
+/// Write the cookies not expired yet. Returns how many were accepted.
+pub(crate) fn write_cookies(cookies: &[ChromeCookie], writer: &mut dyn CookieWriter) -> usize {
     let now = now_1601();
-    let mut n = 0;
-    for c in cookies.iter().filter(|c| c.expires_utc == 0 || c.expires_utc > now) {
+    let n = cookies.iter().filter(|c| c.expires_utc == 0 || c.expires_utc > now).filter(|c| writer.set(c)).count();
+    writer.flush();
+    n
+}
+
+/// A Kite profile's CEF cookie store (main thread).
+pub(crate) struct CefCookies(CookieManager);
+
+impl CefCookies {
+    /// The store of `profile` (its own request context; `default` is the global one). None for a profile that is gone.
+    pub(crate) fn of(profile: &str) -> Option<CefCookies> {
+        crate::profiles::cookie_manager(profile).map(CefCookies)
+    }
+}
+
+impl CookieWriter for CefCookies {
+    fn set(&mut self, c: &ChromeCookie) -> bool {
         let host = c.host.trim_start_matches('.');
         let url = format!("{}://{host}{}", if c.secure { "https" } else { "http" }, c.path);
         let cookie = Cookie {
@@ -92,10 +113,16 @@ pub(crate) fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
             },
             ..Default::default()
         };
-        if manager.set_cookie(Some(&CefString::from(url.as_str())), Some(&cookie), None) == 1 {
-            n += 1;
-        }
+        self.0.set_cookie(Some(&CefString::from(url.as_str())), Some(&cookie), None) == 1
     }
-    manager.flush_store(None);
-    n
+
+    fn flush(&mut self) {
+        self.0.flush_store(None);
+    }
+}
+
+/// Main thread. Returns how many CEF accepted. Expired cookies are skipped.
+pub(crate) fn set_all(cookies: &[ChromeCookie], into: &str) -> usize {
+    let Some(mut store) = CefCookies::of(into) else { return 0 };
+    write_cookies(cookies, &mut store)
 }

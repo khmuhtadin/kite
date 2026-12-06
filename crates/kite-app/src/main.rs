@@ -32,6 +32,7 @@ mod errors;
 mod extensions;
 mod external;
 mod fullscreen;
+mod import_engine;
 mod import_more;
 mod importer;
 mod library;
@@ -190,6 +191,7 @@ fn main() {
             profiles::install(&host);
             sidebar::install(&host);
             extensions::install(&host);
+            import_engine::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);
@@ -256,6 +258,11 @@ fn actions(host: &ScriptHost) {
         }
     }
     host.action("new_tab", |arg| {
+        // A System Settings pane (the import wizard's Full Disk Access button) is macOS's to open, not a page.
+        if let Some(pane) = text(&arg).filter(|t| t.starts_with("x-apple.systempreferences:")) {
+            let _ = std::process::Command::new("/usr/bin/open").arg(pane).spawn();
+            return;
+        }
         let url = text(&arg).map(|t| tabs::fix_url(&t)).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
         // In the current space's profile (`set_space_profile`).
         profiles::open(&profiles::for_new_tab(), &url);

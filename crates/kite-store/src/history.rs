@@ -11,6 +11,16 @@ pub struct Visit {
     pub visited_at: i64,
 }
 
+/// Visits keep the Kite `profile` they were made in (imports tag theirs); an older kite.db gets the column at open.
+pub(crate) fn migrate(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('history')")?;
+    let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    if !columns.iter().any(|c| c == "profile") {
+        conn.execute_batch("ALTER TABLE history ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'")?;
+    }
+    Ok(())
+}
+
 /// Seconds between 1601-01-01 (Chromium epoch) and 1970-01-01.
 const CHROME_EPOCH_OFFSET: i64 = 11_644_473_600;
 
@@ -97,6 +107,11 @@ impl Store {
     /// Import the `urls` table of a Chromium "History" sqlite file (copied first, with its WAL: the browser may
     /// hold a lock and keep its newest pages there). Returns how many visits were new.
     pub fn import_chrome_history(&mut self, path: &Path) -> anyhow::Result<usize> {
+        self.import_chrome_history_in(path, "default")
+    }
+
+    /// `import_chrome_history` into Kite profile `profile`.
+    pub fn import_chrome_history_in(&mut self, path: &Path, profile: &str) -> anyhow::Result<usize> {
         let (_dir, src) = crate::import_more::open_copy(path)?;
         let mut stmt =
             src.prepare("SELECT url, title, last_visit_time FROM urls WHERE last_visit_time > 0")?;
@@ -109,7 +124,7 @@ impl Store {
             })
         })?;
         let visits: Vec<Visit> = rows.collect::<Result<_, _>>()?;
-        self.import_visits(&visits)
+        self.import_visits_in(&visits, profile)
     }
 }
 

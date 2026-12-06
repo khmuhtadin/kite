@@ -515,6 +515,18 @@ impl Tabs {
         self.publish_model();
     }
 
+    /// A tab with no browser yet (an import's): it wakes when selected. The caller puts it in the model.
+    pub fn add_asleep(&mut self, id: TabId, url: &str, title: &str) {
+        let mut tab = Tab::asleep(id, url);
+        tab.title = title.to_string();
+        self.tabs.push(tab);
+    }
+
+    /// Every tab's id and URL.
+    pub fn urls(&self) -> Vec<(TabId, String)> {
+        self.tabs.iter().map(|t| (t.id, t.url.clone())).collect()
+    }
+
     pub fn open(&mut self, id: TabId, url: &str) {
         if self.quitting {
             return;

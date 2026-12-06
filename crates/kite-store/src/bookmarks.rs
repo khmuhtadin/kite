@@ -5,12 +5,27 @@ use serde_json::Value;
 
 use crate::{now, Store};
 
-/// Bookmarks keep a `position` within their folder (the sidebar's order); added to an older kite.db at open.
+/// Bookmarks keep a `position` within their folder (the sidebar's order) and the Kite `profile` they belong to
+/// (one url can be in the same folder of two profiles); an older kite.db gets them at open.
 pub(crate) fn migrate(conn: &rusqlite::Connection) -> anyhow::Result<()> {
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('bookmarks')")?;
     let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     if !columns.iter().any(|c| c == "position") {
         conn.execute_batch("ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !columns.iter().any(|c| c == "profile") {
+        // The unique key changes, so the table is made again.
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE bookmarks RENAME TO bookmarks_old;
+             CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, folder TEXT NOT NULL,
+               created_at INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0, profile TEXT NOT NULL DEFAULT 'default',
+               UNIQUE(url, folder, profile));
+             INSERT INTO bookmarks (id, url, title, folder, created_at, position)
+               SELECT id, url, title, folder, created_at, position FROM bookmarks_old;
+             DROP TABLE bookmarks_old;
+             COMMIT;",
+        )?;
     }
     Ok(())
 }
@@ -21,6 +36,8 @@ pub struct Bookmark {
     pub url: String,
     pub title: String,
     pub folder: String,
+    /// The Kite profile it belongs to ("default" unless imported into another).
+    pub profile: String,
 }
 
 impl Store {
@@ -38,16 +55,17 @@ impl Store {
     pub fn add_bookmark_at(&mut self, url: &str, title: &str, folder: &str, index: usize) -> anyhow::Result<()> {
         self.add_bookmark(url, title, folder)?;
         let id: i64 = self.conn.query_row(
-            "SELECT id FROM bookmarks WHERE url = ?1 AND folder = ?2",
+            "SELECT id FROM bookmarks WHERE url = ?1 AND folder = ?2 AND profile = 'default'",
             params![url, folder],
             |r| r.get(0),
         )?;
         self.move_bookmark(id, folder, index)
     }
 
-    /// The ids of the bookmarks of `url` (any folder).
+    /// The ids of the bookmarks of `url` (any folder) in the default profile, the one ⌘D adds to: an import's
+    /// bookmarks in other profiles stay.
     pub fn bookmarks_of(&self, url: &str) -> anyhow::Result<Vec<i64>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1")?;
+        let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1 AND profile = 'default'")?;
         let rows = stmt.query_map(params![url], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -89,7 +107,7 @@ impl Store {
     /// List bookmarks, all of them or only one folder.
     pub fn list_bookmarks(&self, folder: Option<&str>) -> anyhow::Result<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, url, title, folder FROM bookmarks
+            "SELECT id, url, title, folder, profile FROM bookmarks
              WHERE ?1 IS NULL OR folder = ?1
              ORDER BY folder, position, id",
         )?;
@@ -99,6 +117,7 @@ impl Store {
                 url: r.get(1)?,
                 title: r.get(2)?,
                 folder: r.get(3)?,
+                profile: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -111,10 +130,10 @@ impl Store {
             return Ok(Vec::new());
         }
         let cond = vec!["lower(title || ' ' || url) LIKE ?"; words.len()].join(" AND ");
-        let sql = format!("SELECT id, url, title, folder FROM bookmarks WHERE {cond} GROUP BY url ORDER BY length(url) LIMIT {limit}");
+        let sql = format!("SELECT id, url, title, folder, profile FROM bookmarks WHERE {cond} GROUP BY url ORDER BY length(url) LIMIT {limit}");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(words), |r| {
-            Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)? })
+            Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)?, profile: r.get(4)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

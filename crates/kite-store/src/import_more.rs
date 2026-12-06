@@ -16,13 +16,18 @@ impl Store {
     /// Insert visits (history and its search index) in one transaction. A visit already there (same url and
     /// time: an import run twice) is skipped. Returns how many were new.
     pub fn import_visits(&mut self, visits: &[Visit]) -> anyhow::Result<usize> {
+        self.import_visits_in(visits, "default")
+    }
+
+    /// `import_visits` into Kite profile `profile` (the same visit in another profile is its own).
+    pub fn import_visits_in(&mut self, visits: &[Visit], profile: &str) -> anyhow::Result<usize> {
         let tx = self.conn.transaction()?;
         let mut added = 0;
         for v in visits.iter().filter(|v| crate::history::worth_keeping(&v.url)) {
             let n = tx.execute(
-                "INSERT INTO history (url, title, visited_at) SELECT ?1, ?2, ?3
-                 WHERE NOT EXISTS (SELECT 1 FROM history WHERE visited_at = ?3 AND url = ?1)",
-                params![v.url, v.title, v.visited_at],
+                "INSERT INTO history (url, title, visited_at, profile) SELECT ?1, ?2, ?3, ?4
+                 WHERE NOT EXISTS (SELECT 1 FROM history WHERE visited_at = ?3 AND url = ?1 AND profile = ?4)",
+                params![v.url, v.title, v.visited_at, profile],
             )?;
             if n == 1 {
                 tx.execute(
@@ -38,13 +43,18 @@ impl Store {
 
     /// Insert (url, title, folder) bookmarks; ones already there are skipped. Returns how many were new.
     pub fn import_bookmark_list(&mut self, list: &[(String, String, String)]) -> anyhow::Result<usize> {
+        self.import_bookmarks_in(list, "default")
+    }
+
+    /// `import_bookmark_list` into Kite profile `profile`.
+    pub fn import_bookmarks_in(&mut self, list: &[(String, String, String)], profile: &str) -> anyhow::Result<usize> {
         let tx = self.conn.transaction()?;
         let mut added = 0;
         for (url, title, folder) in list {
             added += tx.execute(
-                "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position)
-                 VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3))",
-                params![url, title, folder, now()],
+                "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position, profile)
+                 VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3 AND profile = ?5), ?5)",
+                params![url, title, folder, now(), profile],
             )?;
         }
         tx.commit()?;
@@ -53,25 +63,21 @@ impl Store {
 
     /// Bookmarks and history of a Firefox or Zen profile's `places.sqlite`. Returns (bookmarks, visits).
     pub fn import_firefox(&mut self, places: &Path) -> anyhow::Result<(usize, usize)> {
-        let (_dir, db) = open_copy(places)?;
-        let mut stmt = db.prepare(
-            "SELECT p.url, COALESCE(b.title, ''), COALESCE(f.title, '') FROM moz_bookmarks b
-             JOIN moz_places p ON p.id = b.fk LEFT JOIN moz_bookmarks f ON f.id = b.parent
-             WHERE b.type = 1 AND p.url NOT LIKE 'place:%'",
-        )?;
-        let marks: Vec<(String, String, String)> =
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
-        let mut stmt = db.prepare(
-            "SELECT url, COALESCE(title, ''), last_visit_date FROM moz_places WHERE last_visit_date > 0 AND url LIKE 'http%'",
-        )?;
-        let visits: Vec<Visit> = stmt
-            .query_map([], |r| Ok(Visit { url: r.get(0)?, title: r.get(1)?, visited_at: r.get::<_, i64>(2)? / 1_000_000 }))?
-            .collect::<Result<_, _>>()?;
-        Ok((self.import_bookmark_list(&marks)?, self.import_visits(&visits)?))
+        self.import_firefox_in(places, "default")
+    }
+
+    /// `import_firefox` into Kite profile `profile`.
+    pub fn import_firefox_in(&mut self, places: &Path, profile: &str) -> anyhow::Result<(usize, usize)> {
+        Ok((self.import_bookmarks_in(&firefox_bookmarks(places)?, profile)?, self.import_visits_in(&firefox_visits(places)?, profile)?))
     }
 
     /// Safari's `History.db` (needs Full Disk Access). One row per page, at its last visit.
     pub fn import_safari_history(&mut self, history: &Path) -> anyhow::Result<usize> {
+        self.import_safari_history_in(history, "default")
+    }
+
+    /// `import_safari_history` into Kite profile `profile`.
+    pub fn import_safari_history_in(&mut self, history: &Path, profile: &str) -> anyhow::Result<usize> {
         let (_dir, db) = open_copy(history)?;
         let mut stmt = db.prepare(
             "SELECT i.url, COALESCE((SELECT v2.title FROM history_visits v2 WHERE v2.history_item = i.id
@@ -84,8 +90,31 @@ impl Store {
                 Ok(Visit { url: r.get(0)?, title: r.get(1)?, visited_at: (t + SAFARI_EPOCH_OFFSET) as i64 })
             })?
             .collect::<Result<_, _>>()?;
-        self.import_visits(&visits)
+        self.import_visits_in(&visits, profile)
     }
+}
+
+/// (url, title, folder) of every bookmark in a Firefox or Zen `places.sqlite`.
+pub fn firefox_bookmarks(places: &Path) -> anyhow::Result<Vec<(String, String, String)>> {
+    let (_dir, db) = open_copy(places)?;
+    let mut stmt = db.prepare(
+        "SELECT p.url, COALESCE(b.title, ''), COALESCE(f.title, '') FROM moz_bookmarks b
+         JOIN moz_places p ON p.id = b.fk LEFT JOIN moz_bookmarks f ON f.id = b.parent
+         WHERE b.type = 1 AND p.url NOT LIKE 'place:%'",
+    )?;
+    let marks = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    Ok(marks)
+}
+
+/// Every page of a Firefox or Zen `places.sqlite`, at its last visit.
+pub fn firefox_visits(places: &Path) -> anyhow::Result<Vec<Visit>> {
+    let (_dir, db) = open_copy(places)?;
+    let mut stmt =
+        db.prepare("SELECT url, COALESCE(title, ''), last_visit_date FROM moz_places WHERE last_visit_date > 0 AND url LIKE 'http%'")?;
+    let visits = stmt
+        .query_map([], |r| Ok(Visit { url: r.get(0)?, title: r.get(1)?, visited_at: r.get::<_, i64>(2)? / 1_000_000 }))?
+        .collect::<Result<_, _>>()?;
+    Ok(visits)
 }
 
 /// A copy of an sqlite file (and its WAL) in a temp folder: the browser may hold a lock on it.

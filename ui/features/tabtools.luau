@@ -2,9 +2,8 @@
 -- Spaces, pinned tabs, folders and tab groups, the archive, split view, peek and the ⌃Tab switcher, over the host
 -- contract (contract.luau, "feat/tabs").
 --   Tabtools.commands()        ⌃Tab, ⌃⇧Tab, ⌃1–9, Tidy Tabs, Pin Tab, Split View (menu bar + shortcuts)
---   Tabtools.header()          the space's name over its tabs, with Tidy and the space's ⋯ menu
---   Tabtools.spaceBar(extra, lead, room)  the sidebar's foot: `lead`, a mark per space (⌃1–9) and + (or a picker
---                              when they don't fit in `room()`), the archive, `extra`
+--   Tabtools.header()          a slim row over the tabs: Tidy (and a tab dropped on it leaves its folder)
+--   Tabtools.spacePicker()     the sidebar's foot: the space's name; its menu lists the spaces and the space's actions
 --   Tabtools.rows / pinned     the sidebar's rows below the pinned grid, and the grid's tabs (tracked)
 --   Tabtools.folderRow(id)     a folder or tab group header, folding its rows
 --   Tabtools.tabMenu(id)       a tab row's context menu (pin, split, Move to…)
@@ -118,7 +117,7 @@ local function spaceEditor(anchor: any): any
 		w = 268,
 		p = 14,
 		gap = 12,
-		placement = { side = "bottom", align = "start", offset = 6 },
+		placement = { side = "top", align = "start", offset = 6 },
 		anchor = anchor,
 		build = function()
 			local s = currentSpace() or { id = 0, name = "", icon = "circle", color = "gray" }
@@ -208,68 +207,33 @@ local function spaceEditor(anchor: any): any
 	}
 end
 
-local menuOpen = ui.state("space_menu_open", false)
-Tabtools.menuOpen = menuOpen
-local function spaceMenu(): any
-	return Menu.menu {
-		open = menuOpen,
-		label = "Space",
-		w = 240,
-		placement = { side = "bottom", align = "end", offset = 4 },
-		anchor = B.icon { icon = "dots", tooltip = "Space", on_click = function()
-			menuOpen:set(not menuOpen:peek())
-		end },
-		build = function()
-			local split = #H.split:peek().tabs > 0
-			return ui.column {
-				Menu.item { label = "Edit Space…", icon = "pencil", on_click = function()
-					ui.after(M.overlay_exit + 20, function()
-						editOpen:set(true)
-					end)
-				end },
-				Menu.item { label = "New Space", icon = "plus", on_click = function()
-					H.act("new_space", {})
-					ui.after(M.overlay_exit + 60, function()
-						editOpen:set(true)
-					end)
-				end },
-				Menu.separator(),
-				Menu.item { label = "Tidy Tabs", icon = "sparkle", on_click = function()
-					H.act("tidy_tabs")
-				end },
-				Menu.item { label = "New Tab Group", icon = "folder", on_click = function()
-					H.act("new_folder", { name = "Group", color = "blue" })
-				end },
-				Menu.item { label = "New Pinned Folder", icon = "pin", on_click = function()
-					H.act("new_folder", { name = "Folder", pinned = true })
-				end },
-				Menu.item { label = if split then "Close Split View" else "Split View", icon = "columns", on_click = function()
-					H.act(if split then "close_split" else "split_tabs")
-				end },
-				Menu.separator(),
-				Menu.item { label = "Delete Space", icon = "trash", danger = true, disabled = #H.spaces:peek() < 2, on_click = function()
-					H.act("delete_space", H.space:peek())
-				end },
-			}
-		end,
-	}
-end
-
--- Tidy Tabs: the agent sorts the space's loose tabs into groups. While it works the button carries the kite tail.
+-- Tidy Tabs: the agent sorts the space's loose tabs into groups. While it works it carries the kite tail.
 local function tidyButton(): any
 	return ui.switch(function()
 		return if H.tidying:get() then "busy" else "idle"
 	end, {
 		idle = function()
-			return B.icon { icon = "sparkle", tooltip = "Tidy tabs into groups", size = 15, on_click = function()
-				H.act("tidy_tabs")
-			end }
+			return B.pressable(Tip.add({
+				h = 20,
+				px = 6,
+				gap = 4,
+				rounded = T.radius.sm,
+				color = C.text_faint,
+				hover = { bg = C.raised, color = C.text_secondary },
+				role = "button",
+				label = "Tidy",
+				on_click = function()
+					H.act("tidy_tabs")
+				end,
+				Icons.icon("sparkle", 11),
+				ui.text { "Tidy", text_size = T.type.small.size },
+			}, "Tidy tabs into groups"))
 		end,
 		busy = function()
 			return ui.row(Sh.fill({
-				h = 24,
-				px = 9,
-				gap = 6,
+				h = 20,
+				px = 7,
+				gap = 4,
 				items = "center",
 				rounded = T.radius.pill,
 				bg = C.accent_wash,
@@ -279,38 +243,26 @@ local function tidyButton(): any
 				text_size = T.type.small.size,
 				weight = 500,
 				label = "Tidying tabs",
-				Icons.icon("sparkle", 12),
+				Icons.icon("sparkle", 11),
 				ui.text { "Tidying" },
 			}, Sh.recipe.loading, C.accent, 0.3))
 		end,
 	})
 end
 
--- The current space's name, set in the display face, with its mark; Tidy and the ⋯ menu on the right (`narrow`:
--- Tidy only in the menu, while it isn't working).
+-- A slim row over the space's tabs: Tidy on the right (`narrow`: only while it works). A tab dropped on it leaves its
+-- folder (or the pinned grid) and goes first in the space.
 function Tabtools.header(narrow: () -> boolean): any
-	local cases = {}
-	for _, icon in Tabtools.ICONS do
-		cases[icon] = function()
-			return Icons.icon(icon, 15)
-		end
-	end
-	-- A tab dropped on it: out of its folder (or the pinned grid), first in the space.
 	local over = ui.use_state(false)
 	return ui.row {
-		h = 34,
+		h = 22,
 		mx = 10,
-		pl = 10,
-		pr = 0,
-		gap = 9,
+		gap = 2,
 		items = "center",
-		rounded = T.radius.md,
+		justify = "end",
+		rounded = T.radius.sm,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
-		end,
-		border = 1,
-		border_color = function()
-			return if over:get() then C.accent else C.clear
 		end,
 		on_navigate = function(e: any)
 			H.act("space_step", if e.direction == "forward" then 1 else -1)
@@ -328,93 +280,10 @@ function Tabtools.header(narrow: () -> boolean): any
 			over:set(false)
 			H.act("move_to_space", { tab = p.tab, space = H.space:peek() })
 		end,
-		ui.div {
-			color = function()
-				local s = currentSpace()
-				return Tabtools.tint(s and s.color)
-			end,
-			ui.switch(function()
-				local s = currentSpace()
-				return spaceIcon(s and s.icon)
-			end, cases),
-		},
-		ui.row {
-			grow = 1,
-			min_w = 0,
-			spaceEditor(ui.text {
-				function()
-					local s = currentSpace()
-					return if s then s.name else "Space"
-				end,
-				font = T.font.display,
-				text_size = T.type.title.size + 1,
-				weight = 500,
-				truncate = true,
-				on_double_click = function()
-					editOpen:set(true)
-				end,
-			}),
-		},
 		ui.show(function()
 			return not narrow() or H.tidying:get()
 		end, tidyButton),
-		spaceMenu(),
 	}
-end
-
--- One space's mark in the switcher: its icon in its colour, lit while current. A tab dragged onto it moves there.
-local function spaceMark(s: any, index: number): any
-	local current = ui.computed(function()
-		return H.space:get() == s.id
-	end)
-	local over = ui.use_state(false)
-	return B.pressable(Tip.add({
-		w = 30,
-		h = 30,
-		shrink = 0,
-		justify = "center",
-		rounded = T.radius.md,
-		relative = true,
-		bg = function()
-			if over:get() then
-				return C.accent_wash
-			end
-			return if current:get() then Tabtools.tint(s.color, 0.16) else C.clear
-		end,
-		color = function()
-			return if current:get() then Tabtools.tint(s.color) else C.text_muted
-		end,
-		hover = { bg = C.raised },
-		selected = current,
-		on_click = function()
-			H.act("switch_space", s.id)
-		end,
-		context_menu = function()
-			return {
-				ui.menu_item { "Edit Space…", on_click = function()
-					H.act("switch_space", s.id)
-					editOpen:set(true)
-				end },
-				ui.menu_item { "Delete Space", disabled = #H.spaces:peek() < 2, on_click = function()
-					H.act("delete_space", s.id)
-				end },
-			}
-		end,
-		drop_when = function(p: any)
-			return type(p) == "table" and p.tab ~= nil
-		end,
-		on_drag_over = function()
-			over:set(true)
-		end,
-		on_drag_leave = function()
-			over:set(false)
-		end,
-		on_drop = function(p: any)
-			over:set(false)
-			H.act("move_to_space", { tab = p.tab, space = s.id })
-		end,
-		Icons.icon(spaceIcon(s.icon), 15),
-	}, s.name, if index <= 9 then "⌃" .. index else nil))
 end
 
 -- ── The archive ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -432,7 +301,7 @@ function Tabtools.archive(anchor: any?): any
 		w = 320,
 		p = 0,
 		gap = 0,
-		placement = { side = "top", align = "end", offset = 6 },
+		placement = { side = "top", align = "start", offset = 6 },
 		anchor = anchor or B.icon { icon = "archive", tooltip = "Archive", on_click = function()
 			archiveOpen:set(not archiveOpen:peek())
 		end },
@@ -550,49 +419,61 @@ local function newSpace()
 	end)
 end
 
--- Too narrow for a mark per space: the current space's mark and a chevron, its menu listing every space.
+-- The foot's space name ▴: its menu lists every space (⌃1–9), then the space's own actions. The space editor and
+-- the archive open from it too.
 local pickerOpen = ui.state("space_picker_open", false)
 Tabtools.pickerOpen = pickerOpen
 function Tabtools.spacePicker(): any
-	return Menu.menu {
+	local function later(f: () -> ()): () -> ()
+		return function()
+			ui.after(M.overlay_exit + 20, f)
+		end
+	end
+	return spaceEditor(Tabtools.archive(Menu.menu {
 		open = pickerOpen,
 		label = "Spaces",
-		w = 220,
-		placement = { side = "top", align = "start", offset = 6 },
+		w = 230,
+		placement = { side = "top", align = "center", offset = 6 },
 		anchor = B.pressable(Tip.add({
-			h = 30,
+			h = 26,
 			pl = 8,
 			pr = 6,
-			gap = 4,
-			shrink = 0,
+			gap = 5,
+			min_w = 0,
+			shrink = 1,
 			items = "center",
-			rounded = T.radius.md,
-			bg = function()
-				local s = currentSpace()
-				return Tabtools.tint(s and s.color, 0.16)
-			end,
-			color = function()
-				local s = currentSpace()
-				return Tabtools.tint(s and s.color)
-			end,
-			hover = { bg = C.raised },
+			rounded = T.radius.sm,
+			color = C.text_secondary,
+			hover = { bg = C.raised, color = C.text },
 			role = "button",
+			label = "Spaces",
 			on_click = function()
 				pickerOpen:set(not pickerOpen:peek())
 			end,
-			ui.switch(function()
-				local s = currentSpace()
-				return spaceIcon(s and s.icon)
-			end, (function()
-				local cases = {}
-				for _, icon in Tabtools.ICONS do
-					cases[icon] = function()
-						return Icons.icon(icon, 15)
-					end
-				end
-				return cases
-			end)()),
-			ui.div { color = C.text_muted, Icons.icon("chevron_down", 11) },
+			on_double_click = function()
+				editOpen:set(true)
+			end,
+			ui.div {
+				shrink = 0,
+				w = 7,
+				h = 7,
+				rounded = T.radius.pill,
+				bg = function()
+					local s = currentSpace()
+					return Tabtools.tint(s and s.color)
+				end,
+			},
+			ui.text {
+				function()
+					local s = currentSpace()
+					return if s then s.name else "Space"
+				end,
+				min_w = 0,
+				truncate = true,
+				weight = 500,
+				text_size = T.type.label.size,
+			},
+			ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_up", 11) },
 		}, "Spaces")),
 		build = function()
 			local items = { Menu.header("SPACES") }
@@ -608,41 +489,35 @@ function Tabtools.spacePicker(): any
 					end,
 				})
 			end
-			table.insert(items, Menu.separator())
+			local split = #H.split:peek().tabs > 0
 			table.insert(items, Menu.item { label = "New Space", icon = "plus", on_click = newSpace })
+			table.insert(items, Menu.item { label = "Edit Space…", icon = "pencil", on_click = later(function()
+				editOpen:set(true)
+			end) })
+			table.insert(items, Menu.separator())
+			table.insert(items, Menu.item { label = "Tidy Tabs", icon = "sparkle", on_click = function()
+				H.act("tidy_tabs")
+			end })
+			table.insert(items, Menu.item { label = "New Tab Group", icon = "folder", on_click = function()
+				H.act("new_folder", { name = "Group", color = "blue" })
+			end })
+			table.insert(items, Menu.item { label = "New Pinned Folder", icon = "pin", on_click = function()
+				H.act("new_folder", { name = "Folder", pinned = true })
+			end })
+			table.insert(items, Menu.item { label = if split then "Close Split View" else "Split View", icon = "columns", on_click = function()
+				H.act(if split then "close_split" else "split_tabs")
+			end })
+			table.insert(items, Menu.item { label = "Archive", icon = "archive", on_click = later(function()
+				archiveOpen:set(true)
+			end) })
+			table.insert(items, Menu.separator())
+			table.insert(items, Menu.item { label = "Delete Space", icon = "trash", danger = true, disabled = #H.spaces:peek() < 2,
+				on_click = function()
+					H.act("delete_space", H.space:peek())
+				end })
 			return ui.column(items)
 		end,
-	}
-end
-
--- `room()` is the width the spaces may take (tracked): a mark per space and + when they fit, else the picker.
-function Tabtools.spaceBar(extra: any?, lead: any?, room: () -> number): any
-	return ui.row {
-		h = 40,
-		mx = 10,
-		mb = 6,
-		gap = 2,
-		items = "center",
-		on_navigate = function(e: any)
-			H.act("space_step", if e.direction == "forward" then 1 else -1)
-		end,
-		lead,
-		ui.show(function()
-			return #H.spaces:get() * 32 + 30 <= room()
-		end, function()
-			return ui.row {
-				gap = 2,
-				shrink = 0,
-				ui.each(H.spaces, spaceMark, { key = function(s: any)
-					return s.id .. s.icon .. s.color .. s.name
-				end, direction = "row", gap = 2 }),
-				B.icon { icon = "plus", tooltip = "New space", size = 15, on_click = newSpace },
-			}
-		end, Tabtools.spacePicker),
-		ui.div { grow = 1 },
-		Tabtools.archive(),
-		extra,
-	}
+	}))
 end
 
 -- ── Sidebar rows ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1410,6 +1285,58 @@ local function dividers(): any
 	}
 end
 
+-- A split's panes as separate cards: a thin frame around each, brighter on the focused pane.
+local function frames(): any
+	local width = ui.use_state(0)
+	local panes = ui.computed(function(): { number }
+		local split = H.split:get()
+		return if split.shown then split.tabs else {}
+	end)
+	return ui.div {
+		absolute = true,
+		left = 0,
+		right = 0,
+		top = 0,
+		bottom = 0,
+		pointer_events = false,
+		on_resize = function(size: any)
+			width:set(size.w)
+		end,
+		ui.each(panes, function(id: number): any
+			local function at(): number
+				return table.find(H.split:get().tabs, id) or 1
+			end
+			return ui.div {
+				absolute = true,
+				top = 0,
+				bottom = 0,
+				left = function()
+					return (Tabtools.pane(width:get(), at()))
+				end,
+				w = function()
+					local _, w = Tabtools.pane(width:get(), at())
+					return w
+				end,
+				rounded = T.radius.card,
+				border = 1,
+				border_color = function()
+					local t = H.tab(id)
+					return if t and t.active then C.line_strong else C.line_subtle
+				end,
+			}
+		end, {
+			key = function(id: number)
+				return id
+			end,
+			absolute = true,
+			left = 0,
+			top = 0,
+			right = 0,
+			bottom = 0,
+		}),
+	}
+end
+
 -- Split pane `i` (1-based) across `width` points: its left edge and width, as Rust lays the pages out.
 function Tabtools.pane(width: number, i: number): (number, number)
 	local split = H.split:get()
@@ -1468,6 +1395,7 @@ function Tabtools.overlay(): any
 		top = 0,
 		bottom = 0,
 		pointer_events = false,
+		frames(),
 		dividers(),
 		peekFrame(),
 		switcher(),

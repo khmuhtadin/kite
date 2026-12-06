@@ -2,7 +2,6 @@
 -- The page you're on, in the panel: the summary card (`kite.page_summary`: working, done or failed) and "Ask about
 -- this page" (the composer's page chip comes back, so the page goes with the next message).
 --   Page.summary()   the last summary, above the composer, until closed
---   Page.starter()   the active tab with Summarize and Ask, for a new chat
 --   Page.asking      set: the composer attaches the active tab again and takes the keyboard
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -110,49 +109,6 @@ function Page.summary(): any
 		enter = { opacity = { 0, 1 }, y = { 8, 0 }, duration = M.medium, ease = M.ease.enter },
 		exit = { opacity = { 1, 0 }, y = { 0, 4 }, duration = M.exit, ease = M.ease.exit },
 	})
-end
-
--- A new chat: the page you have open, to summarize or ask about.
-function Page.starter(): any
-	return ui.show(function()
-		return H.active() ~= nil
-	end, function()
-		return ui.row {
-			w_full = true,
-			max_w = 340,
-			h = 52,
-			pl = 12,
-			pr = 6,
-			gap = 10,
-			items = "center",
-			rounded = T.radius.lg,
-			bg = C.card,
-			border = 1,
-			border_color = C.line_subtle,
-			ui.div { color = C.accent_text, Icons.icon("globe", 15) },
-			ui.column {
-				grow = 1,
-				min_w = 0,
-				gap = 1,
-				ui.text { "This page", text_size = 11, weight = 600, letter_spacing = 0.4, color = C.text_muted },
-				ui.text {
-					function()
-						local t = H.active()
-						return if t then t.title else ""
-					end,
-					truncate = true,
-					text_size = T.type.label.size,
-					weight = 500,
-				},
-			},
-			B.button { "Summarize", tone = "ghost", size = "sm", on_click = function()
-				H.act("summarize_page")
-			end },
-			B.button { "Ask", size = "sm", on_click = function()
-				Page.asking:set(true)
-			end },
-		}
-	end)
 end
 
 return Page

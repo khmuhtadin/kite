@@ -1,5 +1,5 @@
 --!strict
--- The page popup from the sliders button in the sidebar's strip (contract "Sidebar"): the page's actions (copy link, share, a
+-- The page popup from the site controls in the sidebar's omnibox (contract "Sidebar"): the page's actions (copy link, share, a
 -- screenshot, reader mode), the extensions (each opens its popup; + the Chrome Web Store; Manage turns them on and
 -- off, removes and imports them), Developer tools, and the site's security and permissions.
 local T = require("../kit/tokens")
@@ -479,7 +479,7 @@ function X.toggle()
 	X.open:set(opening)
 end
 
--- The button and its popover; `anchor` in the button's place (the sidebar's ⋯ menu when it's narrow).
+-- The button and its popover; `anchor` in the button's place (the omnibox's site controls).
 function X.button(anchor: any?): any
 	return Popover {
 		items = "stretch",

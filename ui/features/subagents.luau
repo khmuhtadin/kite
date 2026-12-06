@@ -113,12 +113,21 @@ end
 local VERB: { [string]: string } = {
 	open = "Opened", navigate = "Opened", click = "Clicked", type = "Typed", fill = "Filled", scroll = "Scrolled",
 	bash = "Ran", web_search = "Searched", websearch = "Searched", grep = "Searched", glob = "Searched",
-	web_read = "Read", webfetch = "Fetched", read = "Read", write = "Wrote", edit = "Edited", screenshot = "Took a screenshot",
+	web_read = "Read", text = "Read the page", webfetch = "Fetched", read = "Read", write = "Wrote", edit = "Edited", screenshot = "Took a screenshot",
+}
+-- Steps read as one fixed line, whatever their arguments.
+local WHOLE: { [string]: string } = {
+	toolsearch = "Loaded tools", agents_available = "Checked the agents", agents_start = "Started a subagent",
+	agents_wait = "Waiting for subagents", agents_list = "Checked the subagents", agents_result = "Read a subagent's result",
+	agents_send = "Messaged a subagent", agents_cancel = "Stopped a subagent",
 }
 function Sub.step(s: string): string
 	local tool, rest = string.match(s, "^(%S+)%s*(.*)$")
 	if not tool then
 		return s
+	end
+	if WHOLE[string.lower(tool)] then
+		return WHOLE[string.lower(tool)]
 	end
 	rest = string.gsub(string.gsub(rest, "https?://", ""), "^www%.", "")
 	local verb = VERB[string.lower(tool)]

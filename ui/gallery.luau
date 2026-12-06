@@ -122,6 +122,11 @@ end
 for _, e in { "dnd:group", "dnd:pinned", "dnd:split", "dnd:split-left", "dnd:split3", "page:splitnew" } do
 	table.insert(ENTRIES, e)
 end
+-- Split rows: a split as one sidebar row (two tabs, three, a pinned tab with one of the space), and a pinned tab
+-- closed with ⌘W (its tile flat, its page unloaded).
+for _, e in { "sidebar:split2", "sidebar:split3", "sidebar:splitpinned", "sidebar:pinclosed" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")

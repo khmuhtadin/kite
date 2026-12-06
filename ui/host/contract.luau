@@ -918,4 +918,18 @@ export type Capabilities = { browser: boolean, web: boolean, subagents: boolean,
 for _, name in { "set_assistant", "pick_assistant_folder", "set_capability" } do
 	table.insert(M.actions, name)
 end
+
+-- ── Split rows and pinned close (fx/splitrow) ───────────────────────────────────────────────────────────────────
+-- The sidebar shows a split as one row of its tabs side by side (a pinned one also keeps its tile). The ⌃Tab
+-- switcher lists a split once: `kite.switcher.tabs` holds only its most recent pane. Closing a pane (close_tab)
+-- leaves the others split while two or more are left.
+-- close_tab on a pinned tab (⌘W, its ×) keeps it pinned: its page unloads (`sleeping`, no screenshot), it leaves a
+--   split, and its next select opens its home (the address it was pinned on). Unpin first to close it for real.
+-- Actions:
+--   unsplit_tab      arg: number (that tab leaves the split, keeping its place and pin; one left closes the split)
+--   move_split       arg: { before: number } (the split's tabs go just before that tab, in split order, as move_tab
+--                    does; tabs in the pinned grid stay there)
+for _, name in { "unsplit_tab", "move_split" } do
+	table.insert(M.actions, name)
+end
 return M

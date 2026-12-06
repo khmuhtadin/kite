@@ -34,7 +34,46 @@ return function(H: any): { [string]: any }
 		end)
 	end
 	mock.new_tab = openTab
+	-- Out of the split, which closes with one tab left.
+	mock.unsplit_tab = function(id: number)
+		local rest = {}
+		for _, t in H.split:peek().tabs do
+			if t ~= id then
+				table.insert(rest, t)
+			end
+		end
+		if #rest < 2 then
+			H.split:set({ tabs = {}, ratios = {}, shown = false, gap = 6 })
+		elseif #rest < #H.split:peek().tabs then
+			local ratios = table.create(#rest, 1 / #rest)
+			H.split:set({ tabs = rest, ratios = ratios, shown = H.split:peek().shown, gap = 6 })
+		end
+	end
 	mock.close_tab = function(id: number?)
+		for _, t in H.tabs:peek() do
+			if t.id == id or (id == nil and t.active) then
+				mock.unsplit_tab(t.id)
+				-- A pinned tab only unloads; the focus goes to a tab of the space.
+				if (t :: any).pinned then
+					H.tabs:update(function(tabs)
+						local next = nil
+						for _, o in tabs :: { any } do
+							if o.id == t.id then
+								o.sleeping, o.screenshot = true, nil
+							elseif not o.pinned and o.visible ~= false and next == nil then
+								next = o
+							end
+						end
+						if t.active and next then
+							for _, o in tabs do
+								o.active = o == next
+							end
+						end
+					end)
+					return
+				end
+			end
+		end
 		H.tabs:update(function(tabs)
 			for i, t in tabs do
 				if t.id == id or (id == nil and t.active) then
@@ -1854,14 +1893,31 @@ return function(H: any): { [string]: any }
 			s.ratios[a.index + 1], s.ratios[a.index + 2] = left, pair - left
 		end)
 	end
+	-- A split is one entry (Rust: switcher_order).
 	local function mru(): { number }
 		local ids = {}
+		local split, seen = H.split:peek().tabs, false
 		for _, t in H.tabs:peek() do
 			if (t :: any).visible ~= false then
+				if table.find(split, t.id) then
+					if seen then
+						continue
+					end
+					seen = true
+				end
 				table.insert(ids, t.id)
 			end
 		end
 		return ids
+	end
+	-- The split's tabs just before tab `before` (as move_tab), grid tabs staying.
+	mock.move_split = function(a: { before: number })
+		for _, id in H.split:peek().tabs do
+			local t = H.tab(id) :: any
+			if t and not (t.pinned and t.folder == nil) then
+				mock.move_tab({ tab = id, before = a.before })
+			end
+		end
 	end
 	mock.switch_tab = function()
 		local s = H.switcher:peek()
@@ -1952,6 +2008,38 @@ return function(H: any): { [string]: any }
 				mock.select_tab(t.id)
 			end
 		end
+		local function titled(title: string): number
+			for _, t in H.tabs:peek() do
+				if t.title == title then
+					return t.id
+				end
+			end
+			return 0
+		end
+		local code, trains, private = titled("anthropics/claude-code: Claude Code"), titled("Trains Porto → Lisbon · CP"), privateTab
+		if name == "split2" or name == "split3" or name == "splitpinned" or name == "pinclosed" then
+			-- Sidebar splits: two tabs, three, and a pinned tab with one of the space (it focused).
+			local panes = if name == "split2" then { code, trains }
+				elseif name == "split3" then { code, trains, private }
+				elseif name == "splitpinned" then { titled("Inbox (12) - maya@kite.dev - Gmail"), code } else {}
+			if #panes > 0 then
+				mock.select_tab(panes[if name == "split3" then 2 else 1])
+				mock.split_tabs(panes)
+			end
+		end
+		-- The space's groups folded for the splits, so their rows show without scrolling.
+		local splitting = string.sub(name, 1, 5) == "split" and name ~= "split"
+		mock.edit_folder({ id = 11, open = not splitting })
+		mock.edit_folder({ id = 12, open = not splitting })
+		mock.edit_folder({ id = 10, open = not splitting })
+		-- "pinclosed": a pinned tab closed with ⌘W, still in the grid, its page unloaded.
+		H.tabs:update(function(tabs)
+			for _, t in tabs do
+				if t.title == "Linear" then
+					t.sleeping = name == "pinclosed"
+				end
+			end
+		end)
 		local active = peekActive()
 		if name == "split" then
 			mock.split_tabs({ (active :: any).id, privateTab - 4, privateTab - 2 })

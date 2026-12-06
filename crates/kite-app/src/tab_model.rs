@@ -44,6 +44,9 @@ pub struct Place {
     pub folder: Option<FolderId>,
     /// Unix seconds the tab was last shown.
     pub used: u64,
+    /// A pinned tab's own address: closing it unloads its page, and it opens here again.
+    #[serde(default)]
+    pub home: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,15 +110,13 @@ impl TabModel {
 
     /// A new tab, at the end of the current space.
     pub fn add(&mut self, id: TabId, now: u64) {
-        self.places.push(Place { id, space: self.space, pinned: false, folder: None, used: now });
+        self.places.push(Place { id, space: self.space, pinned: false, folder: None, used: now, home: None });
     }
 
     pub fn remove(&mut self, id: TabId) {
         self.places.retain(|p| p.id != id);
         self.mru.retain(|&t| t != id);
-        if self.split.contains(&id) {
-            self.close_split();
-        }
+        self.unsplit(id);
     }
 
     /// The tab was shown: it goes first in the MRU order, and its space is shown.
@@ -142,6 +143,22 @@ impl TabModel {
             if self.visible(p.id) && !list.contains(&p.id) {
                 list.push(p.id);
             }
+        }
+        list
+    }
+
+    /// The ⌃Tab switcher's order: mru_visible with a split as one entry (its most recent pane).
+    pub fn switcher_order(&self) -> Vec<TabId> {
+        let mut seen_split = false;
+        let mut list = Vec::new();
+        for id in self.mru_visible() {
+            if self.split.contains(&id) {
+                if seen_split {
+                    continue;
+                }
+                seen_split = true;
+            }
+            list.push(id);
         }
         list
     }
@@ -221,6 +238,25 @@ impl TabModel {
     }
 
     // --- Pins and folders ---
+
+    /// Pinned tabs get their home (`url_of` the tab now) when they have none; unpinned ones lose it.
+    pub fn set_homes(&mut self, url_of: impl Fn(TabId) -> Option<String>) {
+        for p in &mut self.places {
+            if !p.pinned {
+                p.home = None;
+            } else if p.home.is_none() {
+                p.home = url_of(p.id);
+            }
+        }
+    }
+
+    /// Close a pinned tab without losing it (⌘W, its ×): it leaves the split and stays pinned; returns its home,
+    /// where it opens again (None: not pinned, close it for real).
+    pub fn unload(&mut self, tab: TabId) -> Option<String> {
+        let home = self.place(tab).filter(|p| p.pinned).map(|p| p.home.clone().unwrap_or_default())?;
+        self.unsplit(tab);
+        Some(home)
+    }
 
     /// Pin a tab (last in the pinned grid) or unpin it (into the current space).
     pub fn pin(&mut self, tab: TabId, pinned: bool) {
@@ -402,6 +438,27 @@ impl TabModel {
         }
         self.set_split(&list);
         true
+    }
+
+    /// Take `tab` out of the split (its pin and place stay); fewer than two left closes the split.
+    pub fn unsplit(&mut self, tab: TabId) {
+        if self.split.contains(&tab) {
+            let rest: Vec<TabId> = self.split.iter().copied().filter(|&t| t != tab).collect();
+            self.set_split(&rest);
+        }
+    }
+
+    /// The split's row dropped on tab `dst`: each of its tabs goes just before it, in split order. Tabs in the
+    /// pinned grid stay there.
+    pub fn move_split_before(&mut self, dst: TabId) {
+        if self.split.contains(&dst) {
+            return;
+        }
+        for t in self.split.clone() {
+            if self.place(t).is_some_and(|p| !(p.pinned && p.folder.is_none())) {
+                self.move_before(t, dst);
+            }
+        }
     }
 
     pub fn close_split(&mut self) {
@@ -658,6 +715,76 @@ mod tests {
         assert_eq!(rects.len(), 3);
         assert!((rects[2].0 + rects[2].1 - 312.0).abs() < 1e-9);
         m.remove(2);
-        assert!(m.split.is_empty(), "closing a pane closes the split");
+        assert_eq!(m.split, vec![1, 3], "closing a pane leaves the others split");
+        m.remove(3);
+        assert!(m.split.is_empty(), "one pane left is no split");
+    }
+
+    #[test]
+    fn unsplit_keeps_the_pin() {
+        let mut m = model(3);
+        m.pin(1, true);
+        m.set_split(&[1, 2, 3]);
+        m.unsplit(1);
+        assert_eq!(m.split, vec![2, 3]);
+        assert!(m.place(1).unwrap().pinned, "out of the split, still pinned");
+        m.set_split(&[1, 2]);
+        m.close_split();
+        assert!(m.place(1).unwrap().pinned && m.split.is_empty());
+        m.set_split(&[1, 2]);
+        m.unsplit(2);
+        assert!(m.split.is_empty() && m.place(1).unwrap().pinned);
+    }
+
+    #[test]
+    fn moving_a_split_moves_all_its_tabs() {
+        let mut m = model(5);
+        let group = m.new_folder("G", false, None, Some("blue"));
+        m.move_to_folder(5, Some(group));
+        m.set_split(&[3, 1]);
+        m.move_split_before(5);
+        assert_eq!(m.places.iter().map(|p| p.id).collect::<Vec<_>>(), vec![2, 4, 3, 1, 5]);
+        assert_eq!(m.place(3).unwrap().folder, Some(group));
+        assert_eq!(m.place(1).unwrap().folder, Some(group));
+        assert_eq!(m.split, vec![3, 1], "still split");
+        // A pinned pane stays in the grid.
+        m.pin(2, true);
+        m.set_split(&[2, 4]);
+        m.move_split_before(3);
+        assert!(m.place(2).unwrap().pinned);
+        assert_eq!(m.place(4).unwrap().folder, Some(group));
+    }
+
+    #[test]
+    fn closing_a_pinned_tab_unloads_it() {
+        let mut m = model(3);
+        m.pin(1, true);
+        m.set_homes(|id| Some(format!("https://{id}")));
+        assert_eq!(m.place(1).unwrap().home.as_deref(), Some("https://1"));
+        assert_eq!(m.place(2).unwrap().home, None, "only pinned tabs have a home");
+        // The home stays as the page moves on.
+        m.set_homes(|_| Some("https://elsewhere".into()));
+        assert_eq!(m.place(1).unwrap().home.as_deref(), Some("https://1"));
+        m.set_split(&[1, 2, 3]);
+        assert_eq!(m.unload(1).as_deref(), Some("https://1"));
+        assert!(m.place(1).unwrap().pinned, "still pinned");
+        assert_eq!(m.split, vec![2, 3], "out of the split");
+        assert_eq!(m.unload(2), None, "an unpinned tab really closes");
+        m.pin(1, false);
+        m.set_homes(|_| None);
+        assert_eq!(m.place(1).unwrap().home, None, "unpinned, the home goes");
+        // A session saved before homes existed still loads.
+        let old = r#"{"id":1,"space":1,"pinned":true,"folder":null,"used":0}"#;
+        assert_eq!(serde_json::from_str::<Place>(old).unwrap().home, None);
+    }
+
+    #[test]
+    fn switcher_shows_a_split_once() {
+        let mut m = model(4);
+        for (t, id) in [1, 2, 3, 4].into_iter().enumerate() {
+            m.used(id, t as u64);
+        }
+        m.set_split(&[2, 3]);
+        assert_eq!(m.switcher_order(), vec![4, 3, 1]);
     }
 }

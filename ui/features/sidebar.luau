@@ -506,6 +506,7 @@ local function dragProps(id: number, props: { [string]: any }): { [string]: any 
 			border_color = C.accent_line,
 			shadow = T.shadow.raised,
 			max_w = 220,
+			opacity = Tabtools.chipOpacity,
 			Tabtools.favicon(id, 14),
 			ui.text { (H.tab(id) or { title = "" } :: any).title, truncate = true, text_size = T.type.label.size },
 		}
@@ -848,6 +849,7 @@ local function splitCell(id: number, width: () -> number): any
 				border_color = C.accent_line,
 				shadow = T.shadow.raised,
 				max_w = 220,
+				opacity = Tabtools.chipOpacity,
 				Tabtools.favicon(id, 14),
 				ui.text { (tab() or { title = "" } :: any).title, truncate = true, text_size = T.type.label.size },
 			}

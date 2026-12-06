@@ -31,6 +31,46 @@ local function close()
 	X.open:set(false)
 end
 
+-- Extensions are per profile: the popup shows the active tab's profile's.
+local function profile(): string
+	local t = H.active()
+	return if t then t.profile else "default"
+end
+
+local function isOn(e: Extension): boolean
+	return e.profiles[profile()] == true
+end
+
+-- The profile's extensions (on or off).
+local mine = ui.computed(function(): { Extension }
+	local p = profile()
+	local list = {}
+	for _, e in H.extensions:get() do
+		if e.profiles[p] ~= nil then
+			table.insert(list, e)
+		end
+	end
+	return list
+end)
+
+-- "Restart Kite to enable N extensions", while some wait for a restart.
+local function restartNote(): any
+	return ui.show(function()
+		return H.extensions_restart:get() > 0
+	end, function()
+		return ui.text {
+			function()
+				local n = H.extensions_restart:get()
+				return "Restart Kite to enable " .. n .. (if n == 1 then " extension" else " extensions")
+			end,
+			px = 4,
+			color = C.accent_text,
+			text_size = T.type.small.size,
+			wrap = true,
+		}
+	end)
+end
+
 local function activeUrl(): string?
 	local t = H.active()
 	return if t and string.match(t.url, "^https?://") then t.url else nil
@@ -118,8 +158,8 @@ local function grid(): any
 	-- The enabled extensions, then "+" (id "+": the Chrome Web Store).
 	local tiles = ui.computed(function(): { any }
 		local list = {}
-		for _, e in H.extensions:get() do
-			if e.enabled then
+		for _, e in mine:get() do
+			if isOn(e) then
 				table.insert(list, e)
 			end
 		end
@@ -141,6 +181,7 @@ local function grid(): any
 			end,
 			ui.text { "Manage" },
 		}),
+		restartNote(),
 		ui.each(tiles, function(e: any): any
 			if e.id == "+" then
 				return tile(Tip.add({
@@ -337,7 +378,7 @@ local function manageRow(e: Extension): any
 		h = 44,
 		gap = 10,
 		items = "center",
-		ui.div { opacity = if e.enabled then 1 else 0.45, extIcon(e, 20) },
+		ui.div { opacity = if isOn(e) then 1 else 0.45, extIcon(e, 20) },
 		ui.column {
 			grow = 1,
 			min_w = 0,
@@ -355,7 +396,7 @@ local function manageRow(e: Extension): any
 			H.act("extension_remove", e.id)
 		end },
 		Toggle { label = "Turn " .. e.name .. " on", on = function()
-			return e.enabled
+			return isOn(e)
 		end, on_change = function()
 			H.act("extension_toggle", e.id)
 		end },
@@ -386,7 +427,7 @@ local function manage(): any
 			end },
 		},
 		ui.show(function()
-			return #H.extensions:get() == 0
+			return #mine:get() == 0
 		end, function()
 			return ui.text {
 				"No extensions yet. Import the ones another browser has, or put an unpacked extension's folder in the extensions folder.",
@@ -398,8 +439,8 @@ local function manage(): any
 		end, function()
 			return ui.scroll {
 				max_h = 260,
-				ui.each(H.extensions, manageRow, { key = function(e: Extension)
-					return e.id .. tostring(e.enabled)
+				ui.each(mine, manageRow, { key = function(e: Extension)
+					return e.id .. tostring(isOn(e))
 				end, px = 4 }),
 			}
 		end),
@@ -418,8 +459,9 @@ local function manage(): any
 				end, direction = "row", gap = 6, flex_wrap = true, px = 4 }),
 			}
 		end),
+		restartNote(),
 		ui.text {
-			"Extensions load when Kite starts, in the Default profile. Kite shows an extension's popup over the page.",
+			"Extensions are per profile: these are this tab's profile's. New ones load when Kite starts. Kite shows an extension's popup over the page.",
 			px = 4,
 			color = C.text_faint,
 			text_size = T.type.small.size,

@@ -11,7 +11,7 @@ use kite_store::browsers::{self, Counts, Layout, Node, SourceProfile};
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -493,46 +493,10 @@ fn import_cookies(b: &'static Browser, found: &Found, profile: &str, keys: &mut 
         .ok_or_else(|| anyhow::anyhow!("the Kite profile is gone"))
 }
 
-/// `extension_profiles.json`: Kite profile → the ids of the extensions imported for it (extensions.rs loads them
-/// in that profile).
-fn extension_profiles_path() -> PathBuf {
-    crate::data_dir().join("extension_profiles.json")
-}
-
-/// The extensions registered for each Kite profile by imports (any thread).
-pub fn extension_profiles() -> BTreeMap<String, Vec<String>> {
-    std::fs::read_to_string(extension_profiles_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
-}
-
-fn register_extensions(profile: &str, ids: &[String]) -> anyhow::Result<()> {
-    let mut all = extension_profiles();
-    let list = all.entry(profile.to_string()).or_default();
-    for id in ids {
-        if !list.contains(id) {
-            list.push(id.clone());
-        }
-    }
-    let path = extension_profiles_path();
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&all)?)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
-}
-
 fn import_extensions(b: &Browser, found: &Found, profile: &str) -> anyhow::Result<usize> {
     anyhow::ensure!(b.family == Family::Chromium, "{} add-ons don't run in Kite", b.name);
-    let dir = &found.profile.dir;
-    let disabled = crate::extensions::disabled_dir();
-    crate::extensions::import_from(std::slice::from_ref(dir), &crate::extensions::dir(), |id| disabled.join(id).exists())?;
-    // Copied now or already in Kite (MV2 ones are not: Chromium no longer runs them).
-    let ids: Vec<String> = kite_store::import_more::chrome_extensions(dir)
-        .into_iter()
-        .map(|(id, _)| id)
-        .filter(|id| crate::extensions::dir().join(id).exists() || disabled.join(id).exists())
-        .collect();
-    register_extensions(profile, &ids)?;
-    main_thread::run(crate::extensions::publish);
-    Ok(ids.len())
+    let dirs = crate::extensions::installed(std::slice::from_ref(&found.profile.dir));
+    Ok(crate::extensions::register_for_profile(profile, &dirs)?.len())
 }
 
 fn import_tabs(found: &Found, kinds: Kinds, profile: &str) -> Placed {

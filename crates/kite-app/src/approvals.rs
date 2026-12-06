@@ -158,6 +158,7 @@ pub fn answer(id: &str, allow: bool, remember: Option<&str>, edits: &Value, to_b
         if let Err(e) = policy.save(&rules_path()) {
             eprintln!("kite: rules.json: {e:#}");
         }
+        agent_runner::set_shared("kite.remembered", remembered_list(&policy));
     }
     let _ = w.answer.send(args);
     // A remembered answer may settle others that wait.
@@ -415,6 +416,27 @@ pub fn computer_deny() -> Vec<String> {
 pub fn set_computer_deny(list: Vec<String>) {
     let mut policy = POLICY.lock().unwrap();
     policy.computer_deny = list;
+    if let Err(e) = policy.save(&rules_path()) {
+        eprintln!("kite: rules.json: {e:#}");
+    }
+}
+
+// --- Remembered answers (Settings › Permissions) ---
+
+fn remembered_list(policy: &Policy) -> Value {
+    Value::Array(policy.rules.iter().map(|r| json!({"category": r.category, "subject": r.subject, "allow": r.allow})).collect())
+}
+
+/// `kite.remembered`: { category, subject, allow } answers kept in rules.json.
+pub fn remembered() -> Value {
+    remembered_list(&POLICY.lock().unwrap())
+}
+
+/// `forget_rule`: { category, subject } the next such action asks again.
+pub fn forget_rule(category: &str, subject: &str) {
+    let Ok(c) = serde_json::from_value::<Category>(json!(category)) else { return };
+    let mut policy = POLICY.lock().unwrap();
+    policy.rules.retain(|r| !(r.category == c && r.subject == subject));
     if let Err(e) = policy.save(&rules_path()) {
         eprintln!("kite: rules.json: {e:#}");
     }

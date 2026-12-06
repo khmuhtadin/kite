@@ -1033,4 +1033,20 @@ for _, name in { "set_browser_prefs", "choose_download_folder", "open_downloads_
 	table.insert(M.actions, name)
 end
 
+-- ── Remembered answers (Settings › Permissions) ────────────────────────────────────────────────────────────────────
+-- `kite.remembered`: { { category: string, subject: string, allow: boolean } } answers kept in rules.json (Allow for
+--   this project, or an allow in a "First time" category). subject: the command, path(s), site or tool it matches.
+-- Actions:
+--   forget_rule  arg: { category: string, subject: string } the next such action asks again
+export type RememberedRule = { category: string, subject: string, allow: boolean }
+table.insert(M.actions, "forget_rule")
+
+-- ── Skills folder (Settings › Skills) ──────────────────────────────────────────────────────────────────────────────
+-- Actions:
+--   skills_refresh  no arg: republish `kite.skills` (Settings › Skills opens; folders added by hand show up)
+--   skills_reveal   no arg: ~/Kite/skills in Finder
+for _, name in { "skills_refresh", "skills_reveal" } do
+	table.insert(M.actions, name)
+end
+
 return M

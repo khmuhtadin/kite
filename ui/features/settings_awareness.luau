@@ -247,12 +247,11 @@ function P.page(): any
 		end),
 		K.label("Blocked sites"),
 		blocklist(),
-		K.callout("Screenshots and reading text inside apps are not part of this version. They may come later as a separate option."),
-		K.label("Danger zone"),
+		K.label("Your captures"),
 		K.card({
 			K.row {
 				title = "Delete all captures",
-				note = "Removes every raw capture from this Mac. Summaries already in memory stay; delete them in Overview.",
+				note = "Removes every raw capture from this Mac. Summaries already in memory stay; delete them in the Memory tab.",
 				control = ui.show(confirmDelete, function()
 					return ui.row {
 						gap = 6,

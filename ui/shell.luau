@@ -16,6 +16,7 @@ local Computer = require("./features/computer")
 local Newtab = require("./features/newtab")
 local Palette = require("./features/palette")
 local Full = require("./features/agent_full")
+local Icons = require("./kit/icons")
 
 local C, S, M = T.color, T.size, T.motion
 local Shell = {}
@@ -165,6 +166,114 @@ local function standIn(): any
 	end)
 end
 
+-- While a tab is dragged over a half of the page, the split it would make: the page slides into the other half and
+-- the tab's pane is a dark one where it would land (its icon, title and where it opens). Its width eases from
+-- nothing to a pane's share (`grow` 1/n beside the page's n panes, the split's gap on the page's side), and back
+-- when the drag leaves; the native page follows its laid-out rect each frame. A drop builds it again (at nothing),
+-- so the split Rust makes takes its place without easing back.
+local function landing(side: string): any
+	local gap = H.split:peek().gap
+	-- The panes the page shows now: the active tab's split, else just it.
+	local panes = ui.computed(function()
+		local split = H.split:get()
+		local active = H.active()
+		return if active and split.shown and table.find(split.tabs, active.id) then #split.tabs else 1
+	end)
+	local lit = ui.computed(function()
+		local id = Tabtools.dragging:get()
+		local active = H.active()
+		return Tabtools.splitSide:get() == side and id ~= nil and active ~= nil and id ~= active.id and panes:get() < 4
+	end)
+	-- The tab shown in it: the dragged one, kept while it eases away after the drag ends.
+	local shown = ui.state(0)
+	ui.effect(function()
+		local id = Tabtools.dragging:get()
+		if id ~= nil then
+			shown:set(id)
+		end
+	end)
+	local function content(): any
+		local id = shown:peek()
+		return ui.column {
+			items = "center",
+			gap = 12,
+			max_w = "86%",
+			opacity = ui.tween(lit, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
+			Tabtools.favicon(id, 28),
+			ui.text { function()
+				local t = H.tab(id)
+				return if t then t.title else ""
+			end, truncate = true, text_size = T.type.body.size, weight = 500, color = C.text },
+			ui.row {
+				gap = 6,
+				items = "center",
+				color = C.text_muted,
+				Icons.icon("columns", 13),
+				ui.text { if side == "left" then "Open on the Left" else "Open on the Right", text_size = T.type.small.size,
+					truncate = true },
+			},
+		}
+	end
+	return ui.row {
+		grow = function()
+			return if lit:get() then 1 / panes:get() else 0
+		end,
+		basis = 0,
+		min_w = 0,
+		shrink = 0,
+		pl = function()
+			return if side == "right" and lit:get() then gap else 0
+		end,
+		pr = function()
+			return if side == "left" and lit:get() then gap else 0
+		end,
+		layout = "width",
+		layout_duration = if M.reduced then 0 else M.sidebar,
+		layout_ease = M.ease.enter,
+		overflow = "hidden",
+		ui.column(Sh.fill({
+			grow = 1,
+			min_w = 0,
+			items = "center",
+			justify = "center",
+			rounded = T.radius.md,
+			overflow = "hidden",
+			bg = C.inset,
+			border = 1,
+			border_color = C.line_subtle,
+			ui.switch(function()
+				return shown:get()
+			end, {}, content),
+		}, Sh.recipe.halo, C.text, 0.05)),
+	}
+end
+
+-- The page's row: the web view (or its stand-in), with the split preview's pane on either side.
+local function pageRow(): any
+	return ui.row {
+		grow = 1,
+		min_h = 0,
+		ui.switch(function()
+			return Tabtools.splitDrops:get()
+		end, {}, function()
+			return landing("left")
+		end),
+		ui.column {
+			grow = 1,
+			basis = 0,
+			min_w = 0,
+			relative = true,
+			ui.host_view { name = "web", grow = 1 },
+			if H.live then nil else standIn(),
+		},
+		ui.switch(function()
+			return Tabtools.splitDrops:get()
+		end, {}, function()
+			return landing("right")
+		end),
+	}
+end
+
 -- The page card: the load bar along its top, the web view, and what Kite draws over the page (split dividers, the
 -- peek's frame, the switcher, a page's dialog sheet, the private lock).
 function Shell.page(): any
@@ -182,8 +291,7 @@ function Shell.page(): any
 		end,
 		shadow = T.shadow.card,
 		progressBar(),
-		ui.host_view { name = "web", grow = 1 },
-		if H.live then nil else standIn(),
+		pageRow(),
 		Newtab.view(),
 		Activity.overlay(),
 		Tabtools.overlay(),

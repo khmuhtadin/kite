@@ -118,7 +118,8 @@ for _, e in { "settings:assistant", "settings:capabilities", "settings:import-do
 end
 -- Drag and drop: a tab over a tab group (lit), over the pinned grid (it takes the cell, the tiles make room), over the
 -- page (its right half lit); and the split ⌘\ makes, a new-tab pane beside the page.
-for _, e in { "dnd:group", "dnd:pinned", "dnd:split", "page:splitnew" } do
+-- dnd:split-left: over the left half (the page slides right); dnd:split3: over the right of a 2-split (three columns).
+for _, e in { "dnd:group", "dnd:pinned", "dnd:split", "dnd:split-left", "dnd:split3", "page:splitnew" } do
 	table.insert(ENTRIES, e)
 end
 local Pages = require("./features/pages")
@@ -233,6 +234,19 @@ ui.effect(function()
 					tab = t.id
 				end
 			end
+			if e == "dnd:split3" then
+				local active = H.active()
+				local other = 0
+				for _, t in H.tabs:peek() do
+					local p = t :: any
+					if t.id ~= tab and not p.active and not p.pinned and p.folder == nil and p.visible ~= false and other == 0 then
+						other = t.id
+					end
+				end
+				if active then
+					H.split:set({ tabs = { active.id, other }, ratios = { 0.5, 0.5 }, shown = true, gap = 6 })
+				end
+			end
 			if e == "page:splitnew" then
 				local active = H.active()
 				H.act("new_tab")
@@ -248,7 +262,7 @@ ui.effect(function()
 			elseif e == "dnd:pinned" then
 				Tabtools.pinPreview:set({ tab = tab, before = Tabtools.pinned:peek()[1] or 0 })
 			else
-				Tabtools.splitSide:set("right")
+				Tabtools.splitSide:set(if e == "dnd:split-left" then "left" else "right")
 			end
 		end)
 	end

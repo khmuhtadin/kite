@@ -184,14 +184,14 @@ local function bookmarkRow(id: number): any
 	end
 	return B.pressable {
 		press_scale = 1,
-		h = S.row - 4,
+		h = S.tab_row - 2, -- a little under a tab row
 		w = function()
 			return sidebarWidth() - 20
 		end,
 		mx = 10,
 		pl = function()
 			local cur = b()
-			return if cur and not isTop(cur.folder) then 33 else 11
+			return if cur and not isTop(cur.folder) then 34 else 10
 		end,
 		pr = 10,
 		gap = 10,
@@ -237,6 +237,7 @@ local function bookmarkRow(id: number): any
 			return droppable(p) and p.bookmark ~= id
 		end,
 		on_drag_over = function()
+			Tabtools.leaveList()
 			dropping:set(true)
 		end,
 		on_drag_leave = function()
@@ -298,7 +299,7 @@ local function bookmarkRow(id: number): any
 			grow = 1,
 			min_w = 0,
 			truncate = true,
-			text_size = T.type.body.size,
+			text_size = T.type.tab.size,
 		},
 	}
 end
@@ -321,7 +322,7 @@ local function folderRow(folder: string): any
 	end
 	return B.pressable {
 		press_scale = 1,
-		h = S.row - 4,
+		h = S.tab_row - 2, -- a little under a tab row
 		mx = 10,
 		pl = 9,
 		pr = 10,
@@ -345,6 +346,7 @@ local function folderRow(folder: string): any
 		end,
 		drop_when = droppable,
 		on_drag_over = function()
+			Tabtools.leaveList()
 			over:set(true)
 		end,
 		on_drag_leave = function()
@@ -411,7 +413,7 @@ local function folderRow(folder: string): any
 				end,
 			}
 		end, function()
-			return ui.text { Bookmarks.label(folder), grow = 1, min_w = 0, truncate = true, text_size = T.type.body.size }
+			return ui.text { Bookmarks.label(folder), grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size }
 		end),
 		ui.text {
 			function()
@@ -457,6 +459,7 @@ local function header(): any
 		end,
 		drop_when = droppable,
 		on_drag_over = function()
+			Tabtools.leaveList()
 			over:set(true)
 		end,
 		on_drag_leave = function()
@@ -484,10 +487,81 @@ local function header(): any
 	}
 end
 
+-- The divider under the section: dragged, it sets the section's height (`kite.bookmarks_height`, kept); a double
+-- click gives it back its rows' height. `Bookmarks.dragH` is the height while a drag goes on (the gallery sets it).
+Bookmarks.dragH = ui.state("bookmarks_drag_h", nil :: number?)
+Bookmarks.dividerHot = ui.state("bookmarks_divider_hot", false)
+local function divider(limits: () -> (number, number), shown: () -> number): any
+	local from: { y: number, h: number }? = nil
+	local lit = ui.computed(function()
+		return Bookmarks.dividerHot:get() or Bookmarks.dragH:get() ~= nil
+	end)
+	return ui.div {
+		h = 7,
+		mx = 10,
+		mt = -2,
+		mb = -3,
+		justify = "center",
+		cursor = "ns_resize",
+		label = "Bookmarks height",
+		on_hover = function(inside: boolean)
+			Bookmarks.dividerHot:set(inside)
+		end,
+		on_press = function(e: any)
+			from = { y = e.y, h = shown() }
+			Bookmarks.dragH:set(from.h)
+		end,
+		on_pointer_move = function(e: any)
+			if from then
+				local lo, hi = limits()
+				Bookmarks.dragH:set(math.clamp(from.h + e.y - from.y, lo, hi))
+			end
+		end,
+		on_release = function()
+			local h = Bookmarks.dragH:peek()
+			if from and h then
+				local whole = math.floor(h + 0.5)
+				H.bookmarks_height:set(whole)
+				H.act("set_bookmarks_height", whole)
+			end
+			from = nil
+			Bookmarks.dragH:set(nil)
+		end,
+		on_double_click = function()
+			H.bookmarks_height:set(0)
+			H.act("set_bookmarks_height", 0)
+		end,
+		ui.div {
+			h = 2,
+			rounded = 1,
+			bg = C.accent,
+			opacity = ui.tween(lit, { from = 0, to = 0.7, duration = M.base, ease = M.ease.out }),
+		},
+	}
+end
+
 -- The whole section; nothing until there is a bookmark, or while a tab is dragged (its header takes the drop).
--- Long lists scroll within it; `width` is the sidebar's.
-function Bookmarks.section(width: () -> number): any
+-- Its rows scroll within it, as tall as they are up to the height its divider set (by default a few rows), at least
+-- two rows and at most 60% of the sidebar (`height`, the sidebar's).
+function Bookmarks.section(width: () -> number, height: () -> number): any
 	sidebarWidth = width
+	local pitch = S.tab_row - 1
+	local function limits(): (number, number)
+		local lo = 2 * pitch
+		return lo, math.max(lo, math.floor(height() * 0.6))
+	end
+	local function content(): number
+		return #rows:get() * pitch
+	end
+	-- The height it shows at (tracked).
+	local function shown(): number
+		local lo, hi = limits()
+		local h = Bookmarks.dragH:get() or H.bookmarks_height:get()
+		if h <= 0 then
+			h = 7.5 * pitch
+		end
+		return math.min(content(), math.clamp(h, lo, hi))
+	end
 	return ui.show(function()
 		return #H.bookmarks:get() > 0 or Tabtools.dragging:get() ~= nil
 	end, function()
@@ -495,25 +569,25 @@ function Bookmarks.section(width: () -> number): any
 			gap = 2,
 			header(),
 			ui.show(Bookmarks.shown, function()
-				return ui.scroll {
-					-- As tall as its rows, up to seven and a half.
-					h = function()
-						return math.min(#rows:get() * (S.row - 3), 7.5 * (S.row - 3))
-					end,
-					ui.each(rows, function(key: string): any
-						if string.sub(key, 1, 1) == "f" then
-							return folderRow(string.sub(key, 2))
-						end
-						return bookmarkRow(tonumber(string.sub(key, 2)) :: number)
-					end, {
-						key = function(k: string)
-							return k
-						end,
-						gap = 1,
-						animate = { spring = T.spring() },
-						enter = { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter },
-						exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
-					}),
+				return ui.column {
+					ui.scroll {
+						h = shown,
+						ui.each(rows, function(key: string): any
+							if string.sub(key, 1, 1) == "f" then
+								return folderRow(string.sub(key, 2))
+							end
+							return bookmarkRow(tonumber(string.sub(key, 2)) :: number)
+						end, {
+							key = function(k: string)
+								return k
+							end,
+							gap = 1,
+							animate = if M.reduced then nil else { spring = T.spring() },
+							enter = { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter },
+							exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+						}),
+					},
+					divider(limits, shown),
 				}
 			end),
 		}

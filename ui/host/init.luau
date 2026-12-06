@@ -78,6 +78,7 @@ H.save_login = ui.shared("kite.save_login", nil :: { tab: number, origin: string
 H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true } :: { entries: { contract.SavedLogin }, never: { string }, touch_id: boolean })
 H.password_revealed = ui.shared("kite.password_revealed", nil :: { id: number, secret: string }?)
 H.sidebar_width = ui.shared("kite.sidebar_width", 210)
+H.bookmarks_height = ui.shared("kite.bookmarks_height", 0)
 H.bookmarks = ui.shared("kite.bookmarks", {} :: { contract.Bookmark })
 H.space_profiles = ui.shared("kite.space_profiles", {} :: { [string]: string })
 H.extensions = ui.shared("kite.extensions", {} :: { contract.Extension })

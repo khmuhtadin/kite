@@ -136,6 +136,8 @@ pub fn invoke(name: &str, a: &Json) {
             "move_tab" => {
                 if let (Some(tab), Some(before)) = (id(&a["tab"]), id(&a["before"])) {
                     t.model.move_before(tab, before);
+                } else if let (Some(tab), Some(after)) = (id(&a["tab"]), id(&a["after"])) {
+                    t.model.move_after(tab, after);
                 }
             }
             "restore_archived" => {

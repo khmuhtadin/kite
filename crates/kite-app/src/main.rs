@@ -229,6 +229,7 @@ fn main() {
                     "CEF failed to initialize"
                 );
                 eprintln!("kite: CEF initialized {} ms after launch", started.elapsed().as_millis());
+                profiles::register_icons();
             });
         })
         .unwrap();

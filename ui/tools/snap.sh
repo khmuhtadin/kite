@@ -19,7 +19,7 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     panel:context panel:mention panel:selection activity activity:empty panel:timeline settings:passwords page:autofill
     page:savelogin settings:awareness settings:awareness-off settings:computer approval:computer panel:computer activity:computer newtab newtab:agent palette palette:query
     fullscreen fullscreen:subagents panel:subagents-live
-    sidebar:resize sidebar:bookmarks pop:extensions pop:profiles)
+    sidebar:resize sidebar:bookmarks pop:extensions pop:profiles sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 pop:more pop:spaces)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!

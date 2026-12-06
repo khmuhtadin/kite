@@ -3,7 +3,8 @@
 -- contract (contract.luau, "feat/tabs").
 --   Tabtools.commands()        ⌃Tab, ⌃⇧Tab, ⌃1–9, Tidy Tabs, Pin Tab, Split View (menu bar + shortcuts)
 --   Tabtools.header()          the space's name over its tabs, with Tidy and the space's ⋯ menu
---   Tabtools.spaceBar(extra, lead)  the sidebar's foot: `lead`, a mark per space (⌃1–9), +, the archive, `extra`
+--   Tabtools.spaceBar(extra, lead, room)  the sidebar's foot: `lead`, a mark per space (⌃1–9) and + (or a picker
+--                              when they don't fit in `room()`), the archive, `extra`
 --   Tabtools.rows / pinned     the sidebar's rows below the pinned grid, and the grid's tabs (tracked)
 --   Tabtools.folderRow(id)     a folder or tab group header, folding its rows
 --   Tabtools.tabMenu(id)       a tab row's context menu (pin, split, Move to…)
@@ -504,7 +505,80 @@ end
 
 -- The sidebar's foot: `lead` (the profile switcher), a mark per space (⌃1–9), a new space, the archive and `extra`
 -- (search and downloads).
-function Tabtools.spaceBar(extra: any?, lead: any?): any
+local function newSpace()
+	H.act("new_space", {})
+	ui.after(60, function()
+		editOpen:set(true)
+	end)
+end
+
+-- Too narrow for a mark per space: the current space's mark and a chevron, its menu listing every space.
+local pickerOpen = ui.state("space_picker_open", false)
+Tabtools.pickerOpen = pickerOpen
+local function spacePicker(): any
+	return Menu.menu {
+		open = pickerOpen,
+		label = "Spaces",
+		w = 220,
+		placement = { side = "top", align = "start", offset = 6 },
+		anchor = B.pressable(Tip.add({
+			h = 30,
+			pl = 8,
+			pr = 6,
+			gap = 4,
+			shrink = 0,
+			items = "center",
+			rounded = T.radius.md,
+			bg = function()
+				local s = currentSpace()
+				return Tabtools.tint(s and s.color, 0.16)
+			end,
+			color = function()
+				local s = currentSpace()
+				return Tabtools.tint(s and s.color)
+			end,
+			hover = { bg = C.raised },
+			role = "button",
+			on_click = function()
+				pickerOpen:set(not pickerOpen:peek())
+			end,
+			ui.switch(function()
+				local s = currentSpace()
+				return spaceIcon(s and s.icon)
+			end, (function()
+				local cases = {}
+				for _, icon in Tabtools.ICONS do
+					cases[icon] = function()
+						return Icons.icon(icon, 15)
+					end
+				end
+				return cases
+			end)()),
+			ui.div { color = C.text_muted, Icons.icon("chevron_down", 11) },
+		}, "Spaces")),
+		build = function()
+			local items = { Menu.header("SPACES") }
+			local current = H.space:peek()
+			for i, s in H.spaces:peek() do
+				table.insert(items, Menu.item {
+					label = s.name,
+					icon = spaceIcon(s.icon),
+					shortcut = if i <= 9 then "⌃" .. i else nil,
+					checked = s.id == current,
+					on_click = function()
+						H.act("switch_space", s.id)
+					end,
+				})
+			end
+			table.insert(items, Menu.separator())
+			table.insert(items, Menu.item { label = "New Space", icon = "plus", on_click = newSpace })
+			return ui.column(items)
+		end,
+	}
+end
+
+-- `room()` is the width the spaces may take (tracked): a mark per space and + when they fit, else the picker.
+function Tabtools.spaceBar(extra: any?, lead: any?, room: () -> number): any
 	return ui.row {
 		h = 40,
 		mx = 10,
@@ -515,21 +589,18 @@ function Tabtools.spaceBar(extra: any?, lead: any?): any
 			H.act("space_step", if e.direction == "forward" then 1 else -1)
 		end,
 		lead,
-		ui.row {
-			gap = 2,
-			shrink = 1,
-			min_w = 0,
-			overflow = "hidden",
-			ui.each(H.spaces, spaceMark, { key = function(s: any)
-				return s.id .. s.icon .. s.color .. s.name
-			end, direction = "row", gap = 2 }),
-			B.icon { icon = "plus", tooltip = "New space", size = 15, on_click = function()
-				H.act("new_space", {})
-				ui.after(60, function()
-					editOpen:set(true)
-				end)
-			end },
-		},
+		ui.show(function()
+			return #H.spaces:get() * 32 + 30 <= room()
+		end, function()
+			return ui.row {
+				gap = 2,
+				shrink = 0,
+				ui.each(H.spaces, spaceMark, { key = function(s: any)
+					return s.id .. s.icon .. s.color .. s.name
+				end, direction = "row", gap = 2 }),
+				B.icon { icon = "plus", tooltip = "New space", size = 15, on_click = newSpace },
+			}
+		end, spacePicker),
 		ui.div { grow = 1 },
 		archive(),
 		extra,

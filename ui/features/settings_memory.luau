@@ -1,15 +1,13 @@
 --!strict
 -- Settings › Memory: what Kite remembers about the user, as Markdown files in ~/Kite/memory (`kite.memory`).
--- Four tabs: Overview (the files; open one to read, edit or delete it), History (every change, with the lines it
--- took out and put in, and Revert), Awareness (context awareness, settings_awareness.luau) and Configure (on/off,
--- how long daily notes are kept, Forget everything).
+-- Two tabs. Memory, in Ask's sections: the switch and how long daily notes are kept, What Kite knows (the files; open
+-- one to read, edit or delete it), Recent changes (the lines each change took out and put in, and Revert), and
+-- Forget everything. Context awareness: settings_awareness.luau.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
-local Toggle = require("../kit/toggle")
 local Toast = require("../kit/toast")
 local Icons = require("../kit/icons")
-local Segmented = require("../kit/segmented")
 local H = require("../host")
 local K = require("./settings_kit")
 local Awareness = require("./settings_awareness")
@@ -17,8 +15,8 @@ local Awareness = require("./settings_awareness")
 local C = T.color
 local P = {}
 
-P.tab = ui.state("memory_tab", "overview") -- "overview" | "history" | "awareness" | "configure"
--- Overview: "" = the file list; "new" = a new file; else the open file's path.
+P.tab = ui.state("memory_tab", "memory") -- "memory" | "awareness"
+-- What Kite knows: "" = the file list; "new" = a new file; else the open file's path.
 local viewing = ui.state("memory_viewing", "")
 local draft = ui.state("memory_draft", "")
 local newName = ui.state("memory_new_name", "")
@@ -108,26 +106,18 @@ end
 
 local function fileList(): any
 	local rows = tree()
-	return ui.column {
-		gap = 32,
-		K.label("Files", B.button { "New file", tone = "ghost", size = "sm", icon = "plus", on_click = function()
-			newName:set("")
-			draft:set("")
-			viewing:set("new")
-		end }),
-		ui.show(function()
-			return #rows:get() > 0
-		end, function()
-			return K.listCard(rows, fileRow, function(r: any)
-				return r.key .. (r.size or r.count) .. (r.modified or "")
-			end)
-		end, function()
-			return K.emptyNote(
-				"Nothing remembered yet",
-				"After a chat, Kite notes what is worth keeping: how you like things done, the people, projects and sites you work with."
-			)
-		end),
-	}
+	return ui.show(function()
+		return #rows:get() > 0
+	end, function()
+		return K.listCard(rows, fileRow, function(r: any)
+			return r.key .. (r.size or r.count) .. (r.modified or "")
+		end)
+	end, function()
+		return K.emptyNote(
+			"Nothing remembered yet",
+			"After a chat, Kite notes what is worth keeping: how you like things done, the people, projects and sites you work with."
+		)
+	end)
 end
 
 -- One file: its text in a field, Save, Delete (asked twice). `file` nil: a new file, named in a field.
@@ -296,70 +286,87 @@ local function history(): any
 	end)
 end
 
--- ── Configure ───────────────────────────────────────────────────────────────────────────────────────────────────
-local function configure(): any
+-- ── The Memory tab ──────────────────────────────────────────────────────────────────────────────────────────────
+local function memoryTab(): any
 	local function on(): boolean
 		return H.memory:get().enabled
 	end
 	return ui.column {
+		w_full = true,
 		gap = 32,
 		K.card({
-			K.row {
+			K.toggleRow {
 				title = "Remember across chats",
-				note = "After a chat goes quiet, Kite notes what is worth keeping, and agents start the next chat knowing it. Passwords, keys and tokens are never kept.",
-				control = Toggle { on = on, label = "Remember across chats", on_change = function(v: boolean)
+				note = "After a chat goes quiet, Kite notes what is worth keeping, and agents start the next chat knowing it. "
+					.. "Passwords, keys and tokens are never kept. To keep one chat out, use the memory button under its message box.",
+				on = on,
+				on_change = function(v: boolean)
 					H.act("set_memory_enabled", v)
-				end },
+				end,
 			},
 			K.row {
 				title = "Keep daily notes",
 				note = "What was done each day (episodic/). Everything else is kept until you delete it.",
-				control = Segmented {
+				control = K.segmented {
 					label = "Keep daily notes",
-					size = "sm",
 					value = function()
 						return H.memory:get().retention
 					end,
 					options = { { 30, "30 days" }, { 90, "90 days" }, { 0, "Forever" } },
-					on_pick = function(days: number)
+					on_pick = function(days: any)
 						H.act("set_memory_retention", days)
 					end,
 				},
 			},
 		}),
-		K.callout("To keep one chat out of memory, use the memory button under its message box."),
-		K.label("Danger zone"),
-		K.card({
-			K.row {
-				title = "Forget everything",
-				note = "Deletes every memory file and the history of changes. This cannot be undone.",
-				control = ui.show(confirmForget, function()
-					return ui.row {
-						gap = 6,
-						items = "center",
-						B.button { "Cancel", tone = "ghost", size = "sm", on_click = function()
-							confirmForget:set(false)
-						end },
-						B.button { "Forget everything", tone = "danger", size = "sm", on_click = function()
-							confirmForget:set(false)
-							viewing:set("")
-							H.act("memory_forget_all")
-							Toast.show("Memory is empty")
-						end },
-					}
-				end, function()
-					return B.button { "Forget everything…", tone = "danger", size = "sm", on_click = function()
-						confirmForget:set(true)
-					end }
-				end),
-			},
-		}),
+		K.section {
+			title = "What Kite knows",
+			action = ui.show(function()
+				return viewing:get() == ""
+			end, function()
+				return K.link { label = "New file", on_click = function()
+					newName:set("")
+					draft:set("")
+					viewing:set("new")
+				end }
+			end),
+			overview(),
+		},
+		K.section { title = "Recent changes", history() },
+		K.section {
+			title = "Your memory",
+			K.card({
+				K.row {
+					title = "Forget everything",
+					note = "Deletes every memory file and the history of changes. This cannot be undone.",
+					control = ui.show(confirmForget, function()
+						return ui.row {
+							gap = 6,
+							items = "center",
+							K.action { label = "Cancel", tone = "ghost", on_click = function()
+								confirmForget:set(false)
+							end },
+							K.action { label = "Forget everything", tone = "danger", on_click = function()
+								confirmForget:set(false)
+								viewing:set("")
+								H.act("memory_forget_all")
+								Toast.show("Memory is empty")
+							end },
+						}
+					end, function()
+						return K.action { label = "Forget everything…", tone = "danger", on_click = function()
+							confirmForget:set(true)
+						end }
+					end),
+				},
+			}),
+		},
 	}
 end
 
--- The gallery: a tab ("history" | "awareness" | "configure"), or "file" for Overview with MEMORY.md open.
+-- The gallery: "awareness" (Context awareness), "file" (MEMORY.md open), else the Memory tab.
 function P.show(tab: string?)
-	P.tab:set(if tab == "history" or tab == "awareness" or tab == "configure" then tab else "overview")
+	P.tab:set(if tab == "awareness" then "awareness" else "memory")
 	if tab == "file" then
 		openFile("MEMORY.md")
 	else
@@ -377,13 +384,13 @@ function P.page(): any
 		"Memory",
 		"What Kite remembers about you across chats: Markdown files in ~/Kite/memory on this Mac, yours to read and edit.",
 		ui.row {
-			Segmented {
+			K.segmented {
 				label = "Memory",
 				value = function()
 					return P.tab:get()
 				end,
-				options = { { "overview", "Overview" }, { "history", "History" }, { "awareness", "Awareness" }, { "configure", "Configure" } },
-				on_pick = function(tab: string)
+				options = { { "memory", "Memory" }, { "awareness", "Context awareness" } },
+				on_pick = function(tab: any)
 					P.tab:set(tab)
 				end,
 			},
@@ -391,11 +398,8 @@ function P.page(): any
 		ui.presence(function()
 			return P.tab:get()
 		end, function(tab: string)
-			return if tab == "history" then history()
-				elseif tab == "awareness" then Awareness.page()
-				elseif tab == "configure" then configure()
-				else overview()
-		end, { mode = "wait", enter = { opacity = { 0, 1 }, duration = T.motion.base }, exit = { opacity = { 1, 0 }, duration = T.motion.exit } })
+			return if tab == "awareness" then Awareness.page() else memoryTab()
+		end, { w_full = true, mode = "wait", enter = { opacity = { 0, 1 }, duration = T.motion.base }, exit = { opacity = { 1, 0 }, duration = T.motion.exit } })
 	)
 end
 

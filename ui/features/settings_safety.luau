@@ -193,7 +193,9 @@ function S.permissions(): any
 				K.toggleRow {
 					title = "Show where it will click",
 					note = "Outline the element and show a picture of it before every click and typing, not only the ones Kite asks about.",
-					on = H.show_click_target,
+					on = function()
+						return H.show_click_target:get()
+					end,
 					on_change = function(on: boolean)
 						H.act("set_show_click_target", on)
 					end,

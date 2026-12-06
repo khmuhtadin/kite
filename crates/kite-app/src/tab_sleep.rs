@@ -65,7 +65,7 @@ pub fn install(host: &ScriptHost) {
     publish();
 }
 
-fn invoke(name: &str, a: &Json) {
+pub fn invoke(name: &str, a: &Json) {
     match name {
         "set_tab_sleep" => {
             if let Some(on) = a["enabled"].as_bool() {

@@ -1,7 +1,6 @@
 --!strict
 -- Settings › Providers, laid out as Ask's: Plans (the agents found on this Mac, which use their own sign-in), API keys
--- (well-known OpenAI-compatible APIs), On this Mac (Ollama, LM Studio), Custom providers (any /v1 endpoint), and
--- Options (whether Claude Code and Codex outside Kite can use it). Every provider is a `kite.providers` entry saved
+-- (well-known OpenAI-compatible APIs), On this Mac (Ollama, LM Studio), Custom providers (any /v1 endpoint). Every provider is a `kite.providers` entry saved
 -- with `save_provider` (its API key to the Keychain); a row's form opens in place under it.
 --   P.page()    the page
 --   P.fill(p)   opens the form on provider `p` ({ name, base_url, model }), as an agent asking for a key does
@@ -234,19 +233,6 @@ local function planRow(a: any): any
 	}
 end
 
-local function externalRow(id: string, name: string): any
-	return K.toggleRow {
-		title = "Use Kite in " .. name,
-		note = "Adds Kite's MCP bridge and browser skill to " .. name .. "'s own config, outside Kite.",
-		on = function()
-			return H.external:get()[id] == true
-		end,
-		on_change = function(v: boolean)
-			H.act(if v then "connect_external" else "disconnect_external", { agent = id })
-		end,
-	}
-end
-
 function P.page(): any
 	local plans = ui.computed(function()
 		local out = {}
@@ -314,13 +300,6 @@ function P.page(): any
 					return K.emptyNote("No custom providers", "Any OpenAI-compatible /v1 endpoint: Groq, Together, your own vLLM box.")
 				end)
 			end),
-		},
-		K.section {
-			title = "Options",
-			K.card({
-				externalRow("claude-code", "Claude Code"),
-				externalRow("codex", "Codex"),
-			}),
 		}
 	)
 end

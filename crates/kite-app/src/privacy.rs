@@ -59,7 +59,7 @@ fn publish() {
     );
 }
 
-fn invoke(name: &str, arg: &Value) {
+pub fn invoke(name: &str, arg: &Value) {
     let arg: Json = serde_json::from_str(&arg.to_json()).unwrap_or(Json::Null);
     match name {
         "set_privacy" => {

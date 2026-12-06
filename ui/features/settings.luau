@@ -60,14 +60,14 @@ type Route = {
 
 local ROUTES: { Route } = {
 	{ id = "profiles", label = "Profiles", icon = "person", group = 1, build = Profiles.page, keys = "account people work personal" },
-	{ id = "general", label = "General", icon = "gear", group = 2, build = General.page, keys = "ai notifications import new tab search startup restore closing downloads save quit" },
+	{ id = "general", label = "General", icon = "gear", group = 2, build = General.page, keys = "notifications import new tab search startup restore closing downloads save quit" },
 	{ id = "shortcuts", label = "Keyboard shortcuts", icon = "keyboard", group = 2, build = Shortcuts.page, keys = "keys keymap preset built in" },
 	{ id = "appearance", label = "Appearance", icon = "sun", group = 2, build = Appearance.page, keys = "theme dark light density text size dither grain sidebar full url address zoom reduce motion" },
 	{ id = "spaces", label = "Spaces", nav = "Organization", icon = "layers", group = 2, build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
 	{ id = "tabs", label = "Tabs", tab = true, build = Tabs.page, keys = "sleep archive tidy" },
 	{ id = "performance", label = "Performance", icon = "bolt", group = 2, build = Performance.page, keys = "memory battery sleep" },
 	{ id = "extensions", label = "Extensions", icon = "puzzle", group = 2, build = Extensions.page, keys = "add-ons chrome web store" },
-	{ id = "assistant", label = "Assistant", icon = "sparkle", group = 3, build = Assistant.assistant, keys = "chat voice web search" },
+	{ id = "assistant", label = "Assistant", icon = "sparkle", group = 3, build = Assistant.assistant, keys = "ai features chat voice web search" },
 	{ id = "agents", label = "Providers", icon = "plug", group = 3, build = Agents.page, keys = "api key claude codex openai anthropic" },
 	{ id = "models", label = "Models", icon = "activity", group = 3, build = ModelsPage.page, keys = "loadouts effort reasoning" },
 	{ id = "permissions", label = "Permissions", icon = "shield", group = 3, build = Safety.permissions, keys = "full access approvals checks" },
@@ -177,6 +177,8 @@ local function navRow(r: Route): any
 		return on:get() and r.tabs == nil
 	end)
 	local label = r.nav or r.label
+	-- The AI pages dim while Kite AI is off (Assistant has the switch).
+	local dim = r.group == 3 and r.id ~= "assistant"
 	return B.pressable {
 		press_scale = 1,
 		h = 34,
@@ -190,6 +192,11 @@ local function navRow(r: Route): any
 		hidden = function()
 			return not shown(r)
 		end,
+		opacity = if dim
+			then function()
+				return if H.ai_enabled:get() then 1 else 0.45
+			end
+			else nil,
 		bg = ui.tween(filled, { from = C.clear, to = C.raised, duration = M.fast }),
 		hover = { bg = C.card },
 		on_click = function()
@@ -258,6 +265,8 @@ local function tabList(r: Route): any
 	}
 end
 
+local searchRef = ui.ref()
+
 local function searchBox(): any
 	return ui.row {
 		h = 30,
@@ -270,6 +279,7 @@ local function searchBox(): any
 		color = C.text_muted,
 		Icons.icon("search", 13),
 		ui.input {
+			ref = searchRef,
 			label = "Search settings",
 			value = Settings.query,
 			placeholder = "Search",
@@ -366,6 +376,17 @@ function Settings.content(): any
 		w_full = true,
 		min_h = 0,
 		bg = C.window,
+		-- "/" focuses the search.
+		on_key = function(e: any): boolean?
+			if e.key == "/" and not e.editing then
+				local el = searchRef:get()
+				if el then
+					el:focus()
+					return true
+				end
+			end
+			return nil
+		end,
 		nav(),
 		ui.column {
 			grow = 1,

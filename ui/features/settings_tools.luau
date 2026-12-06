@@ -1,48 +1,18 @@
 --!strict
--- Settings › MCP servers (the user's own MCP servers over stdio or http, and Kite's own server other agents can use,
--- with one-click setup for Claude Code and Codex).
+-- Settings › MCP servers (the user's own MCP servers over stdio or http, and Kite's own server other agents can use;
+-- one-click setup for Claude Code and Codex is on Developer).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
 local Segmented = require("../kit/segmented")
 local Toast = require("../kit/toast")
 local H = require("../host")
-local Names = require("./agent/names")
 local K = require("./settings_kit")
 
 local C, M = T.color, T.motion
 local P = {}
 
 P.MCP_LINE = "claude mcp add kite -- kite mcp"
-
-local function externalRow(id: string, name: string): any
-	local on = ui.computed(function()
-		return H.external:get()[id] == true
-	end)
-	return K.row {
-		lead = Names.chip(H.agent(id) or { id = id, name = name, kind = "acp", models = {} }, 28, C.card),
-		title = "Use Kite with " .. name,
-		note = function()
-			return if on:get()
-				then "It drives your tabs through Kite and asks you here."
-				else "Adds Kite's MCP bridge and browser skill to its config."
-		end,
-		control = ui.show(on, function()
-			return ui.row {
-				gap = 8,
-				items = "center",
-				K.pill("Connected", C.done, C.orb_done),
-				B.button { "Disconnect", tone = "ghost", size = "sm", on_click = function()
-					H.act("disconnect_external", { agent = id })
-				end },
-			}
-		end, function()
-			return B.button { "Connect", size = "sm", icon = "link", on_click = function()
-				H.act("connect_external", { agent = id })
-			end }
-		end),
-	}
-end
 
 local adding = ui.state("mcp_adding", false)
 local server = {
@@ -240,8 +210,6 @@ function P.mcp(): any
 						off = K.pill("Not running", C.text_muted, C.raised),
 					}),
 				},
-				externalRow("claude-code", "Claude Code"),
-				externalRow("codex", "Codex"),
 				manualLine(),
 			}),
 		}

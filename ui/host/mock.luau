@@ -2326,5 +2326,6 @@ return function(H: any): { [string]: any }
 	require("./mock_platform")(H, mock)
 	require("./mock_import")(H, mock)
 	require("./mock_working")(H, mock)
+	require("./mock_remembered")(H, mock)
 	return mock
 end

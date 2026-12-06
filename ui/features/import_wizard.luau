@@ -881,9 +881,23 @@ local function doneStep(): any
 		heading(
 			if stopped then "Import stopped" else "Your browsers are in Kite",
 			if stopped then "These profiles came over before it stopped. Import again for the rest."
-				else "Bookmarks, pins and spaces now look like Kite's own. Extensions are on, and sites stay signed in."
+				else "Bookmarks, pins and spaces now look like Kite's own, and sites stay signed in."
 		),
 		if #rows > 0 then K.card(rows) else K.emptyNote("Nothing came over", "The import stopped before the first profile was done."),
+		ui.show(function()
+			return H.extensions_restart:get() > 0
+		end, function()
+			return ui.row {
+				gap = 8,
+				items = "center",
+				color = C.accent_text,
+				Icons.icon("info", 13),
+				ui.text { function()
+					local n = H.extensions_restart:get()
+					return "Restart Kite to enable " .. n .. (if n == 1 then " extension" else " extensions")
+				end, text_size = T.type.small.size },
+			}
+		end),
 		footer(nil, B.button { "Import more", tone = "ghost", on_click = W.reset }, B.button { "Done", tone = "primary", on_click = function()
 			W.reset()
 			W.onboarding:set(false)

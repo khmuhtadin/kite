@@ -183,6 +183,7 @@ pub fn load_switch() -> String {
     let _ = std::fs::create_dir_all(&switch);
     let _ = std::fs::write(switch.join("manifest.json"), SWITCH_MANIFEST);
     let _ = std::fs::write(switch.join("switch.js"), SWITCH_JS);
+    adopt_orphans();
     let r = load_registry();
     let list: Vec<Extension> =
         list_in(&dir()).into_iter().filter(|e| e.manifest_version >= 3 && r.values().any(|exts| exts.contains_key(&e.id))).collect();
@@ -193,6 +194,16 @@ pub fn load_switch() -> String {
     }
     let _ = LOADED.set(list.into_iter().map(|e| e.id).collect());
     dirs.join(",")
+}
+
+/// Extensions in `Extensions/` that no profile has (put there before extensions were per profile) go to "default", on.
+fn adopt_orphans() {
+    edit_registry(None, |r| {
+        let orphans: Vec<String> = list_in(&dir()).into_iter().map(|e| e.id).filter(|id| !r.values().any(|exts| exts.contains_key(id))).collect();
+        for id in orphans {
+            r.entry(DEFAULT.to_string()).or_default().insert(id, true);
+        }
+    });
 }
 
 fn loaded(id: &str) -> bool {

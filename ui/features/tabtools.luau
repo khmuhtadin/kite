@@ -659,43 +659,20 @@ local function inGrid(id: number): boolean
 	return t ~= nil and t.pinned and t.folder == nil
 end
 
--- The rows under the pinned grid (tracked): the pinned area's folders (with their tabs), then the current space.
--- A number is a tab id; "f<id>" is a folder's header; "split" is the split, one row where its first tab is (at the
--- top of the space when a tab of the grid is in it, so it shows beside the grid). Pinned tabs outside folders are
--- the grid's.
+-- The rows under the pinned grid (tracked): the split first, then the pinned area's folders (with their tabs), then
+-- the current space. A number is a tab id; "f<id>" is a folder's header; "split" is the split's one row. Pinned tabs
+-- outside folders are the grid's.
 Tabtools.rows = ui.computed(function(): { any }
 	local split = Tabtools.splitTabs:get()
-	local top = false
-	for _, id in split do
-		top = top or inGrid(id)
-	end
 	local list = {}
 	for _, key in H.rows:get() do
-		if type(key) == "number" then
-			if table.find(split, key) then
-				if not top and not table.find(list, "split") then
-					table.insert(list, "split")
-				end
-				continue
-			end
-			if inGrid(key) then
-				continue
-			end
+		if type(key) == "number" and (table.find(split, key) or inGrid(key)) then
+			continue
 		end
 		table.insert(list, key)
 	end
-	if #split > 0 and not table.find(list, "split") then
-		-- First in the space: after the pinned area's folders and their tabs.
-		local at = #list + 1
-		for i, key in list do
-			local t = if type(key) == "number" then H.tab(key) :: any else nil
-			local f = if type(key) == "string" then H.folder(tonumber(string.sub(key, 2)) :: number) else nil
-			if (t and not t.pinned) or (f and f.space ~= nil) then
-				at = i
-				break
-			end
-		end
-		table.insert(list, at, "split")
+	if #split > 0 then
+		table.insert(list, 1, "split")
 	end
 	return list
 end)
@@ -729,6 +706,10 @@ Tabtools.dropFolder = ui.state("drop_folder", 0)
 Tabtools.splitSide = ui.state("split_side", "")
 -- Tabs dropped beside the page so far: the split preview is built again at each, so it doesn't ease away.
 Tabtools.splitDrops = ui.state("split_drops", 0)
+-- A dragged tab's chip hides over the page: the split preview's pane already shows the tab there.
+function Tabtools.chipOpacity(): number
+	return if Tabtools.splitSide:get() ~= "" then 0 else 1
+end
 -- Where a tab dragged over the pinned grid would land: `before` that tile (0: last). The grid shows it there.
 Tabtools.pinPreview = ui.state("pin_preview", nil :: { tab: number, before: number }?)
 

@@ -12,11 +12,13 @@ return function(H: any, mock: { [string]: any })
 		{ id = 6, url = "https://www.flytap.com/", title = "TAP Air Portugal", folder = TOP .. "/Lisbon trip" },
 	})
 	H.extensions:set({
-		{ id = "nngceckbapebfimnlniiiahkandclblb", name = "Bitwarden", version = "2025.11.1", popup = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html", enabled = true },
-		{ id = "bhlhnicpbhignbdhedgjhgdocnmhomnp", name = "ColorZilla", version = "4.2", popup = "chrome-extension://bhlhnicpbhignbdhedgjhgdocnmhomnp/html/popup.html", options = "chrome-extension://bhlhnicpbhignbdhedgjhgdocnmhomnp/html/options.html", enabled = true },
-		{ id = "dgggcpmnponfpgnifbdohajbdkbgjlhd", name = "Meet Auto Mute", version = "2.44.2", enabled = true },
-		{ id = "iledlaeogohbilgbfhmbgkgmpplbfboh", name = "Jupiter Wallet", version = "1.0.3", enabled = false },
+		{ id = "nngceckbapebfimnlniiiahkandclblb", name = "Bitwarden", version = "2025.11.1", popup = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html", enabled = true, profiles = { default = true }, loaded = true },
+		{ id = "bhlhnicpbhignbdhedgjhgdocnmhomnp", name = "ColorZilla", version = "4.2", popup = "chrome-extension://bhlhnicpbhignbdhedgjhgdocnmhomnp/html/popup.html", options = "chrome-extension://bhlhnicpbhignbdhedgjhgdocnmhomnp/html/options.html", enabled = true, profiles = { default = true, work = true }, loaded = true },
+		{ id = "dgggcpmnponfpgnifbdohajbdkbgjlhd", name = "Meet Auto Mute", version = "2.44.2", enabled = true, profiles = { default = true }, loaded = true },
+		{ id = "iledlaeogohbilgbfhmbgkgmpplbfboh", name = "Jupiter Wallet", version = "1.0.3", enabled = false, profiles = { default = false }, loaded = true },
+		{ id = "nkbihfbeogaeaoehlefnkodbefgpgknn", name = "MetaMask", version = "12.0.0", enabled = false, profiles = { work = true }, loaded = false },
 	})
+	H.extensions_restart:set(1)
 	H.tabs:update(function(tabs)
 		for _, t in tabs :: { any } do
 			if t.title == "Gmail" then
@@ -141,11 +143,21 @@ return function(H: any, mock: { [string]: any })
 			end
 		end
 	end
+	local function activeProfile(): string
+		for _, t in H.tabs:peek() do
+			if t.active then
+				return t.profile or "default"
+			end
+		end
+		return "default"
+	end
 	mock.extension_toggle = function(id: string)
+		local p = activeProfile()
 		H.extensions:update(function(list)
 			for _, e in list do
-				if e.id == id then
-					e.enabled = not e.enabled
+				if e.id == id and e.profiles[p] ~= nil then
+					e.profiles[p] = not e.profiles[p]
+					e.enabled = e.profiles.default == true
 				end
 			end
 		end)
@@ -154,7 +166,10 @@ return function(H: any, mock: { [string]: any })
 		H.extensions:update(function(list)
 			for i, e in list do
 				if e.id == id then
-					table.remove(list, i)
+					e.profiles[activeProfile()] = nil
+					if next(e.profiles) == nil then
+						table.remove(list, i)
+					end
 					return
 				end
 			end

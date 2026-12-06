@@ -75,6 +75,11 @@ pub fn rank<T>(q: &str, items: Vec<T>, key: impl Fn(&T) -> (&str, &str), limit: 
 }
 
 /// `kite.palette` for `q`. Empty: other open tabs (most recent first), recently closed, recent chats.
+/// At most 300 characters: a row shows one line (a data: URL can be megabytes, too long to lay out).
+fn short(s: &str) -> String {
+    s.chars().take(300).collect()
+}
+
 fn search(q: &str) -> Json {
     let empty = q.trim().is_empty();
     let snapshot = tabs::SNAPSHOT.lock().unwrap().clone();
@@ -100,11 +105,11 @@ fn search(q: &str) -> Json {
             .collect();
         history = rank(q, visits, |v| (v.title.as_str(), v.url.as_str()), 6);
     }
-    let page = |title: &str, url: &str| json!({"title": if title.is_empty() { url } else { title }, "url": url});
+    let page = |title: &str, url: &str| json!({"title": short(if title.is_empty() { url } else { title }), "url": short(url)});
     json!({
         "q": q,
-        "tabs": open.iter().map(|t| json!({"id": t.id, "title": t.title, "url": t.url})).collect::<Vec<_>>(),
-        "closed": closed.iter().map(|(i, c)| json!({"index": i, "title": if c.title.is_empty() { &c.url } else { &c.title }, "url": c.url, "closed": c.closed})).collect::<Vec<_>>(),
+        "tabs": open.iter().map(|t| json!({"id": t.id, "title": short(&t.title), "url": short(&t.url)})).collect::<Vec<_>>(),
+        "closed": closed.iter().map(|(i, c)| json!({"index": i, "title": short(if c.title.is_empty() { &c.url } else { &c.title }), "url": short(&c.url), "closed": c.closed})).collect::<Vec<_>>(),
         "chats": chats.iter().map(|c| json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at})).collect::<Vec<_>>(),
         "bookmarks": bookmarks.iter().map(|b| page(&b.title, &b.url)).collect::<Vec<_>>(),
         "history": history.iter().map(|v| page(&v.title, &v.url)).collect::<Vec<_>>(),

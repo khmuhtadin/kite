@@ -17,6 +17,7 @@
 //!   key <char>            ⌘<char> as typed wherever the focus is (Kite's own fields too)
 //!   type <text>           plain keys typed wherever the focus is
 //!   press <keys>          one key with modifiers wherever the focus is: "enter", "esc", "tab", "cmd+shift+a", "opt+1"
+//!   drag <x> <y> <x2> <y2> a left drag from one point to another (window points)
 //!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
@@ -131,7 +132,14 @@ fn run(host: &ScriptHost, line: &str) {
         "click" => {
             let mut xy = arg.split_whitespace().filter_map(|v| v.parse::<f64>().ok());
             if let (Some(x), Some(y)) = (xy.next(), xy.next()) {
-                click(x, y);
+                mouse(&[(x, y), (x, y)]);
+            }
+        }
+        "drag" => {
+            let v: Vec<f64> = arg.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if v.len() == 4 {
+                let path: Vec<(f64, f64)> = (0..=10).map(|i| (v[0] + (v[2] - v[0]) * i as f64 / 10., v[1] + (v[3] - v[1]) * i as f64 / 10.)).collect();
+                mouse(&path);
             }
         }
         "key" => cmd_key(arg.chars().next().unwrap_or('a')),
@@ -223,27 +231,31 @@ fn main_window(mtm: objc2::MainThreadMarker) -> Option<objc2::rc::Retained<objc2
     objc2_app_kit::NSApp(mtm).windows().iter().filter(|w| w.isVisible()).max_by_key(|w| area(w))
 }
 
-fn click(x: f64, y: f64) {
+/// A press at the first point, dragged through the rest, released at the last (a click: the same point twice).
+fn mouse(path: &[(f64, f64)]) {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
     use objc2_foundation::NSPoint;
     let mtm = objc2::MainThreadMarker::new().unwrap();
     let app = objc2_app_kit::NSApp(mtm);
     let Some(main) = main_window(mtm) else { return };
-    // The point on screen (from the main window's top left), then the frontmost Kite window there (a popup is a
-    // window of its own) and the point in it (window coordinates start at the bottom left).
+    // The press point on screen (from the main window's top left), then the frontmost Kite window there (a popup
+    // is a window of its own); points in it start at its bottom left.
     let f = main.frame();
-    let screen = NSPoint::new(f.origin.x + x, f.origin.y + f.size.height - y);
+    let screen = |(x, y): (f64, f64)| NSPoint::new(f.origin.x + x, f.origin.y + f.size.height - y);
+    let start = screen(path[0]);
     let inside = |w: &objc2_app_kit::NSWindow| {
         let r = w.frame();
-        w.isVisible() && screen.x >= r.origin.x && screen.x < r.origin.x + r.size.width && screen.y >= r.origin.y && screen.y < r.origin.y + r.size.height
+        w.isVisible() && start.x >= r.origin.x && start.x < r.origin.x + r.size.width && start.y >= r.origin.y && start.y < r.origin.y + r.size.height
     };
-    let window = app.orderedWindows().iter().find(|w| inside(w)).unwrap_or(main);
+    let window = app.windows().iter().filter(|w| w.windowNumber() != main.windowNumber()).find(|w| inside(w)).unwrap_or(main);
     let r = window.frame();
-    let point = NSPoint::new(screen.x - r.origin.x, screen.y - r.origin.y);
-    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+    let last = path.len() - 1;
+    for (i, p) in path.iter().enumerate() {
+        let s = screen(*p);
+        let kind = if i == 0 { NSEventType::LeftMouseDown } else if i == last { NSEventType::LeftMouseUp } else { NSEventType::LeftMouseDragged };
         let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
-            point,
+            NSPoint::new(s.x - r.origin.x, s.y - r.origin.y),
             NSEventModifierFlags::empty(),
             0.,
             window.windowNumber(),
@@ -414,12 +426,14 @@ fn snapshot(path: &str) {
     let f = window.frame();
     let screen_h = objc2_app_kit::NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
     let rect = CGRect { x: f.origin.x, y: screen_h - f.origin.y - f.size.height, w: f.size.width, h: f.size.height };
-    let ids: Vec<CFTypeRef> = objc2_app_kit::NSApp(mtm)
-        .orderedWindows()
+    // Popups in front, the main window behind them.
+    let mut ids: Vec<CFTypeRef> = objc2_app_kit::NSApp(mtm)
+        .windows()
         .iter()
-        .filter(|w| w.isVisible())
+        .filter(|w| w.isVisible() && w.windowNumber() != window.windowNumber())
         .map(|w| w.windowNumber() as usize as CFTypeRef)
         .collect();
+    ids.push(window.windowNumber() as usize as CFTypeRef);
     unsafe {
         let list = CFArrayCreate(std::ptr::null(), ids.as_ptr(), ids.len() as isize, std::ptr::null());
         let image = CGWindowListCreateImageFromArray(rect, list, 1 << 0);

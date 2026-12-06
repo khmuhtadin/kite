@@ -18,7 +18,7 @@ impl Store {
     pub fn import_visits(&mut self, visits: &[Visit]) -> anyhow::Result<usize> {
         let tx = self.conn.transaction()?;
         let mut added = 0;
-        for v in visits {
+        for v in visits.iter().filter(|v| crate::history::worth_keeping(&v.url)) {
             let n = tx.execute(
                 "INSERT INTO history (url, title, visited_at) SELECT ?1, ?2, ?3
                  WHERE NOT EXISTS (SELECT 1 FROM history WHERE visited_at = ?3 AND url = ?1)",

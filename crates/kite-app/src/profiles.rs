@@ -215,6 +215,16 @@ fn save(saved: &Profiles) {
     }
 }
 
+/// The profiles' pictures as `host:profile-<id>` (main thread, once CEF is up: its decoder reads them).
+pub fn register_icons() {
+    let saved = STATE.lock().unwrap().saved.clone();
+    for p in saved.profiles.iter().filter(|p| p.icon.is_some()) {
+        if let Ok(png) = std::fs::read(icon_dir().join(format!("{}.png", p.id))) {
+            crate::sidebar::register_png(&format!("profile-{}", p.id), &png);
+        }
+    }
+}
+
 /// At launch: the actions, `kite.profiles`, and the folders of profiles deleted last time go.
 pub fn install(host: &ScriptHost) {
     for name in ACTIONS {
@@ -223,11 +233,6 @@ pub fn install(host: &ScriptHost) {
         });
     }
     let saved = STATE.lock().unwrap().saved.clone();
-    for p in saved.profiles.iter().filter(|p| p.icon.is_some()) {
-        if let Ok(png) = std::fs::read(icon_dir().join(format!("{}.png", p.id))) {
-            crate::sidebar::register_png(&format!("profile-{}", p.id), &png);
-        }
-    }
     for entry in std::fs::read_dir(crate::data_dir().join("Web")).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         let Some(id) = name.strip_prefix("profile-") else { continue };

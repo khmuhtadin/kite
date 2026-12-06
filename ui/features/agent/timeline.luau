@@ -8,6 +8,7 @@ local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Sh = require("../../kit/shaders")
 local H = require("../../host")
+local Sub = require("../subagents")
 
 local C, M = T.color, T.motion
 local Timeline = {}
@@ -25,9 +26,6 @@ local steps = ui.computed(function(): { any }
 end)
 
 -- "mcp__kite__click" → "click".
-local function tool(name: string): string
-	return string.match(name, "^mcp__.-__(.+)$") or name
-end
 
 -- A step's picture at `w` x `h`; the mock has none to show: a stand-in.
 local function shot(s: any, w: number, h: number, radius: number): any
@@ -59,6 +57,7 @@ local function large(s: any): any
 end
 
 local function row(s: any): any
+	local verb, rest = Sub.parts(s.tool .. " " .. s.summary)
 	return ui.row {
 		h = 34,
 		px = 8,
@@ -67,9 +66,9 @@ local function row(s: any): any
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
 		ui.text { os.date("%H:%M:%S", s.at) :: string, shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
-		ui.text { tool(s.tool), shrink = 0, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
+		ui.text { verb, shrink = 0, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
 		ui.text {
-			if s.summary == s.tool or s.summary == tool(s.tool) then "" else s.summary,
+			rest,
 			grow = 1,
 			truncate = true,
 			color = C.text_muted,

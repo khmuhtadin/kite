@@ -620,15 +620,19 @@ Tabtools.rows = ui.computed(function(): { any }
 	return list
 end)
 
--- A tab dragged over tab row `key`: it takes that row's place, the rows between sliding over (after it when it
--- comes from above, before it from below, so the row under the pointer is always the dragged one's).
-function Tabtools.dragOverRow(src: number, key: number)
+-- A tab dragged over tab row `key` (`y` the pointer's height in it, 0 to 1): past the row's middle it takes that
+-- row's place, the rows between sliding over (after it when it comes from above, before it from below, so the row
+-- under the pointer is the dragged one's). Turning back, it takes half a row again to swap back.
+function Tabtools.dragOverRow(src: number, key: number, y: number)
 	if src == key then
 		return
 	end
 	local list = Tabtools.rows:peek()
 	local from, to = table.find(list, src), table.find(list, key)
 	local after = from ~= nil and to ~= nil and from < to
+	if from ~= nil and to ~= nil and (if after then y < 0.5 else y > 0.5) then
+		return
+	end
 	local cur = Tabtools.listPreview:peek()
 	if not cur or cur.tab ~= src or cur.key ~= key or cur.after ~= after then
 		Tabtools.listPreview:set({ tab = src, key = key, after = after })
@@ -1412,10 +1416,11 @@ local function frames(): any
 				end,
 				rounded = T.radius.card,
 				border = 1,
-				border_color = function()
+				-- The focused pane's frame: it moves as a click in another pane makes that one active.
+				border_color = ui.tween(ui.computed(function()
 					local t = H.tab(id)
-					return if t and t.active then C.line_strong else C.line_subtle
-				end,
+					return t ~= nil and t.active
+				end), { from = C.line_subtle, to = C.line_strong, duration = M.base, ease = M.ease.out }),
 			}
 		end, {
 			key = function(id: number)
@@ -1446,6 +1451,23 @@ end
 -- that side of the page (`split_beside`). Not the active tab: it is the page.
 local function splitDrop(): any
 	local side = Tabtools.splitSide
+	-- The pages hold their size while the preview eases (tabs.rs split_preview).
+	local previewing = ui.computed(function()
+		return side:get() ~= ""
+	end)
+	ui.effect(function()
+		H.act("split_preview", previewing:get())
+	end)
+	-- The half under the pointer, switching only well past the middle (45% / 55%), so a pointer resting near it
+	-- doesn't send the page back and forth.
+	local function sideAt(e: any): string
+		local f = e.local_x / e.w
+		local cur = side:peek()
+		if cur == "left" and f < 0.55 or cur == "right" and f > 0.45 then
+			return cur
+		end
+		return if f < 0.5 then "left" else "right"
+	end
 	return ui.show(function()
 		local id = Tabtools.dragging:get()
 		local active = H.active()
@@ -1463,7 +1485,7 @@ local function splitDrop(): any
 			end,
 			on_drag_over = function(_p: any, e: any)
 				Tabtools.leaveList()
-				local s = if e.local_x < e.w / 2 then "left" else "right"
+				local s = sideAt(e)
 				if side:peek() ~= s then
 					side:set(s)
 				end
@@ -1472,7 +1494,7 @@ local function splitDrop(): any
 				side:set("")
 			end,
 			on_drop = function(p: any, e: any)
-				H.act("split_beside", { tab = p.tab, side = if e.local_x < e.w / 2 then "left" else "right" })
+				H.act("split_beside", { tab = p.tab, side = sideAt(e) })
 				-- The split is what the preview showed: the preview goes at once, not easing back.
 				side:set("")
 				Tabtools.splitDrops:set(Tabtools.splitDrops:peek() + 1)

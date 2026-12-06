@@ -82,6 +82,7 @@ local VERB: { [string]: string } = {
 	open = "Opened", navigate = "Opened", click = "Clicked", type = "Typed", fill = "Filled", scroll = "Scrolled",
 	bash = "Ran", web_search = "Searched", websearch = "Searched", grep = "Searched", glob = "Searched",
 	web_read = "Read", text = "Read the page", webfetch = "Fetched", read = "Read", write = "Wrote", edit = "Edited", screenshot = "Took a screenshot",
+	commandexecution = "Ran", filechange = "Edited",
 }
 -- Steps read as one fixed line, whatever their arguments.
 local WHOLE: { [string]: string } = {
@@ -89,20 +90,30 @@ local WHOLE: { [string]: string } = {
 	agents_wait = "Waiting for subagents", agents_list = "Checked the subagents", agents_result = "Read a subagent's result",
 	agents_send = "Messaged a subagent", agents_cancel = "Stopped a subagent",
 }
-function Sub.step(s: string): string
+-- A step's verb and what it acted on: "bash /bin/zsh -lc 'ls'" → "Ran", "ls"; "mcp__kite__open x.com" → "Opened", "x.com".
+function Sub.parts(s: string): (string, string)
 	local tool, rest = string.match(s, "^(%S+)%s*(.*)$")
 	if not tool then
-		return s
+		return s, ""
 	end
-	if WHOLE[string.lower(tool)] then
-		return WHOLE[string.lower(tool)]
+	tool = string.match(tool, "^mcp__.-__(.+)$") or tool
+	local key = string.lower(tool)
+	if WHOLE[key] then
+		return WHOLE[key], ""
 	end
 	rest = string.gsub(string.gsub(rest, "https?://", ""), "^www%.", "")
-	local verb = VERB[string.lower(tool)]
-	if verb then
-		return if rest == "" then verb else verb .. " " .. rest
+	-- Codex runs every command as `/bin/zsh -lc 'cat x'`: show `cat x`.
+	rest = string.match(rest, "^%S*sh %-l?c '(.*)'$") or string.match(rest, '^%S*sh %-l?c "(.*)"$') or rest
+	if string.lower(rest) == key then
+		rest = ""
 	end
-	return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2)
+	return VERB[key] or string.upper(string.sub(tool, 1, 1)) .. string.sub(tool, 2), rest
+end
+
+-- A step as one line: "Ran ls", "Opened x.com".
+function Sub.step(s: string): string
+	local verb, rest = Sub.parts(s)
+	return if rest == "" then verb else verb .. " " .. rest
 end
 
 local RING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" '
@@ -326,11 +337,12 @@ function Sub.native(id: number): any
 		local m = msg() :: any
 		local calls = {}
 		for _, call in if m then m.calls or {} else {} do
+			local verb, rest = Sub.parts(call.tool .. " " .. call.text)
 			table.insert(calls, ui.row {
 				gap = 10,
 				min_w = 0,
-				ui.text { call.tool, shrink = 0, w = 84, truncate = true, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
-				ui.text { call.text, truncate = true, min_w = 0, font = T.font.mono, text_size = T.type.mono.size, color = C.text_muted },
+				ui.text { verb, shrink = 0, w = 84, truncate = true, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
+				ui.text { rest, truncate = true, min_w = 0, font = T.font.mono, text_size = T.type.mono.size, color = C.text_muted },
 			})
 		end
 		return ui.column {

@@ -78,6 +78,8 @@ pub enum Ev {
     ClosePeek,
     /// The page uses the camera or microphone.
     Capturing(TabId, bool),
+    /// A page took the keyboard (a click in it): a split pane becomes the active tab.
+    Focused(TabId),
     /// A screenshot (JPEG) of the tab, taken as it was hidden.
     Shot(TabId, Vec<u8>),
     /// Whether a tab about to sleep plays audio (it then stays awake).
@@ -144,6 +146,9 @@ pub fn focus_ui_for(command: &str) {
     }
     with(|t| t.focus_ui());
 }
+
+/// A tab is dragged over the page (Tabs::split_preview).
+static SPLIT_PREVIEW: AtomicBool = AtomicBool::new(false);
 
 /// The tab model is borrowed (a nested run loop under a CEF call).
 pub fn busy() -> bool {
@@ -343,6 +348,11 @@ impl Tabs {
             Ev::Peek(url) => self.open_peek(&url),
             Ev::ClosePeek => self.close_peek(),
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
+            Ev::Focused(id) => {
+                if self.active != Some(id) && self.peek.is_none() && self.active.is_some_and(|a| self.model.split.contains(&a)) && self.model.split.contains(&id) {
+                    self.select(id);
+                }
+            }
             Ev::Shot(id, jpeg) => {
                 let picture = decode_shot(&jpeg).map(Arc::new);
                 self.update(id, |t| {
@@ -628,6 +638,10 @@ impl Tabs {
     /// side by side; the peek over it (hiding the page); nothing while the
     /// switcher is up.
     pub fn layout(&self) {
+        // A tab dragged over the page: the pages keep their frames until the preview ends (split_preview).
+        if SPLIT_PREVIEW.load(Ordering::Relaxed) {
+            return;
+        }
         let bounds = self.container.bounds();
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
@@ -652,6 +666,29 @@ impl Tabs {
             let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
             show(live, frame, !covered, !covered, false);
         }
+    }
+
+    /// A tab dragged over the page (`on`): the card eases a landing pane in beside the page, its container resizing
+    /// each frame. The pages keep their size meanwhile (a page resized every frame lays itself out again each time:
+    /// it flickers and shakes) and slide with the container; once the card has eased back, one resize.
+    pub fn split_preview(&mut self, on: bool) {
+        SPLIT_PREVIEW.store(on, Ordering::Relaxed);
+        if on {
+            self.container.setAutoresizesSubviews(false);
+            return;
+        }
+        crate::engine::run_after(Duration::from_millis(300), || {
+            if !SPLIT_PREVIEW.load(Ordering::Relaxed) {
+                with(|t| t.end_split_preview());
+            }
+        });
+    }
+
+    /// The pages follow the container again, laid out for it now.
+    pub fn end_split_preview(&mut self) {
+        SPLIT_PREVIEW.store(false, Ordering::Relaxed);
+        self.container.setAutoresizesSubviews(true);
+        self.layout();
     }
 
     /// Put a tab to sleep, unless it is shown, uses the camera or microphone,
@@ -1130,7 +1167,11 @@ fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool, pane: bool) {
     live.view.setAutoresizingMask(if pane { FULL_SIZE | flexible } else { FULL_SIZE });
     // A hidden view stops its page drawing (Chromium follows the view), so a page that must draw is moved
     // out of the window instead: not seen, no clicks, still rendering.
-    let mut frame = frame;
+    // Whole points: a fractional frame blurs the page and moves it by a pixel back and forth as the layout eases.
+    let mut frame = NSRect::new(
+        NSPoint::new(frame.origin.x.round(), frame.origin.y.round()),
+        NSSize::new(frame.size.width.round(), frame.size.height.round()),
+    );
     if drawing && !shown {
         frame.origin.x = -(frame.size.width + OUT_OF_SIGHT);
     }
@@ -1205,6 +1246,9 @@ wrap_client! {
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(KiteKeyboard::new(self.tab))
         }
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(KiteFocus::new(self.tab))
+        }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(crate::pages::request_handler(self.tab))
         }
@@ -1259,6 +1303,18 @@ wrap_display_handler! {
 
         fn on_media_access_change(&self, _browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
             send(Ev::Capturing(self.tab, has_video_access == 1 || has_audio_access == 1));
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct KiteFocus {
+        tab: TabId,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            send(Ev::Focused(self.tab));
         }
     }
 }

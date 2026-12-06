@@ -21,17 +21,22 @@ function B.pressable(props: { [string]: any }): any
 		end
 	end
 	node.ref = ref
-	-- The squish wraps the caller's own on_press / on_release. Without a squish they stay the caller's alone: a
-	-- node with on_press and on_release keeps the pointer from its press, so it could not be dragged (on_drag).
-	if scale < 1 then
+	-- The squish wraps the caller's own on_press / on_release. A node with on_press and on_release keeps the pointer
+	-- from its press: a window_drag strip (title bars) can't take the click for a window move. A draggable node
+	-- (on_drag) without a squish leaves them the caller's alone, or it could not be dragged.
+	if scale < 1 or not props.on_drag then
 		node.on_press = function(...)
-			anime.animate(ref, { scale = scale, duration = T.motion.press, ease = T.motion.ease.out })
+			if scale < 1 then
+				anime.animate(ref, { scale = scale, duration = T.motion.press, ease = T.motion.ease.out })
+			end
 			if props.on_press then
 				props.on_press(...)
 			end
 		end
 		node.on_release = function(...)
-			anime.animate(ref, { scale = 1, ease = T.spring() })
+			if scale < 1 then
+				anime.animate(ref, { scale = 1, ease = T.spring() })
+			end
 			if props.on_release then
 				props.on_release(...)
 			end

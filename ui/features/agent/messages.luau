@@ -248,7 +248,7 @@ local function toolRow(id: number): any
 			ui.text {
 				function()
 					local m = msg()
-					return if m then m.tool or "tool" else ""
+					return if m then (Subagents.parts((m.tool or "tool") .. " " .. m.text)) else ""
 				end,
 				color = C.text_secondary,
 				weight = T.type.label.weight,
@@ -258,7 +258,7 @@ local function toolRow(id: number): any
 			ui.text {
 				function()
 					local m = msg()
-					return if m then m.text else ""
+					return if m then select(2, Subagents.parts((m.tool or "tool") .. " " .. m.text)) else ""
 				end,
 				grow = 1,
 				truncate = true,

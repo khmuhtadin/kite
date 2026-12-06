@@ -310,7 +310,15 @@ fn mouse(path: &[(f64, f64)]) {
             );
             let Some(event) = event else { return };
             match kind {
-                NSEventType::LeftMouseDown => view.mouseDown(&event),
+                // As NSWindow's sendEvent: does, the view pressed takes the keyboard first (a page then has focus).
+                NSEventType::LeftMouseDown => {
+                    if view.acceptsFirstResponder() {
+                        if let Some(window) = view.window() {
+                            window.makeFirstResponder(Some(&view));
+                        }
+                    }
+                    view.mouseDown(&event)
+                }
                 NSEventType::LeftMouseUp => view.mouseUp(&event),
                 _ => view.mouseDragged(&event),
             }

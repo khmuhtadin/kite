@@ -27,6 +27,7 @@ pub const ACTIONS: &[&str] = &[
     "unsplit_tab",
     "move_split",
     "split_beside",
+    "split_preview",
     "split_new_tab",
     "set_divider",
     "open_peek",
@@ -171,7 +172,10 @@ pub fn invoke(name: &str, a: &Json) {
                 }
             }
             // A tab dropped on the page: beside it, on the side it was dropped.
+            "split_preview" => t.split_preview(a.as_bool().unwrap_or(false)),
             "split_beside" => {
+                // The pages follow the container again before the split lays them out.
+                t.end_split_preview();
                 if let (Some(active), Some(tab)) = (t.active_id(), id(&a["tab"])) {
                     if t.model.split_beside(active, tab, a["side"].as_str() == Some("left")) {
                         let panes = t.model.split.clone();

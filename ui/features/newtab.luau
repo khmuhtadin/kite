@@ -323,6 +323,19 @@ Tabtools.focusNewTab = Newtab.focus
 
 function Newtab.view(): any
 	local width = ui.use_state(0)
+	-- A new tab made active (the sidebar's New Tab, ⌘T, a click on its row) takes the keyboard into its field: the
+	-- view stays mounted from one new tab to the next, so on_mount alone doesn't run again.
+	local activeId = ui.computed(function(): number
+		local t = H.active()
+		return if t and t.url == Newtab.URL then t.id else 0
+	end)
+	ui.effect(function()
+		if activeId:get() ~= 0 then
+			-- One field for every new tab: another one starts empty.
+			Newtab.text:set("")
+			Newtab.focus()
+		end
+	end)
 	-- In a split, the active pane's box; else the whole page.
 	local function box(): (number, number)
 		local split = H.split:get()

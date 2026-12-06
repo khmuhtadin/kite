@@ -228,7 +228,8 @@ local function live(c: any): boolean
 	return c.status == "working" or c.status == "waiting"
 end
 
--- One subagent under the step that started it: its logo, title, and the step it is on (or how it ended).
+-- One subagent under the step that started it: its logo, title and a chevron (a click opens its chat), the step it is
+-- on (or how it ended) under them, and on the right how it is doing and how long it ran (live while it runs).
 local function child(c: any, depth: number): any
 	return B.pressable {
 		press_scale = 1,
@@ -240,7 +241,7 @@ local function child(c: any, depth: number): any
 		rounded = T.radius.sm,
 		hover = { bg = C.raised },
 		role = "button",
-		label = c.title,
+		label = "Open " .. c.title .. " (" .. (if c.status == "waiting" then "needs you" elseif c.status == "error" then "failed" else c.status) .. ")",
 		on_click = function()
 			H.act("open_chat", c.id)
 		end,
@@ -264,65 +265,103 @@ local function child(c: any, depth: number): any
 				color = if c.status == "error" then C.danger_text elseif c.status == "waiting" then C.waiting else C.text_muted,
 				ui.div { shrink = 0, Icons.icon("return_arrow", 11) },
 				ui.text {
-					if c.status == "waiting" then "Waiting for your approval"
-						elseif c.status == "working" then (if c.step then Sub.step(c.step) else "Starting")
-						else c.summary or (if c.step then Sub.step(c.step) else "Done"),
+					function()
+						local cur = Sub.current(c)
+						return if cur.status == "waiting" then "Waiting for your approval"
+							elseif cur.status == "working" then (if cur.step then Sub.step(cur.step) else "Starting")
+							elseif cur.status == "cancelled" then "Cancelled"
+							else cur.summary or (if cur.step then Sub.step(cur.step) else "Done")
+					end,
 					truncate = true,
 					min_w = 0,
 					text_size = T.type.small.size,
 				},
 			},
 		},
+		ui.row {
+			h = 18,
+			shrink = 0,
+			gap = 6,
+			items = "center",
+			Sub.mark(c.status),
+			ui.text {
+				function()
+					return Sub.ran(Sub.current(c))
+				end,
+				w = 44,
+				align = "right",
+				tabular = true,
+				text_size = T.type.small.size,
+				color = C.text_faint,
+			},
+		},
 	}
 end
 
--- The step that started subagents: "Running 3 subagents  0 of 3 done", open: each one's line.
+-- The step that started subagents: "Running 3 subagents  0 of 3 done" and their run time; open, each one's line.
+-- The strip over the composer jumps here (Sub.jump): it opens and scrolls into view.
 local function subagents(): any
 	local open = ui.use_state(true)
-	return ui.switch(Sub.signature, {}, function()
-		local items = Sub.flat()
-		local done, running = 0, false
-		for _, it in items do
-			if it.c.status == "done" then
-				done += 1
-			end
-			running = running or live(it.c)
+	local ref = ui.ref()
+	Sub.anchor = ref
+	Sub.tick()
+	local seen = Sub.jump:peek()
+	ui.effect(function()
+		local j = Sub.jump:get()
+		if j ~= seen then
+			seen = j
+			open:set(true)
 		end
-		local rows = {}
-		for _, it in items do
-			table.insert(rows, child(it.c, it.depth))
-		end
-		return ui.column {
-			B.pressable {
-				press_scale = 1,
-				h = 28,
-				px = 6,
-				mx = -6,
-				gap = 9,
-				rounded = T.radius.sm,
-				color = C.text_secondary,
-				hover = { bg = C.raised, color = C.text },
-				role = "button",
-				label = "Subagents",
-				on_click = function()
-					open:set(not open:peek())
-				end,
-				ui.div { shrink = 0, color = C.accent_text, Icons.icon("branch", 14) },
-				ui.text {
-					(if running then "Running " else "Ran ") .. #items .. (if #items == 1 then " subagent" else " subagents"),
-					shrink = 0,
-					text_size = T.type.label.size,
-					weight = 500,
-				},
-				ui.text { done .. " of " .. #items .. " done", shrink = 0, tabular = true, color = C.text_faint, text_size = T.type.small.size },
-				chevron(open),
-				ui.div { grow = 1 },
-			},
-			ui.show(open, function()
-				return reveal(ui.column { ml = 4, pl = 9, gap = 1, border_sides = { 0, 0, 0, 1 }, border_color = C.line_subtle, table.unpack(rows) })
-			end),
-		}
 	end)
+	return ui.column {
+		ref = ref,
+		ui.switch(Sub.signature, {}, function()
+			local items = Sub.flat()
+			local done, running = 0, false
+			for _, it in items do
+				if it.c.status == "done" then
+					done += 1
+				end
+				running = running or live(it.c)
+			end
+			local rows = {}
+			for _, it in items do
+				table.insert(rows, child(it.c, it.depth))
+			end
+			return ui.column {
+				B.pressable {
+					press_scale = 1,
+					h = 28,
+					px = 6,
+					mx = -6,
+					gap = 9,
+					rounded = T.radius.sm,
+					color = C.text_secondary,
+					hover = { bg = C.raised, color = C.text },
+					role = "button",
+					label = "Subagents",
+					expanded = open,
+					on_click = function()
+						open:set(not open:peek())
+					end,
+					ui.div { shrink = 0, color = C.accent_text, Icons.icon("branch", 14) },
+					ui.text {
+						(if running then "Running " else "Ran ") .. #items .. (if #items == 1 then " subagent" else " subagents"),
+						shrink = 0,
+						text_size = T.type.label.size,
+						weight = 500,
+					},
+					ui.text { done .. " of " .. #items .. " done", shrink = 0, tabular = true, color = C.text_faint, text_size = T.type.small.size },
+					chevron(open),
+					ui.div { grow = 1 },
+					ui.text { Sub.total, shrink = 0, tabular = true, color = C.text_muted, text_size = T.type.small.size },
+				},
+				ui.show(open, function()
+					return reveal(ui.column { ml = 4, pl = 9, gap = 1, border_sides = { 0, 0, 0, 1 }, border_color = C.line_subtle, table.unpack(rows) })
+				end),
+			}
+		end),
+	}
 end
 
 -- The last step that started subagents (the one their lines go under).
@@ -354,9 +393,35 @@ local function line(m: any): any
 	return step(m)
 end
 
+-- Whether the run starting at `first` holds the last subagents step.
+local function holdsStart(first: number): boolean
+	local id = lastStart()
+	for _, m in members(first) do
+		if m.id == id then
+			return true
+		end
+	end
+	return false
+end
+
 local function run(first: number): any
 	local _, last = members(first)
-	local open = ui.use_state(last)
+	-- Open: the chat's last run, or the one with the subagents step while one of them runs.
+	local working = false
+	for _, it in Sub.flat() do
+		working = working or live(it.c)
+	end
+	local open = ui.use_state(last or (working and holdsStart(first)))
+	local seen = Sub.jump:peek()
+	ui.effect(function()
+		local j = Sub.jump:get()
+		if j ~= seen then
+			seen = j
+			if holdsStart(first) then
+				open:set(true)
+			end
+		end
+	end)
 	-- Live: the chat's last run while its agent works or waits.
 	local function active(): boolean
 		local chat = H.chat:get() :: any

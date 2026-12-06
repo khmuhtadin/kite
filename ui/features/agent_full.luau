@@ -1,10 +1,11 @@
 --!strict
 -- The full-screen chat (⌘⇧F, `agent_fullscreen`): the content area becomes the conversation. Left, the projects and
 -- chats; in the middle the transcript and composer at a reading width under a "project › chat" bar; right, the page
--- the agent uses (the window's one web view, placed here) with a tab per agent tab of the chat and its subagents and
--- a Subagents tab listing them live. The right pane resizes from its left edge and folds away. Esc goes back.
+-- the agent uses (the window's one web view, placed here) with a tab per agent tab of the chat and its subagents
+-- (each closes with its ×) and a Live tab showing them all live. The right pane resizes from its left edge and folds away. Esc goes back.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
+local Tip = require("../kit/tooltip")
 local Icons = require("../kit/icons")
 local Orb = require("../kit/orb")
 local Resize = require("../kit/resize")
@@ -35,7 +36,7 @@ Full.on = ui.computed(function(): boolean
 end)
 Full.paneWidth = ui.persist("full_pane_width", 520)
 Full.paneOpen = ui.persist("full_pane_open", true)
--- What the right pane shows: "live" (the subagents and a live picture of each agent tab) or "page" (the web view).
+-- What the right pane shows: "live" (a live picture of each agent tab) or "page" (the web view).
 Full.paneMode = ui.state("full_pane_mode", "live")
 
 function Full.commands()
@@ -389,13 +390,33 @@ local paneTabs = ui.computed(function(): { number }
 	return list
 end)
 
-local function paneTab(props: { label: string, lit: () -> boolean, on_click: () -> (), [number]: any }): any
+-- Closes agent tab `id` (the agent's next call on it hears the tab is closed). The page shown goes to another agent
+-- tab, or to the Live view after the last one.
+local function closePaneTab(id: number)
+	local t = H.tab(id)
+	local shown = Full.paneMode:peek() == "page" and t ~= nil and t.active
+	H.act("close_tab", id)
+	local rest = {}
+	for _, other in paneTabs:peek() do
+		if other ~= id then
+			table.insert(rest, other)
+		end
+	end
+	if #rest == 0 then
+		Full.paneMode:set("live")
+	elseif shown then
+		H.act("select_tab", rest[#rest])
+	end
+end
+
+local function paneTab(props: { label: string, lit: () -> boolean, on_click: () -> (), on_aux_click: (() -> ())?, pr: number?, shrink: number?, on_hover: ((boolean) -> ())?, [number]: any }): any
 	local node: { [any]: any } = {
 		press_scale = 1,
 		h = 28,
 		px = 10,
 		gap = 6,
 		max_w = 190,
+		min_w = 72,
 		shrink = 0,
 		rounded = T.radius.md,
 		role = "tab",
@@ -408,7 +429,11 @@ local function paneTab(props: { label: string, lit: () -> boolean, on_click: () 
 		end,
 		hover = { bg = C.raised },
 		on_click = props.on_click,
+		on_aux_click = props.on_aux_click,
 	}
+	node.pr = props.pr
+	node.shrink = props.shrink or 0
+	node.on_hover = props.on_hover
 	for _, child in ipairs(props) do
 		table.insert(node, child)
 	end
@@ -453,21 +478,52 @@ local function tabStrip(): any
 		ui.div { w = 1, h = 16, mx = 4, shrink = 0, bg = C.line_subtle },
 		ui.each(paneTabs, function(id: number)
 			local t = H.tab(id)
+			local hovered = ui.use_state(false)
+			local function lit(): boolean
+				local t = H.tab(id)
+				return Full.paneMode:get() == "page" and t ~= nil and t.active
+			end
 			return paneTab {
 				label = "Show " .. (if t then t.title else "tab"),
-				lit = function()
-					local t = H.tab(id)
-					return Full.paneMode:get() == "page" and t ~= nil and t.active
-				end,
+				lit = lit,
 				on_click = function()
 					H.act("select_tab", id)
 					Full.paneMode:set("page")
+				end,
+				on_aux_click = function()
+					closePaneTab(id)
+				end,
+				pr = 4,
+				shrink = 1,
+				on_hover = function(inside: boolean)
+					hovered:set(inside)
 				end,
 				ui.div { shrink = 0, Icons.icon("globe", 12) },
 				ui.text { function()
 					local t = H.tab(id)
 					return if t then t.title else ""
-				end, truncate = true, min_w = 0, text_size = T.type.small.size },
+				end, shrink = 1, truncate = true, min_w = 0, text_size = T.type.small.size },
+				ui.div {
+					shrink = 0,
+					opacity = ui.tween(ui.computed(function()
+						return hovered:get() or lit()
+					end), { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+					B.pressable(Tip.add({
+						press_scale = 1,
+						w = 18,
+						h = 18,
+						justify = "center",
+						rounded = T.radius.sm,
+						color = C.text_muted,
+						hover = { bg = C.raised, color = C.text },
+						role = "button",
+						label = "Close tab",
+						on_click = function()
+							closePaneTab(id)
+						end,
+						Icons.icon("close", 10),
+					}, "Close Tab")),
+				},
 			}
 		end, {
 			key = function(id: number)
@@ -476,6 +532,7 @@ local function tabStrip(): any
 			direction = "row",
 			gap = 2,
 			min_w = 0,
+			shrink = 1,
 		}),
 	}
 end
@@ -577,18 +634,13 @@ local function preview(id: number): any
 	}
 end
 
--- The pane's Live view: the subagents (their group) and each agent tab, live.
+-- The pane's Live view: each agent tab, live (the subagents' list is the conversation's, under their step).
 local function live(): any
 	return ui.scroll {
 		grow = 1,
 		ui.column {
 			p = 6,
 			gap = 10,
-			ui.switch(Subagents.signature, { [""] = function()
-				return ui.div {}
-			end }, function()
-				return Subagents.group(false)
-			end),
 			ui.each(paneTabs, preview, {
 				key = function(id: number)
 					return id
@@ -597,7 +649,7 @@ local function live(): any
 				enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 			}),
 			ui.show(function()
-				return #paneTabs:get() == 0 and Subagents.signature() == ""
+				return #paneTabs:get() == 0
 			end, function()
 				return ui.column {
 					items = "center",

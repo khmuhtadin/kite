@@ -1,14 +1,11 @@
 --!strict
--- Subagents as the conversation shows them: the group of what the open chat's agent started (their avatars, counts
--- and run time over a card with a row each: logo and status, title, the step it is on, a live timer; its tabs in the
--- full-screen pane), the block a finished subagent leaves in its parent chat (its result, folded to a few lines), and
--- Claude Code's own subagent tool call with the calls it made inside.
+-- Subagents' data and blocks: the open chat's subagents (flat, with their status marks, timers and counts, which the
+-- run's subagents step shows: agent/run), the block a finished subagent leaves in its parent chat (its result, folded
+-- to a few lines), and Claude Code's own subagent tool call with the calls it made inside.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Orb = require("../kit/orb")
-local Logos = require("../kit/logos")
-local Tip = require("../kit/tooltip")
 local elapsed = require("../kit/elapsed")
 local H = require("../host")
 local Names = require("./agent/names")
@@ -17,8 +14,6 @@ type Message = contract.Message
 
 local C, M = T.color, T.motion
 local Sub = {}
-
-local WORD: { [string]: string } = { working = "Working", done = "Done", error = "Failed", cancelled = "Cancelled", waiting = "Needs you" }
 
 local function agentName(id: string): string
 	local a = H.agent(id)
@@ -39,59 +34,32 @@ function Sub.flat(): { { c: any, depth: number } }
 	return out
 end
 
--- A small chip for an agent tab: its title; lit when it is the active tab.
-function Sub.tabChip(id: number, onPick: (() -> ())?): any
-	return B.pressable {
-		press_scale = 1,
-		h = 24,
-		px = 8,
-		gap = 6,
-		max_w = 200,
-		rounded = T.radius.pill,
-		bg = function()
-			local t = H.tab(id)
-			return if t and t.active then C.selected else C.inset
-		end,
-		border = 1,
-		border_color = C.line_subtle,
-		color = C.text_secondary,
-		hover = { bg = C.raised },
-		role = "button",
-		label = function()
-			local t = H.tab(id)
-			return "Show " .. (if t then t.title else "tab")
-		end,
-		on_click = function()
-			H.act("select_tab", id)
-			if onPick then
-				onPick()
-			end
-		end,
-		Icons.icon("globe", 11),
-		ui.text {
-			function()
-				local t = H.tab(id)
-				return if t then t.title else "Tab " .. id
-			end,
-			truncate = true,
-			min_w = 0,
-			text_size = 11.5,
-		},
-	}
-end
+-- The clock the timers read (the text updates, nothing rebuilds), ticked by Sub.tick.
+Sub.clock = ui.state("subagents_clock", 0)
 
--- The clock the timers read, ticked every second by the group while one runs (the text updates, nothing rebuilds).
-local clock = ui.state("subagents_clock", 0)
-
--- Which chats have their subagents folded away (chat id → true). UI state only.
-Sub.collapsed = ui.state("subagents_collapsed", {} :: { [string]: boolean })
+-- The strip over the composer bumps `jump` to bring the run's subagents step into view; `anchor` is that step's ref.
+Sub.jump = ui.state("subagents_jump", 0)
+Sub.anchor = nil :: any
 
 local function live(st: string): boolean
 	return st == "working" or st == "waiting"
 end
 
+-- Ticks the clock every second while one runs; call it in the view that shows the timers.
+function Sub.tick()
+	Sub.clock:set(ui.now())
+	ui.every(1000, function()
+		for _, it in Sub.flat() do
+			if live(it.c.status) then
+				Sub.clock:set(ui.now())
+				return
+			end
+		end
+	end)
+end
+
 -- The subagent `c` as it is now (step, status and times change without a rebuild).
-local function current(c: any): any
+function Sub.current(c: any): any
 	for _, it in Sub.flat() do
 		if it.c.id == c.id then
 			return it.c
@@ -101,11 +69,11 @@ local function current(c: any): any
 end
 
 -- How long `c` ran: live while it runs, frozen once it ended.
-local function ran(c: any): string
+function Sub.ran(c: any): string
 	if not c.started_at then
 		return ""
 	end
-	local stop = if live(c.status) then math.max(clock:get(), c.started_at) else c.ended_at or c.started_at
+	local stop = if live(c.status) then math.max(Sub.clock:get(), c.started_at) else c.ended_at or c.started_at
 	return elapsed(stop - c.started_at)
 end
 
@@ -157,138 +125,28 @@ local function dot(size: number, color: any): any
 	return ui.div { w = size, h = size, shrink = 0, rounded = T.radius.pill, bg = color }
 end
 
-local function statusColor(st: string): any
-	return if st == "done" then C.done_text elseif st == "waiting" then C.waiting elseif st == "error" then C.error else C.text_faint
-end
-
--- The agent's logo on a round chip, how the subagent is doing on its corner: a spinning ring while it works, a dot
--- (green done, gold waiting, red failed) otherwise. `edge` is the ground it sits on (the badge's cut-out).
-local function avatar(c: any, size: number, edge: any): any
-	local b = math.floor(size * 0.42)
-	return ui.div {
-		w = size,
-		h = size,
-		shrink = 0,
-		relative = true,
-		ui.div {
-			w = size,
-			h = size,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = C.selected,
-			border = 2,
-			border_color = edge,
-			Logos.mark(c.agent, math.floor(size * 0.5)),
-		},
-		ui.div {
-			absolute = true,
-			right = -2,
-			bottom = -2,
-			w = b,
-			h = b,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = edge,
-			if c.status == "working" then ring(b - 3, C.text_muted) else dot(b - 5, statusColor(c.status)),
-		},
-	}
-end
-
--- The status on a row's right: "✓ Done", "◌ Working", "● Needs you", "Failed", "Cancelled".
-local function status(st: string): any
-	local icon = if st == "done" then Icons.icon("check", 12)
-		elseif st == "working" then ring(12, C.text_muted)
-		elseif st == "waiting" then dot(7, C.waiting)
-		else nil
-	local word = WORD[st] or st
-	return ui.row {
-		w = 78,
-		min_w = 14,
-		overflow = "hidden",
-		justify = "end",
-		gap = 5,
-		items = "center",
-		color = if st == "done" then C.done_text elseif st == "waiting" then C.waiting elseif st == "error" then C.danger_text else C.text_muted,
-		icon,
-		ui.text { word, truncate = true, min_w = 0, text_size = T.type.small.size },
-	}
-end
-
--- One subagent: its avatar, title, the step it is on (or the first line of its result), its status, how long it ran
--- (live while it runs) and with `tabs` its tab chips. Its model is in the tooltip. A click opens its chat.
-function Sub.row(c: any, depth: number, tabs: boolean?, onPick: (() -> ())?): any
-	local chips = {}
-	for _, id in if tabs then c.tabs or {} else {} do
-		table.insert(chips, Sub.tabChip(id, onPick))
+-- How a subagent is doing, as a small mark: a spinning ring while it works, a check once done, a gold dot while it
+-- waits for you, a red one when it failed or was cancelled.
+function Sub.mark(st: string): any
+	if st == "working" then
+		return ring(12, C.text_muted)
+	elseif st == "done" then
+		return ui.div { shrink = 0, color = C.done_text, Icons.icon("check", 12) }
 	end
-	local main = B.pressable(Tip.add({
-		press_scale = 1,
-		w_full = true,
-		pl = 8 + depth * 20,
-		pr = 8,
-		py = 8,
-		gap = 10,
-		items = "center",
-		rounded = T.radius.md,
-		hover = { bg = C.raised },
-		role = "button",
-		on_click = function()
-			H.act("open_chat", c.id)
-		end,
-		avatar(c, 32, C.card),
-		ui.column {
-			grow = 1,
-			basis = 0,
-			min_w = 72,
-			gap = 2,
-			ui.text { c.title, truncate = true, text_size = T.type.label.size, weight = 500, color = C.text },
-			ui.text {
-				function()
-					local cur = current(c)
-					return if cur.status == "working" then (if cur.step then Sub.step(cur.step) else "Starting…")
-						elseif cur.status == "waiting" then "Waiting for your approval"
-						elseif cur.status == "cancelled" then "Cancelled"
-						else cur.summary or (if cur.step then Sub.step(cur.step) else "")
-				end,
-				truncate = true,
-				min_w = 0,
-				text_size = T.type.small.size,
-				color = C.text_muted,
-			},
-		},
-		status(c.status),
-		ui.row {
-			shrink = 0,
-			min_w = 40,
-			justify = "end",
-			ui.text {
-				function()
-					return ran(current(c))
-				end,
-				tabular = true,
-				text_size = T.type.small.size,
-				color = C.text_muted,
-			},
-		},
-		ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_right", 13) },
-	}, c.title .. (if c.model then "  ·  " .. c.model else "  ·  " .. agentName(c.agent))))
-	if #chips == 0 then
-		return main
-	end
-	return ui.column { main, ui.row { pl = 52 + depth * 20, pr = 8, pb = 6, gap = 4, flex_wrap = "wrap", table.unpack(chips) } }
+	return ui.div { w = 12, h = 12, shrink = 0, items = "center", justify = "center", dot(7, if st == "waiting" then C.waiting else C.error) }
 end
 
--- "2 working · 1 needs you · 1 done · 1 failed" over the open chat's subagents.
-function Sub.summary(): string
+-- "2 working · 1 needs you · 1 done · 1 failed" over the open chat's subagents; `brief`: only those still running
+-- while any runs ("2 working · 1 needs you").
+function Sub.summary(brief: boolean?): string
 	local n = { working = 0, waiting = 0, done = 0, error = 0, cancelled = 0 }
 	for _, item in Sub.flat() do
 		local st = item.c.status
 		n[st] = (n[st] or 0) + 1
 	end
 	local parts = {}
-	for _, k in { "working", "waiting", "done", "error", "cancelled" } do
+	local keys = if brief and n.working + n.waiting > 0 then { "working", "waiting" } else { "working", "waiting", "done", "error", "cancelled" }
+	for _, k in keys do
 		if n[k] > 0 then
 			table.insert(parts, n[k] .. " " .. (if k == "waiting" then "needs you" elseif k == "error" then "failed" else k))
 		end
@@ -297,7 +155,7 @@ function Sub.summary(): string
 end
 
 -- How long the whole group ran: from the first start to the last end (now while one runs).
-local function total(): string
+function Sub.total(): string
 	local from, to, any = math.huge, 0, false
 	for _, item in Sub.flat() do
 		local c = item.c
@@ -314,7 +172,7 @@ local function total(): string
 		return ""
 	end
 	if any then
-		to = math.max(to, clock:get())
+		to = math.max(to, Sub.clock:get())
 	end
 	return elapsed(math.max(0, to - from))
 end
@@ -331,113 +189,6 @@ local function chevron(open: any, closed: number?, opened: number?): any
 	return ui.div { ref = ref, shrink = 0, color = C.text_faint, Icons.icon("chevron_right", 13) }
 end
 
-local AVATARS = 4
-
--- The open chat's subagents as one group, the same in the conversation and the full-screen pane: a header (their
--- avatars stacked, "3 subagents", "2 working · 1 done", the group's run time, a chevron that folds it) over a card
--- of their rows. With `tabs` the rows show their tab chips; `onPick` runs after one selects its tab.
-function Sub.group(tabs: boolean?, onPick: (() -> ())?): any
-	local chat = H.chat:peek() :: any
-	local key = tostring(if chat then chat.id else 0)
-	local items = Sub.flat()
-	local open = ui.computed(function()
-		return not Sub.collapsed:get()[key]
-	end)
-	clock:set(ui.now())
-	ui.every(1000, function()
-		for _, it in Sub.flat() do
-			if live(it.c.status) then
-				clock:set(ui.now())
-				return
-			end
-		end
-	end)
-
-	local stack = {}
-	for i, item in items do
-		if i > AVATARS then
-			break
-		end
-		table.insert(stack, ui.div { ml = if i > 1 then -11 else 0, avatar(item.c, 28, C.window) })
-	end
-	if #items > AVATARS then
-		table.insert(stack, ui.div {
-			ml = -11,
-			w = 28,
-			h = 28,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = C.selected,
-			border = 2,
-			border_color = C.window,
-			ui.text { "+" .. (#items - AVATARS), text_size = 11, weight = 600, tabular = true, color = C.text_secondary },
-		})
-	end
-
-	local rows = {}
-	for _, item in items do
-		table.insert(rows, Sub.row(item.c, item.depth, tabs, onPick))
-	end
-
-	return ui.column {
-		gap = 6,
-		B.pressable {
-			press_scale = 1,
-			pl = 6,
-			pr = 12,
-			py = 6,
-			gap = 12,
-			rounded = T.radius.md,
-			hover = { bg = C.raised },
-			role = "button",
-			label = function()
-				return if open:get() then "Hide subagents" else "Show subagents"
-			end,
-			on_click = function()
-				local m = table.clone(Sub.collapsed:peek())
-				m[key] = not m[key] or nil
-				Sub.collapsed:set(m)
-			end,
-			ui.row { shrink = 0, items = "center", table.unpack(stack) },
-			ui.column {
-				grow = 1,
-				basis = 0,
-				min_w = 0,
-				gap = 1,
-				ui.text {
-					if #items == 1 then "1 subagent" else #items .. " subagents",
-					truncate = true,
-					text_size = T.type.label.size,
-					weight = 600,
-					color = C.text,
-				},
-				ui.text { Sub.summary, truncate = true, text_size = T.type.small.size, color = C.text_muted },
-			},
-			ui.text { total, shrink = 0, tabular = true, text_size = T.type.small.size, color = C.text_muted },
-			chevron(open, 0, 90),
-		},
-		ui.show(open, function()
-			local ref = ui.ref()
-			return ui.column {
-				ref = ref,
-				p = 5,
-				gap = 2,
-				rounded = T.radius.card,
-				bg = C.card,
-				border = 1,
-				border_color = C.line_subtle,
-				on_mount = function()
-					if not M.reduced then
-						anime.animate(ref, { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter })
-					end
-				end,
-				table.unpack(rows),
-			}
-		end),
-	}
-end
-
 -- What the group shows (ids, statuses, tabs), so it rebuilds when one changes.
 function Sub.signature(): string
 	local out = ""
@@ -448,34 +199,6 @@ function Sub.signature(): string
 	return out
 end
 
--- The full-screen pane's Subagents tab: the group, or what shows before there is one. `onPick` runs after a tab
--- chip selects its tab.
-function Sub.list(onPick: (() -> ())?): any
-	return ui.switch(Sub.signature, {
-		[""] = function()
-			return ui.column {
-				grow = 1,
-				items = "center",
-				justify = "center",
-				gap = 8,
-				p = 24,
-				color = C.text_faint,
-				Icons.icon("branch", 20),
-				ui.text { "No subagents yet", weight = 500, color = C.text_secondary },
-				ui.text {
-					"Ask for several agents and each one shows here with its tabs.",
-					wrap = true,
-					align = "center",
-					max_w = 260,
-					color = C.text_muted,
-					text_size = T.type.small.size,
-				},
-			}
-		end,
-	}, function()
-		return ui.scroll { grow = 1, ui.column { p = 6, Sub.group(true, onPick) } }
-	end)
-end
 -- The shell both subagent blocks share: a header that folds the body open and shut.
 local function folding(head: { any }, body: () -> any, label: string): any
 	local open = ui.use_state(false)

@@ -1,11 +1,9 @@
 --!strict
--- Subagents at the top of a chat: the way up to the chat that started this one, or the group of the ones this chat's
--- agent started (the same as the full-screen pane's: features/subagents).
+-- A subagent's chat, at its top: the way up to the chat that started it.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local H = require("../../host")
-local Rows = require("../subagents")
 
 local C = T.color
 local Sub = {}
@@ -49,19 +47,14 @@ end
 function Sub.view(): any
 	return ui.switch(function()
 		local chat = H.chat:get() :: any
-		if chat and chat.parent then
-			return "parent:" .. chat.parent
-		elseif chat and chat.children and #chat.children > 0 then
-			return "tree:" .. Rows.signature()
-		end
-		return "none"
+		return if chat and chat.parent then "parent:" .. chat.parent else "none"
 	end, {
 		none = function()
 			return ui.div {}
 		end,
 	}, function()
 		local chat = H.chat:peek() :: any
-		return if chat.parent then parentBar(chat.parent) else ui.div { mx = 12, mb = 6, Rows.group() }
+		return parentBar(chat.parent)
 	end)
 end
 

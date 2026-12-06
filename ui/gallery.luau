@@ -22,7 +22,6 @@ local Sidebar = require("./features/sidebar")
 local Projects = require("./features/agent/projects")
 local Composer = require("./features/agent/composer")
 local Running = require("./features/agent/running")
-local SubagentGroup = require("./features/subagents")
 local MemoryPage = require("./features/settings_memory")
 local Timeline = require("./features/agent/timeline")
 
@@ -91,9 +90,10 @@ end
 for _, e in { "settings:computer", "approval:computer", "panel:computer", "activity:computer" } do
 	table.insert(ENTRIES, e)
 end
--- Full-screen chat and live subagents: the conversation full-screen with the page (and with its Subagents tab), and
--- the panel while three subagents research n8n (live list, a finished one's result, Claude Code's own subagent).
-for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live", "panel:subagents-collapsed" } do
+-- Full-screen chat and live subagents: the conversation full-screen with the page (and with its Live tab), and the
+-- panel while four subagents research n8n (their list under the step that started them, timers and status marks, a
+-- finished one's result, Claude Code's own subagent, the slim strip over the composer).
+for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live" } do
 	table.insert(ENTRIES, e)
 end
 local Full = require("./features/agent_full")
@@ -136,14 +136,13 @@ for _, e in { "import:browsers", "import:profiles", "import:review", "import:pro
 end
 local ImportWizard = require("./features/import_wizard")
 -- The agent at work (fx/working): the run line and its steps with subagents, the question card, the control pill
--- with the subagents strip open, the bar under the page it drives, the full-screen view, the project menu and the
--- sidebar's working pill.
+-- over the slim subagents strip, the bar under the page it drives, the full-screen view (its agent tabs closable),
+-- the project menu and the sidebar's working pill.
 for _, e in { "panel:working-run", "panel:question", "panel:control", "page:control-bar", "fullscreen:working",
 	"pop:project-menu", "sidebar:working-pill" } do
 	table.insert(ENTRIES, e)
 end
 local ProjectMenu = require("./features/agent/projectmenu")
-local Strip = require("./features/agent/strip")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
@@ -158,8 +157,6 @@ ui.effect(function()
 	local e = entry:get()
 	if string.sub(e, 1, 9) == "approval:" then
 		H.mock.scenario(e)
-	elseif e == "panel:subagents-collapsed" then
-		H.mock.scenario("subagents-live")
 	elseif string.sub(e, 1, 6) == "panel:" then
 		H.mock.scenario(string.sub(e, 7))
 	else
@@ -168,7 +165,6 @@ ui.effect(function()
 	Projects.page:set(if e == "panel:project" then 1 else 0)
 	Projects.creating:set(e == "panel:newproject")
 	Running.expanded:set(e == "panel:running")
-	SubagentGroup.collapsed:set(if e == "panel:subagents-collapsed" then { ["20"] = true } else {})
 	Timeline.expanded:set(e == "panel:timeline")
 	H.mock.activity(if e == "activity" or e == "activity:computer" then "live" elseif e == "activity:empty" then "empty" else "closed")
 	H.mock.computer(if e == "settings:computer" then "settings" elseif e == "panel:computer" or e == "activity:computer" then "active" else "off")
@@ -323,8 +319,7 @@ ui.effect(function()
 		H.mock.scenario("subagents-live")
 	end
 	H.fullscreen:set(if full then { 20 } else {})
-	Full.paneMode:set(if e == "fullscreen:subagents" or e == "fullscreen:working" then "live" else "page")
-	Strip.open:set(e == "panel:control")
+	Full.paneMode:set(if e == "fullscreen:subagents" then "live" else "page")
 	if e == "pop:project-menu" then
 		H.panel:set(true)
 	end

@@ -12,6 +12,7 @@ mod approval_edits;
 mod approvals;
 mod assistant;
 mod bin_ui;
+mod browser_prefs;
 mod boosts;
 mod browser_api;
 mod notify;
@@ -193,6 +194,7 @@ fn main() {
             sidebar::install(&host);
             extensions::install(&host);
             import_engine::install(&host);
+            browser_prefs::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);

@@ -316,7 +316,7 @@ local function appearanceKey(): string
 		kind = if ui.theme.kind() == "light" then "light" else "dark"
 	end
 	return string.format("%s|%s|%s|%s|%s|%s", kind, a.density, tostring(a.text_size), tostring(a.dither), tostring(a.grain),
-		tostring(ui.prefers.reduced_motion:get()))
+		tostring(ui.prefers.reduced_motion:get() or a.reduce_motion == true))
 end
 
 -- The window's root: the theme for zgx's own widgets, the type, the settings dialog and the toast stack. `build`

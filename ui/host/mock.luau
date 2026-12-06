@@ -570,6 +570,14 @@ return function(H: any): { [string]: any }
 			end
 		end)
 	end
+	-- Settings › General's browser prefs (`kite.browser`).
+	mock.set_browser_prefs = function(arg: { [string]: any })
+		H.browser:patch(arg)
+	end
+	mock.choose_download_folder = function()
+		H.browser:set_key("download_dir", "/Users/you/Desktop/Downloads")
+	end
+	mock.open_downloads_folder = function() end
 	local PRESETS = { "kite", "arc", "chrome", "safari" }
 	local function presetKeys(p: string): { [string]: string }
 		local keys = { new_tab = "cmd+t", close_tab = "cmd+w", focus_omnibox = "cmd+l", reload = "cmd+r", back = "cmd+[",

@@ -114,10 +114,12 @@ wrap_download_handler! {
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
             let (Some(item), Some(callback)) = (item, callback) else { return 0 };
-            let downloads = PathBuf::from(std::env::var("HOME").unwrap()).join("Downloads");
+            // Settings › General › Downloads: the folder, and whether macOS's save panel asks first.
+            let downloads = crate::browser_prefs::download_dir();
             let name = suggested_name.map(|n| n.to_string()).unwrap_or_default();
             let path = unique_path(&downloads, &name);
-            callback.cont(Some(&CefString::from(path.to_str().unwrap())), 0);
+            let ask = crate::browser_prefs::download_ask();
+            callback.cont(Some(&CefString::from(path.to_str().unwrap())), ask as i32);
             let download = Download {
                 id: item.id(),
                 name: path.file_name().unwrap().to_string_lossy().to_string(),
@@ -157,6 +159,12 @@ wrap_download_handler! {
                 if let Some(d) = l.borrow_mut().iter_mut().find(|d| d.id == id) {
                     if d.state == "progress" && state != "progress" {
                         finished = Some(d.name.clone());
+                    }
+                    // The save panel may have put it elsewhere, under another name.
+                    let full = CefString::from(&item.full_path()).to_string();
+                    if !full.is_empty() && full != d.path {
+                        d.name = std::path::Path::new(&full).file_name().unwrap_or_default().to_string_lossy().to_string();
+                        d.path = full;
                     }
                     d.received = item.received_bytes();
                     d.total = item.total_bytes();

@@ -1,100 +1,100 @@
 --!strict
--- Settings › Keyboard shortcuts: the preset and what it binds.
+-- Settings › Keyboard shortcuts, in Ask's layout: the keymap preset, then what it binds by area, then the keys Kite
+-- answers itself whatever the preset (read-only).
 local T = require("../kit/tokens")
-local Segmented = require("../kit/segmented")
 local H = require("../host")
 local K = require("./settings_kit")
 
-local C, M = T.color, T.motion
+local C = T.color
 local P = {}
 
-local NAMES: { [string]: string } = {
-	new_tab = "New tab",
-	close_tab = "Close tab",
-	focus_omnibox = "Open location",
-	reload = "Reload",
-	back = "Back",
-	forward = "Forward",
-	toggle_panel = "Agent panel",
-	new_chat = "New chat",
-	toggle_sidebar = "Sidebar",
+-- The preset's commands by area.
+local GROUPS = {
+	{ title = "Tabs", ids = { { "new_tab", "New tab" }, { "close_tab", "Close tab" }, { "toggle_sidebar", "Show or hide the sidebar" } } },
+	{ title = "Navigation", ids = { { "focus_omnibox", "Open location" }, { "reload", "Reload" }, { "back", "Back" }, { "forward", "Forward" } } },
+	{ title = "Agent", ids = { { "toggle_panel", "Agent panel" }, { "new_chat", "New chat" } } },
 }
-local ORDER = { "toggle_panel", "new_chat", "toggle_sidebar", "new_tab", "close_tab", "focus_omnibox", "reload", "back", "forward" }
 
--- "cmd+shift+e" → "⌘⇧E".
+-- Kite's own keys (tabs.rs `shortcut`, palette.luau), the same under every preset.
+local BUILT_IN = {
+	{ "Quick search", "cmd+k" },
+	{ "Reopen closed tab", "cmd+shift+t" },
+	{ "New private tab", "cmd+shift+n" },
+	{ "Bookmark this page", "cmd+d" },
+	{ "Split with a new tab", "cmd+\\" },
+	{ "Switch tabs", "ctrl+tab" },
+	{ "Switch spaces", "ctrl+1–9" },
+	{ "Zoom in / out / actual size", "cmd+= · cmd+- · cmd+0" },
+	{ "Zoom this site", "option+cmd+= · option+cmd+- · option+cmd+0" },
+}
+
+-- "cmd+shift+e" → "⌘⇧E"; "·" separates alternatives.
 local function keycap(keys: string): string
-	local out = ""
-	for part in string.gmatch(keys, "[^+]+") do
-		out ..= if part == "cmd" then "⌘" elseif part == "shift" then "⇧" elseif part == "option" or part == "alt" then "⌥"
-			elseif part == "ctrl" then "⌃" else string.upper(part)
+	local out = {}
+	for alt in string.gmatch(keys, "[^·]+") do
+		local s = ""
+		for part in string.gmatch((string.gsub(alt, "^%s*(.-)%s*$", "%1")), "[^+]+") do
+			s ..= if part == "cmd" then "⌘" elseif part == "shift" then "⇧" elseif part == "option" or part == "alt" then "⌥"
+				elseif part == "ctrl" then "⌃" elseif part == "tab" then "Tab" else string.upper(part)
+		end
+		table.insert(out, s)
 	end
-	return out
+	return table.concat(out, "  ")
 end
 
-local function shortcutGrid(): any
-	return ui.column {
-		px = 16,
-		py = 12,
-		gap = 2,
-		ui.each(ui.computed(function()
-			local keys = H.shortcuts:get().keys
-			local list = {}
-			for _, id in ORDER do
-				if keys[id] then
-					table.insert(list, { id = id, keys = keys[id] })
-				end
-			end
-			return list
-		end), function(s: any)
-			return ui.row {
-				h = 30,
-				items = "center",
-				ui.text { NAMES[s.id] or s.id, grow = 1, color = C.text_secondary, text_size = T.type.label.size },
-				ui.text {
-					keycap(s.keys),
-					px = 7,
-					h = 22,
-					rounded = T.radius.xs,
-					bg = C.inset,
-					border = 1,
-					border_color = C.line_subtle,
-					font = T.font.mono,
-					text_size = T.type.mono.size,
-					color = C.text,
-				},
-			}
-		end, {
-			key = function(s: any)
-				return s.id .. s.keys
-			end,
-			enter = { opacity = { 0, 1 }, duration = M.base },
-		}),
+local function keys(text: any): any
+	return ui.text {
+		text,
+		color = C.text_secondary,
+		font = T.font.mono,
+		text_size = T.type.mono.size,
+		truncate = true,
 	}
 end
 
 function P.page(): any
+	local sections: { any } = {}
+	for _, g in GROUPS do
+		local rows = {}
+		for _, c in g.ids do
+			table.insert(rows, K.row {
+				title = c[2],
+				control = keys(function()
+					local k = H.shortcuts:get().keys[c[1]]
+					return if k then keycap(k) else "None"
+				end),
+			})
+		end
+		table.insert(sections, K.section { title = g.title, K.card(rows) })
+	end
+	local fixed = {}
+	for _, f in BUILT_IN do
+		table.insert(fixed, K.row { title = f[1], control = keys(keycap(f[2])) })
+	end
 	return K.page(
 		"Keyboard shortcuts",
-		"Start from the keys you know.",
-		K.label("Keyboard"),
+		nil,
 		K.card({
 			K.row {
-				lead = K.iconTile("keyboard"),
-				title = "Shortcuts",
-				note = "Start from the keys you know.",
-				control = Segmented {
-					label = "Shortcut preset",
+				title = "Keymap",
+				note = "Every shortcut as that browser has it, where Kite has the command.",
+				control = K.select {
+					label = "Keymap",
+					w = 120,
 					value = function()
 						return H.shortcuts:get().preset
 					end,
+					options = { { "kite", "Kite" }, { "arc", "Arc" }, { "chrome", "Chrome" }, { "safari", "Safari" } },
 					on_pick = function(p: any)
 						H.act("set_shortcut_preset", p)
 					end,
-					options = { { "kite", "Kite" }, { "arc", "Arc" }, { "chrome", "Chrome" }, { "safari", "Safari" } },
 				},
 			},
-			shortcutGrid(),
-		})
+		}),
+		sections[1],
+		sections[2],
+		sections[3],
+		K.section { title = "Built in", K.card(fixed) }
 	)
 end
 

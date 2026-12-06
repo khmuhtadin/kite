@@ -1016,4 +1016,21 @@ for _, name in { "move_folder", "quit" } do
 	table.insert(M.actions, name)
 end
 
+
+-- ── Settings › General and Appearance: browser prefs (settings phase 2, group A) ───────────────────────────────────
+-- `kite.browser`: { startup: "restore" | "newtab", after_close: "next" | "recent", download_dir: string ("" =
+--   ~/Downloads), download_ask: boolean, confirm_quit: boolean }, in prefs.json. startup "newtab": only pinned tabs
+--   and tabs in folders come back, with a new tab in front. after_close "recent": closing the active tab shows the
+--   last used one (else the neighbour below). download_ask: macOS's save panel for every download. confirm_quit: ⌘Q,
+--   the close button and the foot menu's Quit ask "Quit Kite?" first.
+-- `kite.appearance` also has full_url: boolean (the omnibox shows the whole address at rest) and reduce_motion:
+--   boolean (as the system's Reduce motion: shorter transitions, presses keep still).
+-- Actions:
+--   set_browser_prefs       arg: any subset of `kite.browser`
+--   choose_download_folder  no arg (a folder panel; sets download_dir)
+--   open_downloads_folder   no arg (shows the downloads folder in Finder)
+for _, name in { "set_browser_prefs", "choose_download_folder", "open_downloads_folder" } do
+	table.insert(M.actions, name)
+end
+
 return M

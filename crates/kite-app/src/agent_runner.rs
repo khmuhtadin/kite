@@ -1563,7 +1563,7 @@ pub fn cli_full_access() -> bool {
 }
 
 /// NSOpenPanel for a folder (main thread).
-fn choose_folder() -> Option<PathBuf> {
+pub fn choose_folder() -> Option<PathBuf> {
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     let mtm = objc2::MainThreadMarker::new().unwrap();
     let panel = NSOpenPanel::openPanel(mtm);

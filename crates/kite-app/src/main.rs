@@ -278,6 +278,7 @@ fn actions(host: &ScriptHost) {
     });
     host.action("select_tab", |arg| {
         if let Some(id) = id(&arg) {
+            orchestra::seen(id);
             tabs::with(|t| t.select(id));
         }
     });

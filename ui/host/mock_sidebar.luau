@@ -179,11 +179,85 @@ return function(H: any, mock: { [string]: any })
 		H.notice:set({ id = os.time(), text = "Imported 3 extensions from Arc. Restart Kite to load them", kind = "success" })
 	end
 
-	-- Gallery: "resize" (a wide sidebar), others at the default width.
+	mock.set_bookmarks_height = function(h: number?)
+		H.bookmarks_height:set(if h and h > 0 then math.clamp(math.floor(h + 0.5), 48, 2000) else 0)
+	end
+
+	-- An agent that researched e-commerce statistics (chat 6, its subagent 10): its tabs, ids from 900, the first
+	-- ones done and asleep.
+	local AGENT_TABS = {
+		{ "Statistik E-Commerce 2024 · BPS", "https://www.bps.go.id/id/publication/2024/statistik-e-commerce", 6 },
+		{ "site:bps.go.id e-commerce - Google Search", "https://www.google.com/search?q=site%3Abps.go.id+e-commerce", 6 },
+		{ "khaisa.studio", "https://khaisa.studio/", 6 },
+		{ "E-Commerce di Indonesia · Kemendag", "https://www.kemendag.go.id/e-commerce", 6 },
+		{ "\"Statistik E-Commerce\" - Google Search", "https://www.google.com/search?q=statistik+e-commerce", 6 },
+		{ "Data Ekonomi Digital · Katadata", "https://databoks.katadata.co.id/", 10 },
+		{ "Laporan e-Conomy SEA 2024", "https://economysea.withgoogle.com/report/", 10 },
+		{ "Statistik Indonesia 2024 · BPS", "https://www.bps.go.id/id/publication/2024/statistik-indonesia", 10 },
+	}
+	-- More of the space's own tabs, ids from 950 ("reorder": a list long enough to drag a tab down it).
+	local LOOSE = {
+		{ "apa itu feasibility - Google Search", "https://www.google.com/search?q=apa+itu+feasibility" },
+		{ "sentiment analysis itu apa - Google Search", "https://www.google.com/search?q=sentiment+analysis" },
+		{ "Instagram", "https://www.instagram.com/" },
+		{ "Penjelasan Database", "https://chatgpt.com/c/penjelasan-database" },
+	}
+	local function looseTabs(on: boolean)
+		H.tabs:update(function(tabs)
+			for i = #tabs, 1, -1 do
+				if tabs[i].id >= 950 then
+					table.remove(tabs, i)
+				end
+			end
+			if not on then
+				return
+			end
+			for i, a in LOOSE do
+				table.insert(tabs, {
+					id = 950 + i, title = a[1], url = a[2], favicon = nil, loading = false, progress = 1, active = false,
+					can_back = false, can_forward = false, sleeping = false, screenshot = nil, space = 1, pinned = false,
+					folder = nil, visible = true, folded = false, used = os.time() - 600, preview = nil, profile = "default",
+				} :: any)
+			end
+		end)
+	end
+	local function agentTabs(on: boolean)
+		H.tabs:update(function(tabs)
+			for i = #tabs, 1, -1 do
+				if tabs[i].id >= 900 and tabs[i].id < 950 then
+					table.remove(tabs, i)
+				end
+			end
+			if not on then
+				return
+			end
+			for i, a in AGENT_TABS do
+				table.insert(tabs, {
+					id = 900 + i, title = a[1], url = a[2], favicon = nil, loading = i == 8, progress = 1, active = false,
+					can_back = false, can_forward = false, sleeping = i <= 3, screenshot = nil, space = 1, pinned = false,
+					folder = nil, visible = true, folded = false, used = os.time() - 600, preview = nil, profile = "default",
+					agent_chat = a[3], agent_done = i <= 5, agent_group = 6,
+				} :: any)
+			end
+		end)
+	end
+
+	-- Gallery: "resize" (a wide sidebar), others at the default width; "agentgroup" an agent's tabs as one group row,
+	-- "agentgroup-open" opened; "bookmarks-resize" the Bookmarks section's divider dragged to three rows.
 	local browserBefore = mock.browser
 	function mock.browser(name: string)
 		browserBefore(name)
 		H.sidebar_width:set(if name == "resize" then 360 else 210)
+		H.bookmarks_height:set(if name == "bookmarks-resize" then 3 * 31 else 0)
+		local agents = string.sub(name, 1, 10) == "agentgroup"
+		agentTabs(agents)
+		looseTabs(name == "reorder")
+		if agents then
+			-- The space's groups folded, so the agent's group shows without scrolling.
+			for _, id in { 10, 11, 12 } do
+				mock.edit_folder({ id = id, open = false })
+			end
+		end
 		siteInfo()
 	end
 end

@@ -1431,7 +1431,7 @@ return function(H: any): { [string]: any }
 		table.insert(tabs, {
 			id = nextTab, title = "Hotels in Alfama · Booking.com", url = "https://www.booking.com/", favicon = nil,
 			loading = false, progress = 1, active = false, can_back = false, can_forward = false, sleeping = false,
-			screenshot = nil, agent_chat = 10, agent_done = false,
+			screenshot = nil, agent_chat = 10, agent_done = false, agent_group = 6,
 		})
 	end)
 
@@ -1507,10 +1507,19 @@ return function(H: any): { [string]: any }
 			for _, t in tabs do
 				if t.id == arg.tab then
 					t.agent_chat = nil
-					t.agent_done = nil
+					t.agent_done = nil;
+					(t :: any).agent_group = nil
 				end
 			end
 		end)
+	end
+	-- Every tab of agent group `chat`.
+	mock.close_agent_tabs = function(arg: { chat: number })
+		for _, t in H.tabs:peek() do
+			if (t :: any).agent_group == arg.chat then
+				mock.close_tab(t.id)
+			end
+		end
 	end
 	mock.cancel_subagent = function(arg: { chat: number })
 		local function mark(list: { any }, under: boolean)
@@ -1704,7 +1713,7 @@ return function(H: any): { [string]: any }
 		end
 		sampleTab { title = "TAP Air Portugal · Flights to Lisbon", url = "https://www.flytap.com/en-us/", folder = 12 }
 		sampleTab { title = "Memmo Alfama Hotel", url = "https://www.memmohotels.com/alfama/", folder = 13, sleeping = true }
-		sampleTab { title = "Trains Porto → Lisbon · CP", url = "https://www.cp.pt/", agent_chat = 11, agent_done = true }
+		sampleTab { title = "Trains Porto → Lisbon · CP", url = "https://www.cp.pt/", agent_chat = 11, agent_done = true, agent_group = 6 }
 		sampleTab { title = "Read later: The Kite Runner", url = "https://example.com/later", folder = 14 }
 		privateTab = sampleTab { title = "Private search", url = "https://duckduckgo.com/?q=gift+ideas" }
 		sampleTab { title = "Instagram", url = "https://www.instagram.com/", profile = "ig-us", folder = 11 }
@@ -1805,8 +1814,8 @@ return function(H: any): { [string]: any }
 		end)
 	end
 
-	-- Before tab `before`, taking its folder and pin.
-	mock.move_tab = function(a: { tab: number, before: number })
+	-- Before tab `before` (or after tab `after`), taking its folder and pin.
+	mock.move_tab = function(a: { tab: number, before: number?, after: number? })
 		H.tabs:update(function(tabs)
 			local moved, to = nil, nil
 			for i, t in tabs do
@@ -1818,10 +1827,12 @@ return function(H: any): { [string]: any }
 			for i, t in tabs do
 				if t.id == a.before then
 					to = i
+				elseif t.id == a.after then
+					to = i + 1
 				end
 			end
 			if moved and to then
-				local dst = tabs[to] :: any
+				local dst = tabs[if a.after then to - 1 else to] :: any
 				(moved :: any).folder = dst.folder;
 				(moved :: any).pinned = dst.pinned
 				table.insert(tabs, to, moved)
@@ -1962,7 +1973,7 @@ return function(H: any): { [string]: any }
 			end
 		end
 		if checkout == 0 then
-			sampleTab { title = "Checkout · TAP Air Portugal", url = "https://www.flytap.com/checkout", agent_chat = 6, agent_done = false, profile = "ig-us" }
+			sampleTab { title = "Checkout · TAP Air Portugal", url = "https://www.flytap.com/checkout", agent_chat = 6, agent_done = false, profile = "ig-us", agent_group = 6 }
 		end
 		local list = {}
 		for _, t in H.tabs:peek() :: { any } do

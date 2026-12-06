@@ -17,8 +17,8 @@ use std::{
 static ORCHESTRA: LazyLock<Orchestra> = LazyLock::new(|| Orchestra::new(Arc::new(AppHooks), agent_runner::idle_limit()));
 /// What kite-agents `detect()` found (agent_runner sets it).
 static INSTALLED: Mutex<Vec<Installed>> = Mutex::new(Vec::new());
-/// Tab -> (the chat whose agent opened it, that chat finished).
-static TAB_OWNERS: LazyLock<Mutex<HashMap<tabs::TabId, (i64, bool)>>> = LazyLock::new(Default::default);
+/// Tab -> the chat whose agent opened it, and how it stands.
+static TAB_OWNERS: LazyLock<Mutex<HashMap<tabs::TabId, Owner>>> = LazyLock::new(Default::default);
 /// Subagent chat -> assistant text of the running turn, saved as one message when the turn ends.
 static TEXT: LazyLock<Mutex<HashMap<i64, String>>> = LazyLock::new(Default::default);
 
@@ -175,7 +175,7 @@ fn pretty_model(model: &str) -> String {
 
 /// The tabs chat `chat`'s agent opened (and still has), oldest first.
 pub fn tabs_of(chat: i64) -> Vec<tabs::TabId> {
-    let mut list: Vec<tabs::TabId> = TAB_OWNERS.lock().unwrap().iter().filter(|(_, (c, _))| *c == chat).map(|(t, _)| *t).collect();
+    let mut list: Vec<tabs::TabId> = TAB_OWNERS.lock().unwrap().iter().filter(|(_, o)| o.chat == chat).map(|(t, _)| *t).collect();
     list.sort();
     list
 }
@@ -189,12 +189,60 @@ pub fn result_block(id: i64, title: &str, agent: &str, status: Status, result: &
 
 // --- Agent tabs ---
 
+/// An agent's tab: the chat that opened it, and the top chat of that chat's tree (the sidebar's group: subagents'
+/// tabs go under their parent's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Owner {
+    pub chat: i64,
+    pub group: i64,
+    /// Its chat finished its turn.
+    pub done: bool,
+    /// Unix seconds that turn ended.
+    pub done_at: u64,
+    /// The user selected it while it was the agent's.
+    pub seen: bool,
+    /// Put to sleep once its group finished (from then on it sleeps as any tab does).
+    pub released: bool,
+}
+
+impl Owner {
+    pub fn new(chat: i64, group: i64) -> Owner {
+        Owner { chat, group, done: false, done_at: 0, seen: false, released: false }
+    }
+}
+
+/// An agent tab nobody looked at closes this long after its group finished (`KITE_AGENT_TAB_CLOSE_MINUTES`, 30).
+fn close_after() -> u64 {
+    std::env::var("KITE_AGENT_TAB_CLOSE_MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(30) * 60
+}
+
 /// `kite.tabs[].agent_chat` / `agent_done` for tab `id`.
 pub fn tab_owner(id: tabs::TabId) -> (Option<i64>, bool) {
     match TAB_OWNERS.lock().unwrap().get(&id) {
-        Some(&(chat, done)) => (Some(chat), done),
+        Some(o) => (Some(o.chat), o.done),
         None => (None, false),
     }
+}
+
+/// `kite.tabs[].agent_group` for tab `id`.
+pub fn tab_group(id: tabs::TabId) -> Option<i64> {
+    TAB_OWNERS.lock().unwrap().get(&id).map(|o| o.group)
+}
+
+/// The tabs of group `group` (a top chat), oldest first.
+pub fn group_tabs(group: i64) -> Vec<tabs::TabId> {
+    let mut list: Vec<tabs::TabId> = TAB_OWNERS.lock().unwrap().iter().filter(|(_, o)| o.group == group).map(|(t, _)| *t).collect();
+    list.sort();
+    list
+}
+
+/// The top chat of `chat`'s tree.
+fn root(chat: i64) -> i64 {
+    let mut id = chat;
+    while let Some(parent) = store_glue::with(|s| s.chat(id)).and_then(|c| c.parent_id) {
+        id = parent;
+    }
+    id
 }
 
 fn publish_tabs() {
@@ -210,20 +258,70 @@ pub fn take_tab(tab: tabs::TabId) {
     publish_tabs();
 }
 
-/// Chat `chat` finished: its tabs stay open, marked done.
+/// The user selected `tab`: an agent tab they looked at is never closed for them.
+pub fn seen(tab: tabs::TabId) {
+    if let Some(o) = TAB_OWNERS.lock().unwrap().get_mut(&tab) {
+        o.seen = true;
+    }
+}
+
+/// Tab `tab` closed.
+pub fn forget_tab(tab: tabs::TabId) {
+    TAB_OWNERS.lock().unwrap().remove(&tab);
+}
+
+/// Chat `chat` finished: its tabs stay open, marked done (they are released once their whole group is done).
 pub fn chat_done(chat: i64) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut changed = false;
-    for (tab, (c, done)) in TAB_OWNERS.lock().unwrap().iter_mut() {
-        if *c == chat {
-            // (also a tab a later turn used again: `done` stays set)
+    for (tab, o) in TAB_OWNERS.lock().unwrap().iter_mut() {
+        if o.chat == chat {
+            // (also a tab a later turn used again: released again after this turn)
             crate::activity::drop_cursor(*tab);
-            changed |= !*done;
-            *done = true;
+            changed |= !o.done;
+            o.done = true;
+            o.done_at = now;
+            o.released = false;
         }
     }
     if changed {
         publish_tabs();
     }
+}
+
+/// What to do with agent tabs now (tabs.rs, every minute): `sleep` the tabs of groups that finished (once), and
+/// `close` those nobody looked at long after. `busy`: chats working now; `keep`: tabs never touched (on screen, or
+/// taken over by the user).
+pub fn release(busy: &[i64], keep: &[tabs::TabId], now: u64) -> (Vec<tabs::TabId>, Vec<tabs::TabId>) {
+    let busy: Vec<i64> = busy.iter().map(|&c| root(c)).collect();
+    plan(&mut TAB_OWNERS.lock().unwrap(), &busy, keep, now, close_after())
+}
+
+/// `release` without the globals. A group is done when no chat of it works (`busy_groups`) and every tab of it
+/// is done.
+pub fn plan(
+    owners: &mut HashMap<tabs::TabId, Owner>,
+    busy_groups: &[i64],
+    keep: &[tabs::TabId],
+    now: u64,
+    close_after: u64,
+) -> (Vec<tabs::TabId>, Vec<tabs::TabId>) {
+    let working: Vec<i64> = owners.values().filter(|o| !o.done).map(|o| o.group).collect();
+    let (mut sleep, mut close) = (Vec::new(), Vec::new());
+    for (tab, o) in owners.iter_mut() {
+        if keep.contains(tab) || !o.done || busy_groups.contains(&o.group) || working.contains(&o.group) {
+            continue;
+        }
+        if !o.seen && now.saturating_sub(o.done_at) >= close_after {
+            close.push(*tab);
+        } else if !o.released {
+            o.released = true;
+            sleep.push(*tab);
+        }
+    }
+    sleep.sort();
+    close.sort();
+    (sleep, close)
 }
 
 // --- Subagents ---
@@ -465,7 +563,8 @@ impl kite_mcp::agents::Orchestra for AppOrchestra {
     }
 
     fn tab_opened(&self, chat: i64, tab: tabs::TabId) {
-        TAB_OWNERS.lock().unwrap().insert(tab, (chat, false));
+        let group = root(chat);
+        TAB_OWNERS.lock().unwrap().insert(tab, Owner::new(chat, group));
         publish_tabs();
     }
 
@@ -500,6 +599,27 @@ mod tests {
         assert_eq!(model_label("claude-code", Some("claude-opus-4-5-20251101"), None, &list), "Opus 4.5");
         assert_eq!(model_label("claude-code", None, None, &list), "Default");
         assert_eq!(model_label("codex", Some("gpt-5-codex"), Some("max"), &[]), "Gpt 5 Codex Max");
+    }
+
+    #[test]
+    fn agent_tabs_are_released_once_their_group_is_done() {
+        let mut owners = HashMap::new();
+        let done = |chat, group, at| Owner { done: true, done_at: at, ..Owner::new(chat, group) };
+        owners.insert(1, done(5, 5, 1000)); // the parent's tab
+        owners.insert(2, Owner::new(7, 5)); // its subagent still works
+        owners.insert(3, done(9, 9, 1000)); // another chat, done
+        owners.insert(4, done(9, 9, 1000)); // taken over by the user
+        let hour = 3600;
+        assert_eq!(plan(&mut owners, &[], &[4], 1010, hour), (vec![3], vec![]), "a group with a working tab waits");
+        assert_eq!(plan(&mut owners, &[], &[4], 1020, hour), (vec![], vec![]), "slept once");
+        owners.get_mut(&2).unwrap().done = true;
+        owners.get_mut(&2).unwrap().done_at = 1100;
+        assert_eq!(plan(&mut owners, &[5], &[4], 1200, hour), (vec![], vec![]), "a chat of the group still runs");
+        assert_eq!(plan(&mut owners, &[], &[4], 1200, hour), (vec![1, 2], vec![]));
+        owners.get_mut(&2).unwrap().seen = true;
+        assert_eq!(plan(&mut owners, &[], &[4], 1000 + hour, hour), (vec![], vec![1, 3]), "unseen tabs close after the hour");
+        assert_eq!(plan(&mut owners, &[], &[4], 9 * hour, hour), (vec![], vec![1, 3]), "a seen tab and a taken one never close");
+        assert!(!owners[&4].released, "the taken-over tab was never touched");
     }
 
     #[test]

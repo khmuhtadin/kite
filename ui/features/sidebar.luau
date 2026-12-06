@@ -535,6 +535,63 @@ local function hoverCard(id: number, props: { [string]: any }): { [string]: any 
 	return props
 end
 
+-- What follows the pointer while a tab is dragged: the row itself, lifted off the list (a little larger, on a
+-- shadow, see-through); its place in the list stays open where it would land.
+local function liftedRow(id: number, w: number): any
+	local ref = ui.ref()
+	return ui.row {
+		ref = ref,
+		w = w,
+		h = S.tab_row,
+		pl = 10,
+		pr = 10,
+		gap = 10,
+		items = "center",
+		rounded = T.radius.md,
+		bg = C.elevated,
+		border = 1,
+		border_color = C.line,
+		shadow = T.shadow.raised,
+		opacity = function()
+			return Tabtools.chipOpacity() * 0.92
+		end,
+		on_mount = function()
+			if not M.reduced then
+				anime.animate(ref, { scale = { 1, 1.03 }, ease = T.spring() })
+			end
+		end,
+		Tabtools.favicon(id, S.icon),
+		ui.text { (H.tab(id) or { title = "" } :: any).title, grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size, weight = 500 },
+	}
+end
+
+-- A pinned tile lifted the same way.
+local function liftedTile(id: number, w: number, h: number): any
+	local ref = ui.ref()
+	return ui.row {
+		ref = ref,
+		w = w,
+		h = h,
+		items = "center",
+		justify = "center",
+		rounded = T.radius.md,
+		bg = C.elevated,
+		border = 1,
+		border_color = C.line,
+		shadow = T.shadow.raised,
+		opacity = function()
+			return Tabtools.chipOpacity() * 0.92
+		end,
+		on_mount = function()
+			if not M.reduced then
+				anime.animate(ref, { scale = { 1, 1.06 }, ease = T.spring() })
+			end
+		end,
+		Tabtools.favicon(id, S.icon),
+	}
+end
+
+-- A tab's drag (`props.drag_preview` builds what follows the pointer).
 local function dragProps(id: number, props: { [string]: any }): { [string]: any }
 	props.on_drag = function()
 		Tabtools.dragging:set(id)
@@ -543,25 +600,9 @@ local function dragProps(id: number, props: { [string]: any }): { [string]: any 
 	props.on_drag_end = function()
 		Tabtools.dragging:set(nil)
 		Tabtools.pinPreview:set(nil)
+		Tabtools.listPreview:set(nil)
 		Tabtools.dropFolder:set(0)
 		Tabtools.splitSide:set("")
-	end
-	props.drag_preview = function()
-		return ui.row {
-			h = 30,
-			px = 10,
-			gap = 8,
-			items = "center",
-			rounded = T.radius.md,
-			bg = C.elevated,
-			border = 1,
-			border_color = C.accent_line,
-			shadow = T.shadow.raised,
-			max_w = 220,
-			opacity = Tabtools.chipOpacity,
-			Tabtools.favicon(id, 14),
-			ui.text { (H.tab(id) or { title = "" } :: any).title, truncate = true, text_size = T.type.label.size },
-		}
 	end
 	return props
 end
@@ -571,7 +612,25 @@ local function tabRow(id: number)
 		return H.tab(id)
 	end
 	local hovered = ui.use_state(false)
+	-- The split's row dragged over it: a line above.
 	local dropping = ui.use_state(false)
+	-- Dragged: its place stays open in the list (the lifted copy follows the pointer); let go, it settles back in.
+	local ref = ui.ref()
+	local lifted = ui.computed(function()
+		return Tabtools.dragging:get() == id
+	end)
+	local wasLifted = false
+	ui.effect(function()
+		local now = lifted:get()
+		if wasLifted and not now and not M.reduced then
+			anime.animate(ref, { scale = { 1.03, 1 }, ease = T.spring() })
+		end
+		wasLifted = now
+	end)
+	-- In an agent group: the group row names the chat, so the row doesn't.
+	local grouped = ui.computed(function()
+		return Tabtools.agentGroup(id) ~= nil
+	end)
 	local active = ui.computed(function()
 		local t = tab()
 		return t ~= nil and t.active
@@ -603,25 +662,31 @@ local function tabRow(id: number)
 		local t = tab() :: any
 		return t and t.folder
 	end
+	local function rowWidth(): number
+		return Sidebar.width() - 20 - Tabtools.indent(id) * 14
+	end
 	return ui.row(hoverCard(id, {
 		pl = function()
-			return 10 + Tabtools.depth(folder()) * 14
+			return 10 + Tabtools.indent(id) * 14
 		end,
 		pr = 10,
 		B.pressable(dragProps(id, {
+		ref = ref,
+		opacity = ui.tween(lifted, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
+		drag_preview = function()
+			return liftedRow(id, rowWidth())
+		end,
 		press_scale = 1, -- rows select on press, they don't squish
 		-- Joining a split the row morphs into its cell in the split's row, and back (splitRow).
 		layout_id = if M.reduced then nil else "tab_box" .. id,
 		layout_duration = M.medium,
 		layout_ease = M.ease.move,
-		h = S.row,
+		h = S.tab_row,
 		-- A set width: the hover card on the wrapper keeps its children from stretching.
-		w = function()
-			return Sidebar.width() - 20 - Tabtools.depth(folder()) * 14
-		end,
-		pl = 9,
-		pr = 2,
-		gap = 8,
+		w = rowWidth,
+		pl = 10,
+		pr = 3,
+		gap = 10,
 		relative = true,
 		rounded = T.radius.md,
 		bg = function()
@@ -700,12 +765,17 @@ local function tabRow(id: number)
 		context_menu = function()
 			return Tabtools.tabMenu(id)
 		end,
-		-- A tab, or the split's row (all its tabs move).
+		-- A tab (itself too: the row under the pointer is the dragged one's once the others made room), or the
+		-- split's row (all its tabs move).
 		drop_when = function(p: any)
-			return type(p) == "table" and ((p.tab ~= nil and p.tab ~= id) or p.split == true)
+			return type(p) == "table" and (p.tab ~= nil or p.split == true)
 		end,
-		on_drag_over = function()
-			dropping:set(true)
+		on_drag_over = function(p: any)
+			if p.split then
+				dropping:set(true)
+			else
+				Tabtools.dragOverRow(p.tab, id)
+			end
 		end,
 		on_drag_leave = function()
 			dropping:set(false)
@@ -715,7 +785,7 @@ local function tabRow(id: number)
 			if p.split then
 				H.act("move_split", { before = id })
 			else
-				Tabtools.dropOnTab(p.tab, id)
+				Tabtools.dropInList(p.tab)
 			end
 		end,
 		favicon(tab, id),
@@ -727,7 +797,7 @@ local function tabRow(id: number)
 			grow = 1,
 			min_w = 0,
 			truncate = true,
-			text_size = T.type.body.size,
+			text_size = T.type.tab.size,
 			weight = function()
 				return if active:get() then 500 else 400
 			end,
@@ -749,15 +819,14 @@ local function tabRow(id: number)
 				return t and t.profile
 			end, 15)
 		end),
-		-- An agent's tab: the agent's name (compact, only its orb on the icon), and on hover "Take" (the tab becomes the
-		-- user's, the agent stops using it).
+		-- An agent's tab: the agent's name (compact, or in its group: only its orb on the icon), and on hover "Keep" (the
+		-- tab becomes the user's: out of the group, the agent stops using it, never closed for it).
 		ui.show(function()
-			return agentChat:get() ~= nil and (hovered:get() or not Sidebar.narrow())
+			return agentChat:get() ~= nil and (hovered:get() or not (Sidebar.narrow() or grouped:get()))
 		end, function()
 			return ui.show(hovered, function()
-				return B.button { "Take", size = "sm", h = 22, px = 8, tone = "secondary", on_click = function()
+				return B.button { "Keep", size = "sm", h = 22, px = 8, tone = "secondary", on_click = function()
 					H.act("take_tab", { tab = id })
-					H.act("select_tab", id)
 				end }
 			end, function()
 				return ui.text {
@@ -950,7 +1019,7 @@ local function splitCell(id: number, width: () -> number): any
 				grow = 1,
 				min_w = 0,
 				truncate = true,
-				text_size = T.type.label.size,
+				text_size = T.type.tab.size,
 				weight = function()
 					return if active:get() then 500 else 400
 				end,
@@ -1013,7 +1082,7 @@ local function splitRow(): any
 		pr = 10,
 		B.pressable {
 			press_scale = 1,
-			h = S.row,
+			h = S.tab_row,
 			w = width,
 			p = SPLIT_PAD,
 			rounded = T.radius.md,
@@ -1089,6 +1158,10 @@ local function gridColumns(): number
 	local fit = math.max(math.floor((Sidebar.width() - 20 + GRID_GAP) / (34 + GRID_GAP)), 1)
 	return math.min(math.max(#Tabtools.pinned:get(), 3), fit)
 end
+local function tileWidth(): number
+	local n = gridColumns()
+	return (Sidebar.width() - 20 - GRID_GAP * (n - 1)) / n
+end
 
 -- A pinned tab in the grid: just its icon, lit while active.
 local function pinnedTile(id: number): any
@@ -1103,13 +1176,18 @@ local function pinnedTile(id: number): any
 	local moving = ui.computed(function()
 		return Tabtools.dragging:get() == id and Tabtools.pinPreview:get() ~= nil
 	end)
+	-- Dragged off the grid: its cell waits, faint, for it to come back.
+	local away = ui.computed(function()
+		return Tabtools.dragging:get() == id and Tabtools.pinPreview:get() == nil
+	end)
 	return B.pressable(hoverCard(id, dragProps(id, {
 		press_scale = 1,
-		h = TILE_H,
-		w = function()
-			local n = gridColumns()
-			return (Sidebar.width() - 20 - GRID_GAP * (n - 1)) / n
+		drag_preview = function()
+			return liftedTile(id, tileWidth(), TILE_H)
 		end,
+		opacity = ui.tween(away, { from = 1, to = 0.3, duration = M.fast, ease = M.ease.out }),
+		h = TILE_H,
+		w = tileWidth,
 		justify = "center",
 		relative = true,
 		overflow = "hidden",
@@ -1258,6 +1336,7 @@ local function pinnedGrid(): any
 			return type(p) == "table" and p.tab ~= nil
 		end,
 		on_drag_over = function(p: any, e: any)
+			Tabtools.leaveList()
 			local next = slot(e.local_x, e.local_y, p.tab)
 			local cur = Tabtools.pinPreview:peek()
 			if not cur or cur.tab ~= next.tab or cur.before ~= next.before then
@@ -1283,7 +1362,8 @@ local function pinnedGrid(): any
 			direction = "row",
 			flex_wrap = true,
 			gap = GRID_GAP,
-			animate = { spring = T.spring() },
+			-- The tiles slide aside live as a tab moves over the grid (reduce motion: they jump).
+			animate = if M.reduced then nil else { spring = T.spring() },
 			enter = { opacity = { 0, 1 }, scale = { 0.9, 1 }, duration = M.medium, ease = M.ease.enter },
 			exit = { opacity = { 1, 0 }, scale = { 1, 0.9 }, duration = M.exit, ease = M.ease.exit },
 		}),
@@ -1292,11 +1372,11 @@ end
 
 local function newTabRow()
 	return B.pressable {
-		h = S.row,
+		h = S.tab_row,
 		mx = 10,
-		pl = 9,
+		pl = 10,
 		pr = 10,
-		gap = 8,
+		gap = 10,
 		rounded = T.radius.md,
 		color = C.text_muted,
 		hover = { bg = C.raised, color = C.text },
@@ -1322,7 +1402,7 @@ local function newTabRow()
 			return items
 		end,
 		ui.div { w = S.icon, items = "center", Icons.icon("plus", 14) },
-		ui.text { "New Tab", grow = 1, truncate = true, text_size = T.type.body.size },
+		ui.text { "New Tab", grow = 1, truncate = true, text_size = T.type.tab.size },
 		ui.show(function()
 			return not Sidebar.narrow()
 		end, function()
@@ -1363,14 +1443,14 @@ local function chatRow(c: any): any
 	end)
 	return B.pressable {
 		press_scale = 1,
-		h = S.row,
+		h = S.tab_row - 2,
 		w = function()
 			return Sidebar.width() - 20
 		end,
 		mx = 10,
-		pl = 9,
+		pl = 10,
 		pr = 8,
-		gap = 8,
+		gap = 10,
 		rounded = T.radius.md,
 		color = C.text_secondary,
 		hover = { bg = C.raised, color = C.text },
@@ -1396,7 +1476,7 @@ local function chatRow(c: any): any
 				return Icons.icon("chat", 13)
 			end),
 		},
-		ui.text { c.title, grow = 1, min_w = 0, truncate = true, text_size = T.type.label.size },
+		ui.text { c.title, grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size },
 		ui.text { when(c.updated), shrink = 0, color = C.text_faint, text_size = T.type.small.size - 0.5, tabular = true },
 	}
 end
@@ -1443,6 +1523,132 @@ local function chats(): any
 			end),
 		}
 	end)
+end
+
+-- The title of chat `id` (tracked), "" when it isn't listed.
+local function chatTitle(id: number): string
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.title
+		end
+	end
+	return ""
+end
+
+-- The tabs an agent opened, as one row per chat (subagents' tabs under their parent's): its orb (working, or done),
+-- the chat and how many tabs; folded, so they don't fill the list. A click opens it (its tabs follow, indented); ×
+-- closes them all. Once the chat is done they sleep (Rust releases them), and stay here until opened or closed.
+local function agentGroupRow(g: number): any
+	local key = tostring(g)
+	local hovered = ui.use_state(false)
+	local open = ui.computed(function()
+		return Tabtools.agentOpen:get()[key] == true
+	end)
+	local function toggle()
+		Tabtools.agentOpen:set_key(key, if open:peek() then nil else true)
+	end
+	local function count(): number
+		return #Tabtools.agentTabs(g)
+	end
+	local working = ui.computed(function()
+		for _, id in Tabtools.agentTabs(g) do
+			local t = H.tab(id) :: any
+			if t and not t.agent_done then
+				return true
+			end
+		end
+		return false
+	end)
+	local function closeAll()
+		H.act("close_agent_tabs", { chat = g })
+	end
+	return ui.row {
+		pl = 10,
+		pr = 10,
+		B.pressable {
+			press_scale = 1,
+			h = S.tab_row,
+			w = function()
+				return Sidebar.width() - 20
+			end,
+			pl = 10,
+			pr = 3,
+			gap = 10,
+			rounded = T.radius.md,
+			color = C.text_secondary,
+			hover = { bg = C.raised, color = C.text },
+			role = "button",
+			expanded = open,
+			label = function()
+				return (if chatTitle(g) ~= "" then chatTitle(g) else "Agent") .. ", " .. count() .. " tabs"
+			end,
+			on_hover = function(inside: boolean)
+				hovered:set(inside)
+			end,
+			on_click = toggle,
+			context_menu = function()
+				return {
+					ui.menu_item { if open:peek() then "Fold Tabs" else "Show Tabs", on_click = toggle },
+					ui.menu_item { "Open Chat", on_click = function()
+						H.act("open_chat", g)
+					end },
+					ui.menu_item { "Keep All Tabs", on_click = function()
+						for _, id in Tabtools.agentTabs(g) do
+							H.act("take_tab", { tab = id })
+						end
+					end },
+					ui.menu_item { "Close All Tabs", on_click = closeAll },
+				}
+			end,
+			ui.div {
+				w = S.icon,
+				h = S.icon,
+				shrink = 0,
+				items = "center",
+				justify = "center",
+				Orb {
+					status = function()
+						return if working:get() then "working" else "done"
+					end,
+					size = 14,
+				},
+			},
+			ui.text {
+				function()
+					local title = chatTitle(g)
+					return if title ~= "" then title else "Agent"
+				end,
+				grow = 1,
+				min_w = 0,
+				truncate = true,
+				text_size = T.type.tab.size,
+			},
+			-- A set width, so the title doesn't move as the count and × swap.
+			ui.row { w = 46, shrink = 0, justify = "end", ui.show(hovered, function()
+				return B.icon { icon = "close", tooltip = "Close all", on_click = closeAll }
+			end, function()
+				return ui.text {
+					function()
+						local n = count()
+						return n .. (if n == 1 then " tab" else " tabs")
+					end,
+					shrink = 0,
+					pr = 2,
+					color = C.text_faint,
+					text_size = T.type.small.size,
+					tabular = true,
+				}
+			end) },
+			ui.div {
+				w = 14,
+				shrink = 0,
+				items = "center",
+				color = C.text_faint,
+				rotate = ui.tween(open, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
+				Icons.icon("chevron_right", 11),
+			},
+		},
+	}
 end
 
 -- The profile new tabs of the current space open in (tracked).
@@ -1509,16 +1715,22 @@ local function profileSwitcher(): any
 end
 
 -- The sidebar's content, as tall as its column.
+local height = ui.state("sidebar_height", 800)
 function Sidebar.view(): any
 	return ui.column {
 		w = Sidebar.width,
 		shrink = 0,
 		h_full = true,
 		gap = 4,
+		on_resize = function(size: any)
+			height:set(size.h)
+		end,
 		toolbar(),
 		ui.column { gap = 4, omnibox() },
 		pinnedGrid(),
-		Bookmarks.section(Sidebar.width),
+		Bookmarks.section(Sidebar.width, function()
+			return height:get()
+		end),
 		chats(),
 		Tabtools.header(Sidebar.narrow),
 		newTabRow(),
@@ -1530,6 +1742,8 @@ function Sidebar.view(): any
 			ui.each(Tabtools.rows, function(key: any): any
 				if key == "split" then
 					return splitRow()
+				elseif type(key) == "string" and string.sub(key, 1, 1) == "a" then
+					return agentGroupRow(tonumber(string.sub(key, 2)) :: number)
 				elseif type(key) == "string" then
 					return Tabtools.folderRow(tonumber(string.sub(key, 2)) :: number)
 				end
@@ -1540,7 +1754,8 @@ function Sidebar.view(): any
 				end,
 				gap = 1,
 				pb = 8,
-				animate = { spring = T.spring() },
+				-- Rows slide on a spring as the list moves, live while a tab is dragged over it (reduce motion: they jump).
+				animate = if M.reduced then nil else { spring = T.spring() },
 				enter = { opacity = { 0, 1 }, y = { -6, 0 }, duration = M.medium, ease = M.ease.enter },
 				exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
 			}),

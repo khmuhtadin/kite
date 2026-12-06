@@ -71,7 +71,13 @@ pub(crate) fn migrate(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch(SCHEMA)?;
     let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('chats')")?;
     let columns: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    for (column, kind) in [("project_id", "INTEGER"), ("parent_id", "INTEGER"), ("origin", "TEXT")] {
+    for (column, kind) in [
+        ("project_id", "INTEGER"),
+        ("parent_id", "INTEGER"),
+        ("origin", "TEXT"),
+        ("archived", "INTEGER NOT NULL DEFAULT 0"),
+        ("temporary", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
         if !columns.iter().any(|c| c == column) {
             conn.execute_batch(&format!("ALTER TABLE chats ADD COLUMN {column} {kind}"))?;
         }

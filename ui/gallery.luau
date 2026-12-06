@@ -135,13 +135,22 @@ for _, e in { "import:browsers", "import:profiles", "import:review", "import:pro
 	table.insert(ENTRIES, e)
 end
 local ImportWizard = require("./features/import_wizard")
+-- The agent at work (fx/working): the run line and its steps with subagents, the question card, the control pill
+-- with the subagents strip open, the bar under the page it drives, the full-screen view, the project menu and the
+-- sidebar's working pill.
+for _, e in { "panel:working-run", "panel:question", "panel:control", "page:control-bar", "fullscreen:working",
+	"pop:project-menu", "sidebar:working-pill" } do
+	table.insert(ENTRIES, e)
+end
+local ProjectMenu = require("./features/agent/projectmenu")
+local Strip = require("./features/agent/strip")
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
 local Bookmarks = require("./features/bookmarks")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
 	space = Tabtools.editOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen,
-	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen }
+	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen, ["project-menu"] = ProjectMenu.open }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
 
 -- Each entry's mock scenario.
@@ -314,7 +323,12 @@ ui.effect(function()
 		H.mock.scenario("subagents-live")
 	end
 	H.fullscreen:set(if full then { 20 } else {})
-	Full.paneMode:set(if e == "fullscreen:subagents" then "subagents" else "page")
+	Full.paneMode:set(if e == "fullscreen:subagents" or e == "fullscreen:working" then "live" else "page")
+	Strip.open:set(e == "panel:control")
+	if e == "pop:project-menu" then
+		H.panel:set(true)
+	end
+	H.mock.working(e)
 end)
 
 local function frame(child: any, w: number?): any
@@ -462,6 +476,9 @@ local function kitPage(): any
 end
 
 local function stage(e: string): any
+	if e == "pop:project-menu" then
+		return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), 400) }
+	end
 	if string.sub(e, 1, 5) == "shell" or string.sub(e, 1, 5) == "page:" or string.sub(e, 1, 4) == "pop:" or e == "browser"
 		or string.sub(e, 1, 4) == "dnd:"
 		or e == "sidebar:resize" or e == "sidebar:collapsing" or string.match(e, "^sidebar:w%d+$")

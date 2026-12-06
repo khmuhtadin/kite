@@ -119,6 +119,11 @@ impl kite_mcp::Panel for FakePanel {
     fn propose_automation(&self, _: Option<&str>, spec: Value) -> anyhow::Result<String> {
         Ok(format!("auto-{}", spec["name"].as_str().unwrap_or("")))
     }
+    /// The user picks each question's first option, and skips one without options.
+    fn ask(&self, chat: Option<&str>, questions: Value) -> anyhow::Result<Vec<Option<String>>> {
+        anyhow::ensure!(chat == Some("3"), "asked in chat {chat:?}");
+        Ok(questions.as_array().unwrap().iter().map(|q| q["options"][0].as_str().map(String::from)).collect())
+    }
 }
 
 #[test]
@@ -131,10 +136,17 @@ fn approve_returns_the_edited_input() {
     assert_eq!(v, json!({"behavior": "allow", "updatedInput": {"file_path": "a.txt", "content": "edited"}}));
 }
 
+/// kite-mcp keeps the first panel set in a process: every test here sets this one.
+fn fake_panel() -> Arc<FakePanel> {
+    static PANEL: std::sync::OnceLock<Arc<FakePanel>> = std::sync::OnceLock::new();
+    let panel = PANEL.get_or_init(|| Arc::new(FakePanel::default())).clone();
+    kite_mcp::set_panel(panel.clone());
+    panel
+}
+
 #[test]
 fn show_and_propose_reach_the_panel() {
-    let panel = Arc::new(FakePanel::default());
-    kite_mcp::set_panel(panel.clone());
+    let panel = fake_panel();
     let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
     let call = |name: &str, args: Value| {
         server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}), Some("3")).unwrap()
@@ -148,4 +160,23 @@ fn show_and_propose_reach_the_panel() {
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("auto-news"));
     let list = server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), None).unwrap();
     assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "show"));
+}
+
+#[test]
+fn ask_user_waits_for_the_answers() {
+    fake_panel();
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    let call = |args: Value| {
+        server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "ask_user", "arguments": args}}), Some("3")).unwrap()
+    };
+    let r = call(json!({"questions": [
+        {"question": "Which animal?", "options": ["Cat", "Goat", "Both"]},
+        {"question": "Anything else?"}
+    ]}));
+    assert_eq!(r["result"]["isError"], Value::Null, "{r}");
+    assert_eq!(r["result"]["content"][0]["text"], "Q: Which animal?\nA: Cat\n\nQ: Anything else?\nA: (skipped)");
+    assert_eq!(call(json!({"questions": []}))["result"]["isError"], true);
+    assert_eq!(call(json!({"questions": [{"question": " "}]}))["result"]["isError"], true);
+    let list = server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), None).unwrap();
+    assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "ask_user"));
 }

@@ -70,8 +70,9 @@ pub fn args(cfg: &SessionConfig) -> Vec<String> {
         // Kite's MCP server already checks every browser tool through kite-perm; don't ask twice.
         a.extend(["--allowedTools".into(), "mcp__kite__*".into()]);
         // Parallel work goes through Kite's subagents (`agents_start`): each is a chat with its own tabs the
-        // user sees. Claude Code's own subagent tool runs out of sight.
-        a.extend(["--disallowedTools".into(), NATIVE_SUBAGENT_TOOLS.join(",")]);
+        // user sees. Claude Code's own subagent tool runs out of sight. Its question tool has no one to answer it
+        // here: Kite's `ask_user` puts the question in the panel.
+        a.extend(["--disallowedTools".into(), format!("{},AskUserQuestion", NATIVE_SUBAGENT_TOOLS.join(","))]);
     }
     if let Some(m) = &cfg.model {
         a.extend(["--model".into(), m.clone()]);

@@ -15,7 +15,8 @@ local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Page = require("./pagecard")
 local Loadouts = require("./loadouts")
-local Projects = require("./projects")
+local ProjectMenu = require("./projectmenu")
+local Strip = require("./strip")
 local Pages = require("../pages")
 local Tabtools = require("../tabtools")
 
@@ -705,6 +706,7 @@ local function composer(): any
 		ui.show(function()
 			return #queued() > 0
 		end, queueList),
+		Strip.view(),
 		contextChips(),
 		ui.show(listening, listeningStrip),
 		ui.row {
@@ -718,7 +720,7 @@ local function composer(): any
 				value = draft,
 				wrap = true,
 				placeholder = function()
-					return if H.status() == "working" then "Steer it: add to what it's doing…" else "Ask anything, or @ a tab or file"
+					return if H.status() == "working" then "Reply, or steer the run…" else "Ask anything, or @ a tab or file"
 				end,
 				placeholder_color = C.text_faint,
 				grow = 1,
@@ -801,7 +803,7 @@ local function composer(): any
 		gap = 2,
 		min_w = 0,
 		items = "center",
-		Projects.picker(),
+		ProjectMenu.pill(),
 		confirmToggle(),
 		ui.div { grow = 1, min_w = 4 },
 		Loadouts.pill(),

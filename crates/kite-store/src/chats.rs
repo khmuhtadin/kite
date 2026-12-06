@@ -16,6 +16,10 @@ pub struct Chat {
     pub parent_id: Option<i64>,
     /// Who started it from outside Kite ("CLI", "Claude Code", ...); None: the user, in Kite.
     pub origin: Option<String>,
+    /// Put away by the user (`archive_chat`): listed under Archived.
+    pub archived: bool,
+    /// A temporary chat: left out of every list and of memory, deleted once it is closed.
+    pub temporary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +31,7 @@ pub struct Message {
     pub created_at: i64,
 }
 
-pub(crate) const CHAT_COLUMNS: &str = "id, title, agent, cwd, created_at, project_id, parent_id, origin";
+pub(crate) const CHAT_COLUMNS: &str = "id, title, agent, cwd, created_at, project_id, parent_id, origin, archived, temporary";
 
 pub(crate) fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
     Ok(Chat {
@@ -39,6 +43,8 @@ pub(crate) fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
         project_id: r.get(5)?,
         parent_id: r.get(6)?,
         origin: r.get(7)?,
+        archived: r.get(8)?,
+        temporary: r.get(9)?,
     })
 }
 
@@ -94,9 +100,35 @@ impl Store {
         Ok(self.conn.query_row(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"), params![chat_id], chat_row)?)
     }
 
-    /// All chats, newest first.
+    pub fn set_chat_archived(&self, chat_id: i64, archived: bool) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE chats SET archived = ?1 WHERE id = ?2", params![archived, chat_id])?;
+        Ok(())
+    }
+
+    pub fn set_chat_temporary(&self, chat_id: i64, temporary: bool) -> anyhow::Result<()> {
+        self.conn.execute("UPDATE chats SET temporary = ?1 WHERE id = ?2", params![temporary, chat_id])?;
+        Ok(())
+    }
+
+    pub fn temporary_chats(&self) -> anyhow::Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM chats WHERE temporary = 1")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Delete the temporary chats and their subagents' chats (messages go with them), all but `keep` and its
+    /// subagents. Returns how many chats went.
+    pub fn delete_temporary_chats(&self, keep: Option<i64>) -> anyhow::Result<usize> {
+        const GONE: &str = "WITH RECURSIVE gone(id) AS (SELECT id FROM chats WHERE temporary = 1 AND id != ?1 \
+            UNION SELECT c.id FROM chats c JOIN gone g ON c.parent_id = g.id)";
+        let keep = keep.unwrap_or(-1);
+        self.conn.execute(&format!("{GONE} DELETE FROM memory_chats WHERE chat IN (SELECT id FROM gone)"), params![keep])?;
+        Ok(self.conn.execute(&format!("{GONE} DELETE FROM chats WHERE id IN (SELECT id FROM gone)"), params![keep])?)
+    }
+
+    /// All chats but temporary ones, newest first (archived ones too: `archived` tells).
     pub fn list_chats(&self) -> anyhow::Result<Vec<Chat>> {
-        let mut stmt = self.conn.prepare(&format!("SELECT {CHAT_COLUMNS} FROM chats ORDER BY created_at DESC, id DESC"))?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {CHAT_COLUMNS} FROM chats WHERE temporary = 0 ORDER BY created_at DESC, id DESC"))?;
         let rows = stmt.query_map([], chat_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

@@ -9,6 +9,7 @@ local Sh = require("../../kit/shaders")
 local H = require("../../host")
 local Blocks = require("./blocks")
 local Subagents = require("../subagents")
+local Run = require("./run")
 local contract = require("../../host/contract")
 type Message = contract.Message
 
@@ -71,6 +72,39 @@ local function userRow(id: number): any
 				(function(): ...any
 					local chips = {}
 					for _, c in (m.context :: { any }) do
+						-- The page that went with it: a card with its title and site, as in Ask.
+						if c.kind == "tab" then
+							table.insert(chips, ui.row {
+								h = 48,
+								pl = 8,
+								pr = 14,
+								gap = 10,
+								max_w = 280,
+								items = "center",
+								rounded = T.radius.lg,
+								bg = C.card,
+								border = 1,
+								border_color = C.line_subtle,
+								ui.div {
+									w = 32,
+									h = 32,
+									shrink = 0,
+									rounded = T.radius.md,
+									items = "center",
+									justify = "center",
+									bg = C.inset,
+									color = C.text_muted,
+									Icons.icon("globe", 15),
+								},
+								ui.column {
+									min_w = 0,
+									gap = 1,
+									ui.text { c.title, truncate = true, text_size = T.type.label.size, weight = 500, color = C.text },
+									if c.detail then ui.text { c.detail, truncate = true, text_size = T.type.small.size, color = C.text_muted } else nil,
+								},
+							})
+							continue
+						end
 						table.insert(chips, ui.row {
 							h = 22,
 							px = 7,
@@ -290,7 +324,10 @@ local function errorRow(id: number): any
 	}
 end
 
-local function row(id: number): any
+local function row(id: any): any
+	if type(id) == "string" then
+		return Run.view(id)
+	end
 	local m = H.message(id)
 	local role = if m then m.role else "assistant"
 	if role == "user" then
@@ -335,8 +372,8 @@ local function transcript(): any
 			return ui.scroll {
 				grow = 1,
 				follow = true,
-				ui.each(H.messageIds, row, {
-					key = function(id: number)
+				ui.each(Run.ids, row, {
+					key = function(id: any)
 						return id
 					end,
 					gap = 16,

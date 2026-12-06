@@ -24,6 +24,7 @@ local Pages = require("./pages")
 local Profiles = require("./profiles")
 local Activity = require("./activity")
 local Bookmarks = require("./bookmarks")
+local Working = require("./working")
 local Extensions = require("./extensions")
 local Settings = require("./settings")
 local Header = require("./agent/header")
@@ -1544,6 +1545,7 @@ function Sidebar.view(): any
 				exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
 			}),
 		},
+		Working.view(),
 		-- The foot: downloads, the space's name (its menu: spaces, the space's actions, the archive), the profile.
 		ui.row {
 			h = 36,

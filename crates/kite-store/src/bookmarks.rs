@@ -34,6 +34,17 @@ impl Store {
         Ok(())
     }
 
+    /// Add a bookmark at `index` in its folder (0-based; past the end: last). Already in that folder: it moves there.
+    pub fn add_bookmark_at(&mut self, url: &str, title: &str, folder: &str, index: usize) -> anyhow::Result<()> {
+        self.add_bookmark(url, title, folder)?;
+        let id: i64 = self.conn.query_row(
+            "SELECT id FROM bookmarks WHERE url = ?1 AND folder = ?2",
+            params![url, folder],
+            |r| r.get(0),
+        )?;
+        self.move_bookmark(id, folder, index)
+    }
+
     /// The ids of the bookmarks of `url` (any folder).
     pub fn bookmarks_of(&self, url: &str) -> anyhow::Result<Vec<i64>> {
         let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1")?;

@@ -17,7 +17,8 @@
 //!   key <char>            ⌘<char> as typed wherever the focus is (Kite's own fields too)
 //!   type <text>           plain keys typed wherever the focus is
 //!   press <keys>          one key with modifiers wherever the focus is: "enter", "esc", "tab", "cmd+shift+a", "opt+1"
-//!   drag <x> <y> <x2> <y2> a left drag from one point to another (window points)
+//!   drag <x> <y> <x2> <y2> [ms] a left drag from one point to another (window points), as a hand does: the
+//!                         window made key, one event per frame, resting `ms` on the target before the release
 //!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
@@ -137,8 +138,11 @@ fn run(host: &ScriptHost, line: &str) {
         }
         "drag" => {
             let v: Vec<f64> = arg.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-            if v.len() == 4 {
-                let path: Vec<(f64, f64)> = (0..=10).map(|i| (v[0] + (v[2] - v[0]) * i as f64 / 10., v[1] + (v[3] - v[1]) * i as f64 / 10.)).collect();
+            if v.len() >= 4 {
+                let mut path: Vec<(f64, f64)> = (0..=20).map(|i| (v[0] + (v[2] - v[0]) * i as f64 / 20., v[1] + (v[3] - v[1]) * i as f64 / 20.)).collect();
+                // A rest over the target before the release (ms, one move per frame), for spring-loading.
+                let rest = v.get(4).copied().unwrap_or(0.) / 16.;
+                path.splice(20..20, std::iter::repeat_n((v[2], v[3]), rest as usize));
                 mouse(&path);
             }
         }
@@ -247,26 +251,55 @@ fn mouse(path: &[(f64, f64)]) {
         let r = w.frame();
         w.isVisible() && start.x >= r.origin.x && start.x < r.origin.x + r.size.width && start.y >= r.origin.y && start.y < r.origin.y + r.size.height
     };
-    let window = app.windows().iter().filter(|w| w.windowNumber() != main.windowNumber()).find(|w| inside(w)).unwrap_or(main);
+    let main_number = main.windowNumber();
+    let window = app.windows().iter().filter(|w| w.windowNumber() != main_number).find(|w| inside(w)).unwrap_or(main);
     let r = window.frame();
-    let last = path.len() - 1;
-    for (i, p) in path.iter().enumerate() {
-        let s = screen(*p);
-        let kind = if i == 0 { NSEventType::LeftMouseDown } else if i == last { NSEventType::LeftMouseUp } else { NSEventType::LeftMouseDragged };
-        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            NSPoint::new(s.x - r.origin.x, s.y - r.origin.y),
-            NSEventModifierFlags::empty(),
-            0.,
-            window.windowNumber(),
-            None,
-            0,
-            1,
-            1.,
-        );
-        if let Some(event) = event {
-            app.sendEvent(&event);
+    let number = window.windowNumber();
+    let at = |p: (f64, f64)| {
+        let s = screen(p);
+        NSPoint::new(s.x - r.origin.x, s.y - r.origin.y)
+    };
+    // The view under the press gets the press, the moves and the release, as AppKit hands them to it. Straight to
+    // the view: a window that isn't key (another app in front) would take the press only to become key.
+    let view = if window.windowNumber() == main_number {
+        // Kite's window: the winit view takes the mouse (overlay planes and cut views over it only draw); a page's
+        // own view under the press keeps it, as it would a hand's.
+        let content = window.contentView();
+        let hit = content.as_ref().and_then(|c| c.hitTest(at(path[0])));
+        match (hit, content) {
+            (Some(hit), _) if hit.class().name().to_str().is_ok_and(|n| n.starts_with("RenderWidget")) => hit,
+            (_, Some(content)) => content,
+            _ => return,
         }
+    } else {
+        let Some(view) = window.contentView().and_then(|c| c.hitTest(at(path[0]))) else { return };
+        view
+    };
+    let last = path.len() - 1;
+    // One event a frame, so the UI sees each move (hover, drag over, drop) as it would a hand's.
+    for (i, p) in path.iter().enumerate() {
+        let point = at(*p);
+        let kind = if i == 0 { NSEventType::LeftMouseDown } else if i == last { NSEventType::LeftMouseUp } else { NSEventType::LeftMouseDragged };
+        let view = view.clone();
+        crate::engine::run_after(std::time::Duration::from_millis(16 * i as u64), move || {
+            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                point,
+                NSEventModifierFlags::empty(),
+                0.,
+                number,
+                None,
+                0,
+                1,
+                1.,
+            );
+            let Some(event) = event else { return };
+            match kind {
+                NSEventType::LeftMouseDown => view.mouseDown(&event),
+                NSEventType::LeftMouseUp => view.mouseUp(&event),
+                _ => view.mouseDragged(&event),
+            }
+        });
     }
 }
 

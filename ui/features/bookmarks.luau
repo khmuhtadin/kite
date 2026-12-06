@@ -128,7 +128,7 @@ local function dropInto(p: any, folder: string, index: number?)
 	elseif p.tab then
 		local t = H.tab(p.tab)
 		if t then
-			H.act("add_bookmark", { url = t.url, title = t.title, folder = folder })
+			H.act("add_bookmark", { url = t.url, title = t.title, folder = folder, index = index })
 		end
 	end
 end
@@ -323,6 +323,10 @@ local function folderRow(folder: string): any
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
+		border = 1,
+		border_color = function()
+			return if over:get() then C.accent else C.clear
+		end,
 		hover = { bg = C.raised, color = C.text },
 		label = Bookmarks.label(folder),
 		expanded = open,
@@ -433,6 +437,10 @@ local function header(): any
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
+		border = 1,
+		border_color = function()
+			return if over:get() then C.accent else C.clear
+		end,
 		hover = { color = C.text_secondary },
 		label = "Bookmarks",
 		expanded = Bookmarks.shown,
@@ -469,10 +477,11 @@ local function header(): any
 	}
 end
 
--- The whole section; nothing until there is a bookmark. Long lists scroll within it.
+-- The whole section; nothing until there is a bookmark, or while a tab is dragged (its header takes the drop).
+-- Long lists scroll within it.
 function Bookmarks.section(): any
 	return ui.show(function()
-		return #H.bookmarks:get() > 0
+		return #H.bookmarks:get() > 0 or Tabtools.dragging:get() ~= nil
 	end, function()
 		return ui.column {
 			gap = 2,

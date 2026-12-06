@@ -20,6 +20,8 @@ local H = require("../host")
 
 local C, S, M = T.color, T.size, T.motion
 local Tabtools = {}
+-- Set by the new-tab page (newtab.luau, which needs this module): give its field the keyboard.
+Tabtools.focusNewTab = function() end
 
 -- Space and group colours are names; each shows as Kite's ink at that hue.
 local HUES: { [string]: number } = { blue = 245, green = 150, orange = 55, yellow = 90, red = 25, pink = 355, purple = 305 }
@@ -82,6 +84,12 @@ function Tabtools.commands()
 	ui.command { id = "split_tabs", title = "Split View", menu = "Tab", run = function()
 		H.act("split_tabs")
 	end }
+	-- ⌘\ (Rust runs it too while a page has the keyboard): the new pane's field takes the keys.
+	ui.command { id = "split_new_tab", title = "Split with New Tab", menu = "View", key = "cmd+\\", reserved = true,
+		run = function()
+			H.act("split_new_tab")
+			Tabtools.focusNewTab()
+		end }
 	ui.command { id = "tidy_tabs", title = "Tidy Tabs", menu = "Tab", run = function()
 		H.act("tidy_tabs")
 	end }
@@ -283,6 +291,8 @@ function Tabtools.header(): any
 			return Icons.icon(icon, 15)
 		end
 	end
+	-- A tab dropped on it: out of its folder (or the pinned grid), first in the space.
+	local over = ui.use_state(false)
 	return ui.row {
 		h = 34,
 		mx = 10,
@@ -290,8 +300,29 @@ function Tabtools.header(): any
 		pr = 0,
 		gap = 9,
 		items = "center",
+		rounded = T.radius.md,
+		bg = function()
+			return if over:get() then C.accent_wash else C.clear
+		end,
+		border = 1,
+		border_color = function()
+			return if over:get() then C.accent else C.clear
+		end,
 		on_navigate = function(e: any)
 			H.act("space_step", if e.direction == "forward" then 1 else -1)
+		end,
+		drop_when = function(p: any)
+			return type(p) == "table" and p.tab ~= nil
+		end,
+		on_drag_over = function()
+			over:set(true)
+		end,
+		on_drag_leave = function()
+			over:set(false)
+		end,
+		on_drop = function(p: any)
+			over:set(false)
+			H.act("move_to_space", { tab = p.tab, space = H.space:peek() })
 		end,
 		ui.div {
 			color = function()
@@ -625,14 +656,28 @@ Tabtools.rows = ui.computed(function(): { any }
 	return list
 end)
 
--- Pinned tabs outside folders, the grid's (tracked).
+-- The tab being dragged (its id), nil when none: drop zones that only show during a drag (the page's split zones,
+-- an empty pinned grid, Bookmarks with none yet) read it.
+Tabtools.dragging = ui.state("tab_dragging", nil :: number?)
+-- The folder a dragged tab is over (0: none), lit; and the half of the page it is over ("left", "right", "").
+Tabtools.dropFolder = ui.state("drop_folder", 0)
+Tabtools.splitSide = ui.state("split_side", "")
+-- Where a tab dragged over the pinned grid would land: `before` that tile (0: last). The grid shows it there.
+Tabtools.pinPreview = ui.state("pin_preview", nil :: { tab: number, before: number }?)
+
+-- The pinned grid's tabs (tracked): pinned tabs outside folders, with a tab dragged over it where it would land.
 Tabtools.pinned = ui.computed(function(): { number }
+	local preview = Tabtools.pinPreview:get()
 	local ids = {}
 	for _, t in H.tabs:get() do
 		local p = t :: any
-		if p.pinned and p.folder == nil then
+		if p.pinned and p.folder == nil and not (preview and preview.tab == t.id) then
 			table.insert(ids, t.id)
 		end
+	end
+	if preview then
+		local at = table.find(ids, preview.before) or #ids + 1
+		table.insert(ids, at, preview.tab)
 	end
 	return ids
 end)
@@ -658,26 +703,10 @@ function Tabtools.group(folder: number?): string?
 	return nil
 end
 
--- What a drop of tab `src` on tab `dst` does: into `dst`'s folder (or the pinned area), then to its place.
+-- What a drop of tab `src` on tab `dst` does: `src` goes just before it, in its folder, space or the pinned grid.
 function Tabtools.dropOnTab(src: number, dst: number)
-	if src == dst then
-		return
-	end
-	local a, b = H.tab(src) :: any, H.tab(dst) :: any
-	if not a or not b then
-		return
-	end
-	if a.folder ~= b.folder then
-		H.act("move_to_folder", { tab = src, folder = b.folder })
-	end
-	if b.folder == nil and (a.pinned == true) ~= (b.pinned == true) then
-		H.act("pin_tab", { id = src, pinned = b.pinned == true })
-	end
-	for i, t in H.tabs:peek() do
-		if t.id == dst then
-			H.act("move_tab", { tab = src, index = i - 1 })
-			return
-		end
+	if src ~= dst then
+		H.act("move_tab", { tab = src, before = dst })
 	end
 end
 
@@ -691,7 +720,9 @@ function Tabtools.folderRow(id: number): any
 		local f = folder()
 		return f ~= nil and f.open
 	end)
-	local over = ui.use_state(false)
+	local over = ui.computed(function()
+		return Tabtools.dropFolder:get() == id
+	end)
 	local name = ui.use_state("")
 	local function color(alpha: number?): string?
 		local f = folder()
@@ -727,6 +758,11 @@ function Tabtools.folderRow(id: number): any
 			end
 			return color(0.11) or C.clear
 		end,
+		-- A tab dragged over it: lit, the tab goes inside (a folded one opens as the drag rests on it).
+		border = 1,
+		border_color = function()
+			return if over:get() then C.accent else C.clear
+		end,
 		hover = { bg = C.raised },
 		label = function()
 			local f = folder()
@@ -748,13 +784,15 @@ function Tabtools.folderRow(id: number): any
 			return type(p) == "table" and p.tab ~= nil
 		end,
 		on_drag_over = function()
-			over:set(true)
+			Tabtools.dropFolder:set(id)
 		end,
 		on_drag_leave = function()
-			over:set(false)
+			if Tabtools.dropFolder:peek() == id then
+				Tabtools.dropFolder:set(0)
+			end
 		end,
 		on_drop = function(p: any)
-			over:set(false)
+			Tabtools.dropFolder:set(0)
 			H.act("move_to_folder", { tab = p.tab, folder = id })
 		end,
 		on_drag_spring = function()
@@ -1295,6 +1333,88 @@ local function dividers(): any
 	}
 end
 
+-- Split pane `i` (1-based) across `width` points: its left edge and width, as Rust lays the pages out.
+function Tabtools.pane(width: number, i: number): (number, number)
+	local split = H.split:get()
+	local room = width - split.gap * math.max(#split.ratios - 1, 0)
+	local left = 0
+	for k = 1, i - 1 do
+		left += room * (split.ratios[k] or 0) + split.gap
+	end
+	return left, room * (split.ratios[i] or 1)
+end
+
+-- While a tab is dragged over the page: its left and right halves, the one under the pointer lit; let go, the tab
+-- opens on that side of the page (`split_beside`). Not the active tab: it is the page.
+local function splitDrop(): any
+	local side = Tabtools.splitSide
+	local function zone(name: string): any
+		local lit = ui.computed(function()
+			return side:get() == name
+		end)
+		return ui.div {
+			grow = 1,
+			basis = 0,
+			m = 8,
+			rounded = T.radius.card,
+			border = 1.5,
+			border_color = ui.tween(lit, { from = C.clear, to = C.accent, duration = M.fast, ease = M.ease.out }),
+			bg = ui.tween(lit, { from = C.clear, to = C.accent_wash, duration = M.fast, ease = M.ease.out }),
+			items = "center",
+			justify = "center",
+			ui.div {
+				opacity = ui.tween(lit, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+				px = 14,
+				h = 32,
+				gap = 8,
+				direction = "row",
+				items = "center",
+				rounded = T.radius.pill,
+				bg = C.elevated,
+				border = 1,
+				border_color = C.accent_line,
+				shadow = T.shadow.raised,
+				color = C.text,
+				Icons.icon("columns", 14),
+				ui.text { if name == "left" then "Open on the Left" else "Open on the Right", text_size = T.type.label.size,
+					weight = 500 },
+			},
+		}
+	end
+	return ui.show(function()
+		local id = Tabtools.dragging:get()
+		local active = H.active()
+		return id ~= nil and active ~= nil and id ~= active.id
+	end, function()
+		return ui.row {
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			pointer_events = true,
+			drop_when = function(p: any)
+				return type(p) == "table" and p.tab ~= nil
+			end,
+			on_drag_over = function(_p: any, e: any)
+				local s = if e.local_x < e.w / 2 then "left" else "right"
+				if side:peek() ~= s then
+					side:set(s)
+				end
+			end,
+			on_drag_leave = function()
+				side:set("")
+			end,
+			on_drop = function(p: any, e: any)
+				side:set("")
+				H.act("split_beside", { tab = p.tab, side = if e.local_x < e.w / 2 then "left" else "right" })
+			end,
+			zone("left"),
+			zone("right"),
+		}
+	end)
+end
+
 function Tabtools.overlay(): any
 	return ui.div {
 		absolute = true,
@@ -1306,6 +1426,7 @@ function Tabtools.overlay(): any
 		dividers(),
 		peekFrame(),
 		switcher(),
+		splitDrop(),
 	}
 end
 

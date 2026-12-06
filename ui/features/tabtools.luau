@@ -3,7 +3,8 @@
 -- contract (contract.luau, "feat/tabs").
 --   Tabtools.commands()        ⌃Tab, ⌃⇧Tab, ⌃1–9, Tidy Tabs, Pin Tab, Split View (menu bar + shortcuts)
 --   Tabtools.header()          a slim row over the tabs: Tidy (and a tab dropped on it leaves its folder)
---   Tabtools.spacePicker()     the sidebar's foot: the space's name; its menu lists the spaces and the space's actions
+--   Tabtools.spacePicker(app)  the sidebar's foot: the space's name; its menu lists the spaces, the space's actions,
+--                              then `app()`'s items (new tab, Settings, Quit…)
 --   Tabtools.rows / pinned     the sidebar's rows below the pinned grid, and the grid's tabs (tracked)
 --   Tabtools.folderRow(id)     a folder or tab group header, folding its rows
 --   Tabtools.tabMenu(id)       a tab row's context menu (pin, split, Move to…)
@@ -425,7 +426,7 @@ end
 -- the archive open from it too.
 local pickerOpen = ui.state("space_picker_open", false)
 Tabtools.pickerOpen = pickerOpen
-function Tabtools.spacePicker(): any
+function Tabtools.spacePicker(appItems: () -> { any }): any
 	local function later(f: () -> ()): () -> ()
 		return function()
 			ui.after(M.overlay_exit + 20, f)
@@ -517,6 +518,9 @@ function Tabtools.spacePicker(): any
 				on_click = function()
 					H.act("delete_space", H.space:peek())
 				end })
+			for _, item in appItems() do
+				table.insert(items, item)
+			end
 			return ui.column(items)
 		end,
 	}))
@@ -583,9 +587,25 @@ function Tabtools.agentTabs(g: number): { number }
 	return own
 end
 
+-- The folder or tab group being dragged (its id), 0 when none.
+Tabtools.draggingFolder = ui.state("folder_dragging", 0)
+
+-- How deep a row of the list sits: a folder header at its parent's depth, a tab at its folder's.
+local function rowDepth(key: any): number
+	if type(key) == "number" then
+		local t = H.tab(key) :: any
+		return if t then Tabtools.depth(t.folder) else 0
+	elseif type(key) == "string" and string.sub(key, 1, 1) == "f" then
+		local f = H.folder(tonumber(string.sub(key, 2)) :: number)
+		return if f then Tabtools.depth(f.parent) else 0
+	end
+	return 0
+end
+
 -- Where a tab dragged over the list would land: just before `key`'s row, or after it. The rows make room for it as
 -- it moves (Tabtools.rows puts it there); nil: where it is.
-Tabtools.listPreview = ui.state("list_preview", nil :: { tab: number, key: number, after: boolean }?)
+-- A dragged folder moves as its header's key ("f<id>").
+Tabtools.listPreview = ui.state("list_preview", nil :: { tab: any, key: any, after: boolean }?)
 
 -- The rows under the pinned grid (tracked): the split first, then the pinned area's folders (with their tabs), then
 -- the current space. A number is a tab id; "f<id>" is a folder's header; "a<chat>" an agent group's row (its tabs
@@ -604,6 +624,17 @@ Tabtools.rows = ui.computed(function(): { any }
 	if #split > 0 then
 		table.insert(list, 1, "split")
 	end
+	-- A folder or group dragged: folded while it moves (its rows under it go), so it moves as one row.
+	local dragged = Tabtools.draggingFolder:get()
+	if dragged ~= 0 then
+		local at = table.find(list, "f" .. dragged)
+		if at then
+			local d = rowDepth(list[at])
+			while list[at + 1] ~= nil and rowDepth(list[at + 1]) > d do
+				table.remove(list, at + 1)
+			end
+		end
+	end
 	local preview = Tabtools.listPreview:get()
 	if preview then
 		local from = table.find(list, preview.tab)
@@ -611,8 +642,16 @@ Tabtools.rows = ui.computed(function(): { any }
 			table.remove(list, from)
 		end
 		local at = table.find(list, preview.key)
-		if at then
-			table.insert(list, if preview.after then at + 1 else at, preview.tab)
+		if at and preview.after then
+			-- After a folder: after its rows too.
+			local d = rowDepth(list[at])
+			at += 1
+			while type(preview.key) == "string" and list[at] ~= nil and rowDepth(list[at]) > d do
+				at += 1
+			end
+			table.insert(list, at, preview.tab)
+		elseif at then
+			table.insert(list, at, preview.tab)
 		elseif from then
 			table.insert(list, from, preview.tab)
 		end
@@ -623,7 +662,7 @@ end)
 -- A tab dragged over tab row `key` (`y` the pointer's height in it, 0 to 1): past the row's middle it takes that
 -- row's place, the rows between sliding over (after it when it comes from above, before it from below, so the row
 -- under the pointer is the dragged one's). Turning back, it takes half a row again to swap back.
-function Tabtools.dragOverRow(src: number, key: number, y: number)
+function Tabtools.dragOverRow(src: any, key: any, y: number)
 	if src == key then
 		return
 	end
@@ -636,6 +675,16 @@ function Tabtools.dragOverRow(src: number, key: number, y: number)
 	local cur = Tabtools.listPreview:peek()
 	if not cur or cur.tab ~= src or cur.key ~= key or cur.after ~= after then
 		Tabtools.listPreview:set({ tab = src, key = key, after = after })
+	end
+end
+
+-- A folder or tab group dropped on the list: it goes where the rows showed it, among its sibling folders.
+function Tabtools.dropFolderInList(folder: number)
+	local at = Tabtools.listPreview:peek()
+	Tabtools.listPreview:set(nil)
+	if at and at.tab == "f" .. folder and type(at.key) == "string" then
+		local dst = tonumber(string.sub(at.key, 2))
+		H.act("move_folder", if at.after then { folder = folder, after = dst } else { folder = folder, before = dst })
 	end
 end
 
@@ -676,8 +725,8 @@ function Tabtools.splitMenu(id: number?): { any }
 	return items
 end
 
--- The tab being dragged (its id), nil when none: drop zones that only show during a drag (the page's split zones,
--- an empty pinned grid, Bookmarks with none yet) read it.
+-- The tab being dragged (its id), nil when none: drop zones that only show during a drag (the page's split zones)
+-- read it.
 Tabtools.dragging = ui.state("tab_dragging", nil :: number?)
 -- The folder a dragged tab is over (0: none), lit; and the half of the page it is over ("left", "right", "").
 Tabtools.dropFolder = ui.state("drop_folder", 0)
@@ -761,6 +810,15 @@ function Tabtools.folderRow(id: number): any
 		end
 		renaming:set(0)
 	end
+	-- Another folder of the same space (or pinned area) and parent: a dragged one moves among them.
+	local function sibling(other: number): boolean
+		local a, b = folder(), H.folder(other)
+		return other ~= id and a ~= nil and b ~= nil and a.space == b.space and a.parent == b.parent
+	end
+	-- Dragged: its place stays open in the list (the lifted copy follows the pointer), its rows folded meanwhile.
+	local lifted = ui.computed(function()
+		return Tabtools.draggingFolder:get() == id
+	end)
 	return ui.row {
 		pt = 4,
 		pl = function()
@@ -770,6 +828,39 @@ function Tabtools.folderRow(id: number): any
 		pr = 10,
 		B.pressable {
 		press_scale = 1,
+		opacity = ui.tween(lifted, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
+		on_drag = function()
+			Tabtools.draggingFolder:set(id)
+			return { folder = id }
+		end,
+		-- Let go anywhere: it goes where the rows show it.
+		on_drag_end = function()
+			Tabtools.dropFolderInList(id)
+			Tabtools.draggingFolder:set(0)
+		end,
+		drag_preview = function()
+			local f = folder()
+			return ui.row {
+				w = H.sidebar_width:peek() - 20 - Tabtools.depth(f and f.parent) * 14,
+				h = S.row,
+				pl = 9,
+				pr = 8,
+				gap = 8,
+				items = "center",
+				rounded = T.radius.md,
+				bg = C.elevated,
+				border = 1,
+				border_color = C.line,
+				shadow = T.shadow.raised,
+				opacity = 0.92,
+				color = color() or C.text_secondary,
+				ui.div { w = 12 },
+				if f and f.color then ui.div { w = 16, items = "center", ui.div { w = 9, h = 9, rounded = 3, bg = color() } }
+					else Icons.icon("folder", 15),
+				ui.text { if f then f.name else "", grow = 1, truncate = true, text_size = T.type.label.size,
+					weight = T.type.label.weight },
+			}
+		end,
 		h = S.row,
 		grow = 1,
 		min_w = 0,
@@ -806,10 +897,15 @@ function Tabtools.folderRow(id: number): any
 			name:set(if f then f.name else "")
 			renaming:set(id)
 		end,
+		-- A tab (it goes inside), or a sibling folder (it moves past this one at its middle, as tab rows do).
 		drop_when = function(p: any)
-			return type(p) == "table" and p.tab ~= nil
+			return type(p) == "table" and (p.tab ~= nil or (p.folder ~= nil and (p.folder == id or sibling(p.folder))))
 		end,
-		on_drag_over = function()
+		on_drag_over = function(p: any, e: any)
+			if p.folder then
+				Tabtools.dragOverRow("f" .. p.folder, "f" .. id, e.local_y / e.h)
+				return
+			end
 			Tabtools.leaveList()
 			Tabtools.dropFolder:set(id)
 		end,
@@ -819,10 +915,16 @@ function Tabtools.folderRow(id: number): any
 			end
 		end,
 		on_drop = function(p: any)
-			Tabtools.dropFolder:set(0)
-			H.act("move_to_folder", { tab = p.tab, folder = id })
+			-- A folder: its on_drag_end moves it.
+			if p.tab then
+				Tabtools.dropFolder:set(0)
+				H.act("move_to_folder", { tab = p.tab, folder = id })
+			end
 		end,
-		on_drag_spring = function()
+		on_drag_spring = function(p: any)
+			if not p.tab then
+				return false
+			end
 			H.act("edit_folder", { id = id, open = true })
 			return true
 		end,

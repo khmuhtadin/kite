@@ -349,6 +349,18 @@ impl TabModel {
         self.places.insert(at, place);
     }
 
+    /// A folder (or tab group) dragged onto sibling folder `dst`: it goes just before it, or after it with `after`.
+    /// Only among folders of the same space (or the pinned area) and parent.
+    pub fn move_folder(&mut self, folder: FolderId, dst: FolderId, after: bool) {
+        let (Some(from), Some(to)) = (self.folders.iter().position(|f| f.id == folder), self.folders.iter().position(|f| f.id == dst)) else { return };
+        if folder == dst || self.folders[from].space != self.folders[to].space || self.folders[from].parent != self.folders[to].parent {
+            return;
+        }
+        let f = self.folders.remove(from);
+        let at = self.folders.iter().position(|f| f.id == dst).unwrap() + after as usize;
+        self.folders.insert(at, f);
+    }
+
     /// Whether a tab shows in the sidebar: every folder above it is open.
     pub fn unfolded(&self, tab: TabId) -> bool {
         let mut folder = self.place(tab).and_then(|p| p.folder);
@@ -578,6 +590,22 @@ mod tests {
         m.move_to_folder(2, Some(group));
         assert!(!m.place(2).unwrap().pinned);
         assert_eq!(m.loose(), Vec::<TabId>::new());
+    }
+
+    #[test]
+    fn folders_reorder_among_their_siblings() {
+        let mut m = model(0);
+        let a = m.new_folder("A", false, None, Some("blue"));
+        let b = m.new_folder("B", false, None, Some("green"));
+        let c = m.new_folder("C", false, None, None);
+        let inner = m.new_folder("Inner", false, Some(a), None);
+        let order = |m: &TabModel| m.folders.iter().map(|f| f.id).collect::<Vec<_>>();
+        m.move_folder(c, a, false);
+        assert_eq!(order(&m), vec![c, a, b, inner]);
+        m.move_folder(c, b, true);
+        assert_eq!(order(&m), vec![a, b, c, inner]);
+        m.move_folder(inner, b, false);
+        assert_eq!(order(&m), vec![a, b, c, inner], "not a sibling: stays");
     }
 
     #[test]

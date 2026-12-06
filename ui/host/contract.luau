@@ -1007,4 +1007,13 @@ for _, name in { "set_bookmarks_height", "close_agent_tabs" } do
 	table.insert(M.actions, name)
 end
 
+-- ── Group reorder, the foot menu's Quit ─────────────────────────────────────────────────────────────────────────────
+-- Actions:
+--   move_folder  arg: { folder: number, before: number } or { folder: number, after: number } (a folder or tab group
+--                dragged just before / after a sibling folder: same space or pinned area, same parent; else nothing)
+--   quit         no arg (as ⌘Q)
+for _, name in { "move_folder", "quit" } do
+	table.insert(M.actions, name)
+end
+
 return M

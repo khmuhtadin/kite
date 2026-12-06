@@ -92,6 +92,7 @@ H.fullscreen = ui.shared("kite.fullscreen", {} :: { number })
 H.loadouts = ui.shared("kite.loadouts", {} :: { contract.Loadout })
 H.permission_prompt = ui.shared("kite.permission_prompt", {} :: { contract.PermissionPrompt })
 H.site_permissions = ui.shared("kite.site_permissions", {} :: { contract.SitePermission })
+H.remembered = ui.shared("kite.remembered", {} :: { contract.RememberedRule })
 H.import = ui.shared("kite.import", nil :: contract.ImportProgress?)
 -- The import wizard (contract "Import wizard"): browsers and profiles on this Mac, and the running or last import.
 H.import_sources = ui.shared("kite.import_sources", {} :: { any })

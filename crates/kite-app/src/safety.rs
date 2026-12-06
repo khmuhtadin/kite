@@ -17,6 +17,7 @@ pub const ACTIONS: &[&str] = &[
     "dictation_start",
     "dictation_stop",
     "set_notifications",
+    "forget_rule",
 ];
 
 /// After agent_runner::install (publishing goes through its host).
@@ -34,6 +35,7 @@ pub fn install(host: &ScriptHost) {
 
 fn publish_checks() {
     agent_runner::set_shared("kite.checks", approvals::checks());
+    agent_runner::set_shared("kite.remembered", approvals::remembered());
 }
 
 pub fn invoke(name: &str, arg: &Value) {
@@ -68,6 +70,12 @@ pub fn invoke(name: &str, arg: &Value) {
         "dictation_start" => dictation::start(arg["target"].as_str().unwrap_or("composer")),
         "dictation_stop" => dictation::stop(),
         "set_notifications" => crate::notify::set_enabled(arg.as_bool().unwrap_or(true)),
+        "forget_rule" => {
+            if let (Some(c), Some(s)) = (arg["category"].as_str(), arg["subject"].as_str()) {
+                approvals::forget_rule(c, s);
+                publish_checks();
+            }
+        }
         _ => eprintln!("kite: unknown action {name}"),
     }
 }

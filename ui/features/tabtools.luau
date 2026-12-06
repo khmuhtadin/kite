@@ -662,6 +662,8 @@ Tabtools.dragging = ui.state("tab_dragging", nil :: number?)
 -- The folder a dragged tab is over (0: none), lit; and the half of the page it is over ("left", "right", "").
 Tabtools.dropFolder = ui.state("drop_folder", 0)
 Tabtools.splitSide = ui.state("split_side", "")
+-- Tabs dropped beside the page so far: the split preview is built again at each, so it doesn't ease away.
+Tabtools.splitDrops = ui.state("split_drops", 0)
 -- Where a tab dragged over the pinned grid would land: `before` that tile (0: last). The grid shows it there.
 Tabtools.pinPreview = ui.state("pin_preview", nil :: { tab: number, before: number }?)
 
@@ -1308,6 +1310,10 @@ local function dividers(): any
 			},
 		}
 	end
+	-- A tab dragged over the page moves the panes (the split preview): the handles fade until it's done.
+	local previewing = ui.computed(function()
+		return Tabtools.splitSide:get() ~= ""
+	end)
 	return ui.div {
 		absolute = true,
 		left = 0,
@@ -1315,6 +1321,7 @@ local function dividers(): any
 		top = 0,
 		bottom = 0,
 		pointer_events = false,
+		opacity = ui.tween(previewing, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
 		on_resize = function(size: any)
 			width:set(size.w)
 		end,
@@ -1344,43 +1351,11 @@ function Tabtools.pane(width: number, i: number): (number, number)
 	return left, room * (split.ratios[i] or 1)
 end
 
--- While a tab is dragged over the page: its left and right halves, the one under the pointer lit; let go, the tab
--- opens on that side of the page (`split_beside`). Not the active tab: it is the page.
+-- While a tab is dragged over the page: the half under the pointer is `splitSide`, and the shell previews the split
+-- there (shell.luau: the page slides to the other half, a dark pane where the tab lands). Let go, the tab opens on
+-- that side of the page (`split_beside`). Not the active tab: it is the page.
 local function splitDrop(): any
 	local side = Tabtools.splitSide
-	local function zone(name: string): any
-		local lit = ui.computed(function()
-			return side:get() == name
-		end)
-		return ui.div {
-			grow = 1,
-			basis = 0,
-			m = 8,
-			rounded = T.radius.card,
-			border = 1.5,
-			border_color = ui.tween(lit, { from = C.clear, to = C.accent, duration = M.fast, ease = M.ease.out }),
-			bg = ui.tween(lit, { from = C.clear, to = C.accent_wash, duration = M.fast, ease = M.ease.out }),
-			items = "center",
-			justify = "center",
-			ui.div {
-				opacity = ui.tween(lit, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
-				px = 14,
-				h = 32,
-				gap = 8,
-				direction = "row",
-				items = "center",
-				rounded = T.radius.pill,
-				bg = C.elevated,
-				border = 1,
-				border_color = C.accent_line,
-				shadow = T.shadow.raised,
-				color = C.text,
-				Icons.icon("columns", 14),
-				ui.text { if name == "left" then "Open on the Left" else "Open on the Right", text_size = T.type.label.size,
-					weight = 500 },
-			},
-		}
-	end
 	return ui.show(function()
 		local id = Tabtools.dragging:get()
 		local active = H.active()
@@ -1406,11 +1381,11 @@ local function splitDrop(): any
 				side:set("")
 			end,
 			on_drop = function(p: any, e: any)
-				side:set("")
 				H.act("split_beside", { tab = p.tab, side = if e.local_x < e.w / 2 then "left" else "right" })
+				-- The split is what the preview showed: the preview goes at once, not easing back.
+				side:set("")
+				Tabtools.splitDrops:set(Tabtools.splitDrops:peek() + 1)
 			end,
-			zone("left"),
-			zone("right"),
 		}
 	end)
 end

@@ -17,8 +17,8 @@
 //!   key <char>            ⌘<char> as typed wherever the focus is (Kite's own fields too)
 //!   type <text>           plain keys typed wherever the focus is
 //!   press <keys>          one key with modifiers wherever the focus is: "enter", "esc", "tab", "cmd+shift+a", "opt+1"
-//!   drag <x> <y> <x2> <y2> [ms] a left drag from one point to another (window points), as a hand does: the
-//!                         window made key, one event per frame, resting `ms` on the target before the release
+//!   drag <x> <y> <x2> <y2> [<x3> <y3> …] [ms] a left drag through those points (window points), as a hand does:
+//!                         the window made key, one event per frame, resting `ms` at each point after the first
 //!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
@@ -139,10 +139,18 @@ fn run(host: &ScriptHost, line: &str) {
         "drag" => {
             let v: Vec<f64> = arg.split_whitespace().filter_map(|v| v.parse().ok()).collect();
             if v.len() >= 4 {
-                let mut path: Vec<(f64, f64)> = (0..=20).map(|i| (v[0] + (v[2] - v[0]) * i as f64 / 20., v[1] + (v[3] - v[1]) * i as f64 / 20.)).collect();
-                // A rest over the target before the release (ms, one move per frame), for spring-loading.
-                let rest = v.get(4).copied().unwrap_or(0.) / 16.;
-                path.splice(20..20, std::iter::repeat_n((v[2], v[3]), rest as usize));
+                // x y pairs; an odd last number: a rest at each point after the first (ms, one move per frame), for
+                // spring-loading, or to look at the drag there.
+                let rest = if v.len() % 2 == 1 { v[v.len() - 1] / 16. } else { 0. };
+                let points: Vec<(f64, f64)> = v.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+                let mut path = vec![points[0]];
+                for w in points.windows(2) {
+                    let ((x, y), (x2, y2)) = (w[0], w[1]);
+                    path.extend((1..=20).map(|i| (x + (x2 - x) * i as f64 / 20., y + (y2 - y) * i as f64 / 20.)));
+                    path.extend(std::iter::repeat_n((x2, y2), rest as usize));
+                }
+                // The release where the last point is.
+                path.push(*points.last().unwrap());
                 mouse(&path);
             }
         }

@@ -148,6 +148,10 @@ for _, e in { "sidebar:rows", "sidebar:bookmarks-resize", "sidebar:agentgroup", 
 	table.insert(ENTRIES, e)
 end
 local ProjectMenu = require("./features/agent/projectmenu")
+-- The whole app zoomed (⌘+ ⌘−): the shell at 80, 100, 125 and 150%.
+for _, e in { "shell:zoom80", "shell:zoom100", "shell:zoom125", "shell:zoom150" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
@@ -237,6 +241,8 @@ ui.effect(function()
 			Palette.query:set(if e == "palette:query" then "git" else "")
 		end)
 	end
+	local zoom = tonumber(string.match(e, "^shell:zoom(%d+)$"))
+	H.mock.set_ui_zoom(if zoom then zoom / 100 else 1)
 	local light = e == "shell:light" or e == "sidebar:light"
 	local comfortable = e == "shell:comfortable"
 	H.appearance:set({ theme = if light then "light" else "dark", density = if comfortable then "comfortable" else "compact",

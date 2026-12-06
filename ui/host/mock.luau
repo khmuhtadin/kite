@@ -731,48 +731,60 @@ return function(H: any): { [string]: any }
 		end
 	end
 	local STEPS = { 25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500 }
-	local function zoomBy(dir: number)
+	local APP_STEPS = { 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 }
+	-- The step after `now` in `steps`: in (1), out (-1), or 100 (0); the last one at either end.
+	local function nextStep(steps: { number }, now: number, dir: number): number
+		if dir > 0 then
+			for _, p in steps do
+				if p > now then
+					return p
+				end
+			end
+			return now
+		elseif dir < 0 then
+			for i = #steps, 1, -1 do
+				if steps[i] < now then
+					return steps[i]
+				end
+			end
+			return now
+		end
+		return 100
+	end
+	local function pageZoomBy(dir: number)
 		local t = H.active()
 		if not t then
 			return
 		end
 		local s = site(t.url)
 		H.zoom:update(function(z)
-			local now = z.sites[s] or 100
-			local next = 100
-			if dir > 0 then
-				next = now
-				for _, p in STEPS do
-					if p > now then
-						next = p
-						break
-					end
-				end
-			elseif dir < 0 then
-				next = now
-				for i = #STEPS, 1, -1 do
-					if STEPS[i] < now then
-						next = STEPS[i]
-						break
-					end
-				end
-			end
+			local next = nextStep(STEPS, z.sites[s] or 100, dir)
 			z.sites[s] = if next == 100 then nil else next
 		end)
 	end
+	local function appZoomBy(dir: number)
+		H.zoom:set_key("ui", nextStep(APP_STEPS, math.round(H.zoom:peek().ui * 100), dir) / 100)
+	end
 	mock.zoom_in = function()
-		zoomBy(1)
+		appZoomBy(1)
 	end
 	mock.zoom_out = function()
-		zoomBy(-1)
+		appZoomBy(-1)
 	end
 	mock.zoom_reset = function()
-		zoomBy(0)
+		appZoomBy(0)
+	end
+	mock.page_zoom_in = function()
+		pageZoomBy(1)
+	end
+	mock.page_zoom_out = function()
+		pageZoomBy(-1)
+	end
+	mock.page_zoom_reset = function()
+		pageZoomBy(0)
 	end
 	mock.set_ui_zoom = function(z: number)
-		H.zoom:update(function(v)
-			v.ui = math.clamp(z, 0.25, 5)
-		end)
+		H.zoom:set_key("ui", math.clamp(z, 0.67, 2))
 	end
 	mock.new_private_tab = function(url: string?)
 		openTab(url, "Private tab")

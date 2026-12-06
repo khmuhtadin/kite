@@ -1,10 +1,10 @@
 --!strict
 -- Page features (contract.luau "Pages"): the omnibox's site chips (private, zoom, Boosts, ad blocking), the downloads
 -- button and its list, a page's JS dialogs as Kite sheets, and the private-tab lock.
---   Pages.commands()   zoom and the private tab (menu bar + shortcuts)
+--   Pages.commands()   zoom (the whole app; ⌥ the page alone) and the private tab (menu bar + shortcuts)
 --   Pages.chips()      the chips at the omnibox's right end: zoom (≠ 100%), Boosts, the shield with its count
 --   Pages.downloads()  the downloads button (a ring while any runs) and its popover
---   Pages.overlay()    over the page card: the dialog sheet, a site's permission prompt and the lock
+--   Pages.overlay()    over the page card: the dialog sheet, a site's permission prompt, the lock and the zoom's percent
 --   Pages.private(id)  whether a tab is private (tracked)
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -29,10 +29,19 @@ function Pages.commands()
 	ui.command { id = "zoom_reset", title = "Actual Size", menu = "View", key = "cmd+0", run = function()
 		H.act("zoom_reset")
 	end }
+	ui.command { id = "page_zoom_in", title = "Zoom Page In", menu = "View", key = "cmd+alt+=", run = function()
+		H.act("page_zoom_in")
+	end }
+	ui.command { id = "page_zoom_out", title = "Zoom Page Out", menu = "View", key = "cmd+alt+-", run = function()
+		H.act("page_zoom_out")
+	end }
+	ui.command { id = "page_zoom_reset", title = "Page Actual Size", menu = "View", key = "cmd+alt+0", run = function()
+		H.act("page_zoom_reset")
+	end }
 	ui.command { id = "new_private_tab", title = "New Private Tab", menu = "File", key = "cmd+shift+n", run = function()
 		H.act("new_private_tab")
 	end }
-	-- ⌘+/⌘−/⌘0 zoom the page; the UI's own zoom is the `kite.zoom.ui` setting.
+	-- ⌘+/⌘−/⌘0 zoom the whole app: the window here, the pages in Rust (zoom.rs).
 	ui.window.zoomable:set(false)
 	ui.effect(function()
 		ui.window.zoom:set(H.zoom:get().ui)
@@ -93,12 +102,12 @@ local function zoomChip(): any
 				end
 			end,
 			on_click = function()
-				H.act("zoom_reset")
+				H.act("page_zoom_reset")
 			end,
 			ui.text { function()
 				return percent() .. "%"
 			end },
-		}, "Reset zoom", "⌘0"))
+		}, "Reset page zoom", "⌥⌘0"))
 	end)
 end
 
@@ -991,6 +1000,56 @@ local function lock(): any
 	end)
 end
 
+-- The app's zoom as it changes: "110%" in the middle, fading after a moment.
+local function zoomToast(): any
+	local text = ui.state("zoom_toast", "")
+	local last = H.zoom:peek().ui
+	local shown = 0
+	ui.effect(function()
+		local z = H.zoom:get().ui
+		if z == last then
+			return
+		end
+		last = z
+		shown += 1
+		local mine = shown
+		text:set(math.round(z * 100) .. "%")
+		ui.after(900, function()
+			if mine == shown then
+				text:set("")
+			end
+		end)
+	end)
+	return ui.div {
+		absolute = true,
+		left = 0,
+		right = 0,
+		top = 0,
+		bottom = 0,
+		items = "center",
+		justify = "center",
+		ui.presence(function()
+			return if text:get() ~= "" then "on" else nil
+		end, function()
+			return ui.row {
+				h = 40,
+				px = 16,
+				items = "center",
+				rounded = T.radius.lg,
+				bg = C.elevated,
+				border = 1,
+				border_color = C.line,
+				shadow = T.shadow.overlay,
+				role = "status",
+				ui.text { text, text_size = 17, weight = 600, tabular = true, color = C.text },
+			}
+		end, {
+			enter = { opacity = { 0, 1 }, scale = { 0.96, 1 }, duration = M.fast, ease = M.ease.enter },
+			exit = { opacity = { 1, 0 }, duration = M.medium, ease = M.ease.exit },
+		}),
+	}
+end
+
 -- Everything Kite draws over the page itself, in the page card.
 function Pages.overlay(): any
 	return ui.div {
@@ -1004,6 +1063,7 @@ function Pages.overlay(): any
 		Passwords.offer(),
 		permission(),
 		sheet(),
+		zoomToast(),
 	}
 end
 

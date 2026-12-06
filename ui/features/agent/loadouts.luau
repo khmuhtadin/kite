@@ -3,7 +3,7 @@
 -- every agent's models, and the reasoning slider for agents that take an effort. A loadout is an agent, a model and
 -- an effort under a name (`kite.loadouts`, edited in Settings › Models).
 --   Loadouts.pill()            the pill with its popover (the open chat's loadout, else its model and effort)
---   Loadouts.slider(props)     the reasoning slider { value = () -> string?, efforts = () -> {string}, on_pick }
+--   Loadouts.slider(props)     the reasoning bar { value = () -> string?, efforts = () -> {string}, on_pick }
 --   Loadouts.commands()        ⌥1..⌥9 and ⌥⇥
 --   Loadouts.open              the popover's state
 local T = require("../../kit/tokens")
@@ -11,6 +11,7 @@ local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Logos = require("../../kit/logos")
 local Popover = require("../../kit/popover")
+local S = require("../../kit/shaders")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
@@ -154,71 +155,137 @@ local function tile(agent: string?): any
 	}
 end
 
--- The reasoning slider: a track with a stop per effort, filled up to the chosen one (none chosen: the agent's
--- default, nothing filled).
-function Loadouts.slider(props: { value: () -> string?, efforts: () -> { string }, on_pick: (string?) -> () }): any
-	local stops = ui.computed(props.efforts)
-	return ui.row {
-		h = 30,
-		p = 3,
-		gap = 2,
+-- The reasoning slider: one bar, dithered kite orange from the left up to the chosen effort (the i-th of n fills
+-- i/n; none chosen, the agent's default: nothing), a thumb at the fill's end and a tick per step. A click jumps, a
+-- drag snaps to the nearest effort, ←/→ step.
+local THUMB = 14
+
+Loadouts.slider = ui.component(function(props: { value: () -> string?, efforts: () -> { string }, on_pick: (string?) -> () }): any
+	local track = ui.ref()
+	local hot = ui.use_state(false)
+	local dragging = false
+
+	-- The chosen effort's place in the list (0: none).
+	local function at(): number
+		return table.find(props.efforts(), props.value() or "") or 0
+	end
+
+	local function pick(i: number)
+		local list = props.efforts()
+		local e = list[math.clamp(i, 1, #list)]
+		if e and e ~= props.value() then
+			props.on_pick(e)
+		end
+	end
+
+	local function pickAt(e: any)
+		local el = track:peek()
+		if el and el.width and el.width > 0 then
+			pick(math.floor((e.x - el.x) / el.width * #props.efforts() + 0.5))
+		end
+	end
+
+	local ticks = ui.computed(function()
+		local list = {}
+		for k = 1, #props.efforts() - 1 do
+			table.insert(list, k)
+		end
+		return list
+	end)
+
+	return ui.div {
+		ref = track,
+		relative = true,
 		w_full = true,
-		rounded = T.radius.md,
+		h = 22,
+		rounded = T.radius.sm,
 		bg = C.inset,
 		border = 1,
 		border_color = C.line_subtle,
-		role = "radiogroup",
+		overflow = "hidden",
+		cursor = "pointer",
+		focusable = true,
+		focus = { outline = 2, outline_color = C.accent, outline_offset = 1 },
+		role = "slider",
 		label = "Reasoning",
-		ui.each(stops, function(e: string)
-			local filled = ui.computed(function()
-				local list, v = props.efforts(), props.value()
-				local at, mine = 0, 0
-				for i, x in list do
-					if x == v then
-						at = i
-					end
-					if x == e then
-						mine = i
-					end
-				end
-				return mine <= at
-			end)
-			local on = ui.computed(function()
-				return props.value() == e
-			end)
-			return B.pressable {
-				press_scale = 1,
-				grow = 1,
-				basis = 0,
-				h_full = true,
-				justify = "center",
-				rounded = T.radius.sm,
-				role = "radio",
-				label = EFFORT_LABEL[e] or e,
-				checked = on,
-				bg = ui.tween(filled, { from = C.clear, to = C.accent_wash, duration = M.fast }),
-				hover = { bg = C.raised },
-				on_click = function()
-					props.on_pick(if props.value() == e then nil else e)
+		min = 0,
+		max = 1,
+		value = ui.computed(function()
+			local n = #props.efforts()
+			return if n > 0 then at() / n else 0
+		end),
+		value_text = function()
+			return Loadouts.effortLabel(props.value())
+		end,
+		on_hover = function(inside: boolean)
+			hot:set(inside)
+		end,
+		on_press = function(e: any)
+			dragging = true
+			pickAt(e)
+		end,
+		on_pointer_move = function(e: any)
+			if dragging then
+				pickAt(e)
+			end
+		end,
+		on_release = function()
+			dragging = false
+		end,
+		on_key = function(e: any)
+			if e.key == "ArrowLeft" or e.key == "ArrowRight" then
+				pick(at() + (if e.key == "ArrowLeft" then -1 else 1))
+				return true
+			end
+			return false
+		end,
+		ui.each(ticks, function(k: number)
+			return ui.div {
+				absolute = true,
+				top = 7,
+				w = 1.5,
+				h = 6,
+				rounded = 1,
+				bg = C.line_strong,
+				hidden = function()
+					return k <= at()
 				end,
-				ui.div {
-					w = ui.tween(on, { from = 4, to = 14, duration = M.base, ease = M.ease.out }),
-					h = 4,
-					rounded = T.radius.pill,
-					bg = ui.tween(on, { from = C.line_strong, to = C.accent, duration = M.fast }),
-				},
+				left = function()
+					return string.format("%.2f%%", k / #props.efforts() * 100)
+				end,
 			}
-		end, {
-			key = function(e: string)
-				return e
+		end, { absolute = true, left = 0, top = 0, right = 0, bottom = 0 }),
+		ui.div {
+			absolute = true,
+			left = 0,
+			top = 0,
+			bottom = 0,
+			min_w = THUMB + 2,
+			rounded = T.radius.sm,
+			bg = C.accent_wash,
+			w = function()
+				local n = #props.efforts()
+				return string.format("%.2f%%", if n > 0 then at() / n * 100 else 0)
 			end,
-			direction = "row",
-			gap = 2,
-			grow = 1,
-			h_full = true,
-		}),
+			layout = if M.reduced then nil else "width",
+			layout_duration = M.medium,
+			layout_ease = M.ease.out,
+			ui.div(S.fill({ absolute = true, left = 0, top = 0, bottom = 0, right = THUMB / 2 }, S.recipe.bar, C.accent)),
+			ui.div {
+				absolute = true,
+				right = 1,
+				top = 1,
+				bottom = 1,
+				w = THUMB,
+				rounded = T.radius.xs,
+				items = "center",
+				justify = "center",
+				bg = ui.tween(hot, { from = C.accent, to = C.accent_text, duration = M.fast }),
+				ui.div { w = 1.5, h = 6, rounded = 1, bg = C.on_accent },
+			},
+		},
 	}
-end
+end)
 
 local function reasoning(): any
 	return ui.show(function()

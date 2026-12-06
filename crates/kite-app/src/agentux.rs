@@ -16,6 +16,8 @@ pub const ACTIONS: &[&str] = &[
     "save_mcp_server",
     "remove_mcp_server",
     "set_skill_enabled",
+    "skills_refresh",
+    "skills_reveal",
     "memory_open",
     "memory_save",
     "memory_delete",
@@ -57,6 +59,8 @@ pub fn invoke(name: &str, arg: &Json) {
         "save_mcp_server" => mcp_servers::save(arg),
         "remove_mcp_server" => mcp_servers::remove(arg.as_str().unwrap_or("")),
         "set_skill_enabled" => skills::set_enabled(s("name"), arg["enabled"].as_bool().unwrap_or(true)),
+        "skills_refresh" => skills::publish(),
+        "skills_reveal" => skills::reveal(),
         "set_ai_enabled" => ai::set(arg.as_bool().unwrap_or(true)),
         _ if memory::invoke(name, arg) => {}
         _ if awareness::invoke(name, arg) => {}

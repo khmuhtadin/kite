@@ -373,11 +373,11 @@ function P.automations(): any
 		ui.show(function()
 			return #proposals:get() > 0
 		end, function()
-			return ui.column {
-				gap = 32,
-				K.label("Waiting for you"),
+			return K.section {
+				title = "Waiting for you",
 				ui.column {
-					rounded = T.radius.lg,
+					w_full = true,
+					rounded = 12,
 					border = 1,
 					border_color = C.warning_line,
 					bg = C.card,
@@ -388,63 +388,130 @@ function P.automations(): any
 				},
 			}
 		end),
-		K.label("Scheduled", ui.show(function()
-			return draft.editing:get() == nil
-		end, function()
-			return B.button { "New automation", tone = "ghost", size = "sm", icon = "plus", on_click = function()
-				edit(nil)
-			end }
-		end)),
-		ui.show(function()
-			return draft.editing:get() ~= nil
-		end, editor),
-		ui.show(function()
-			return #active:get() > 0
-		end, function()
-			return K.listCard(active, automationRow, function(a: any)
-				return a.id .. tostring(a.enabled) .. tostring(a.last_status) .. a.name .. a.schedule
-			end)
-		end, function()
-			return K.emptyNote("Nothing scheduled", "Make one with New automation, or ask an agent: \"every morning, summarize my inbox\".")
-		end)
+		K.section {
+			title = "Scheduled",
+			action = ui.show(function()
+				return draft.editing:get() == nil
+			end, function()
+				return K.link { label = "New automation", on_click = function()
+					edit(nil)
+				end }
+			end),
+			ui.show(function()
+				return draft.editing:get() ~= nil
+			end, editor),
+			ui.show(function()
+				return #active:get() > 0
+			end, function()
+				return K.listCard(active, automationRow, function(a: any)
+					return a.id .. tostring(a.enabled) .. tostring(a.last_status) .. a.name .. a.schedule
+				end)
+			end, function()
+				return K.emptyNote("Nothing scheduled", "Make one with New automation, or ask an agent: \"every morning, summarize my inbox\".")
+			end),
+		}
 	)
 end
 
 -- ── Skills ──────────────────────────────────────────────────────────────────────────────────────────────────────
-local function skillRow(s: { name: string, description: string, enabled: boolean, builtin: boolean }): any
-	return K.row {
-		lead = K.iconTile("book", if s.enabled then C.accent_text else nil, if s.enabled then C.accent_wash else nil),
-		title = s.name,
-		note = s.description,
-		control = ui.row {
-			gap = 10,
-			items = "center",
-			if s.builtin then K.pill("Built in", C.text_muted, C.raised) else nil,
-			Toggle {
-				label = s.name,
-				on = function()
-					return s.enabled
-				end,
-				on_change = function(on: boolean)
-					H.act("set_skill_enabled", { name = s.name, enabled = on })
-				end,
-			},
+local skillQuery = ui.state("skills_query", "")
+
+local function searchBox(): any
+	return ui.row {
+		h = 32,
+		px = 10,
+		gap = 8,
+		w_full = true,
+		items = "center",
+		rounded = T.radius.md,
+		bg = C.card,
+		color = C.text_muted,
+		Icons.icon("search", 13),
+		ui.input {
+			label = "Search skills",
+			value = skillQuery,
+			placeholder = "Search skills",
+			placeholder_color = C.text_faint,
+			grow = 1,
+			min_w = 0,
+			h_full = true,
+			p = 0,
+			border = 0,
+			focus = { border = 0, outline = 0 },
+			bg = C.clear,
+			color = C.text,
+			caret_color = C.accent,
+			text_size = T.type.body.size,
 		},
 	}
 end
 
+local function skillRow(s: { name: string, description: string, enabled: boolean, builtin: boolean }): any
+	return K.toggleRow {
+		lead = K.iconTile("book", if s.enabled then C.accent_text else nil, if s.enabled then C.accent_wash else nil),
+		title = s.name,
+		note = s.description,
+		on = function()
+			return s.enabled
+		end,
+		on_change = function(on: boolean)
+			H.act("set_skill_enabled", { name = s.name, enabled = on })
+		end,
+	}
+end
+
+-- The skills, built in or not, that the search finds.
+local function skillList(builtin: boolean): any
+	return ui.computed(function()
+		local q = string.lower(skillQuery:get())
+		local list = {}
+		for _, s in H.skills:get() do
+			local hay = string.lower(s.name .. " " .. s.description)
+			if s.builtin == builtin and string.find(hay, q, 1, true) then
+				table.insert(list, s)
+			end
+		end
+		return list
+	end)
+end
+
+local function skillKey(s: any): string
+	return s.name .. tostring(s.enabled)
+end
+
 function P.skills(): any
+	H.act("skills_refresh")
+	skillQuery:set("")
+	local yours = skillList(false)
+	local builtin = skillList(true)
 	return K.page(
 		"Skills",
-		"Know-how agents load when it fits: how to use Kite's tools, how a site works. They live in ~/Kite/skills as SKILL.md folders; add your own there.",
+		"Know-how agents load when a task calls for it: how to use Kite's tools, how a site works. Each is a folder with a SKILL.md in ~/Kite/skills.",
+		searchBox(),
+		K.section {
+			title = "Yours",
+			action = K.link { label = "Show in Finder", icon = "external", on_click = function()
+				H.act("skills_reveal")
+			end },
+			ui.show(function()
+				return #yours:get() > 0
+			end, function()
+				return K.listCard(yours, skillRow, skillKey)
+			end, function()
+				return K.emptyNote(
+					if skillQuery:get() == "" then "No skills of yours yet" else "No match",
+					"Put a folder with a SKILL.md in ~/Kite/skills. Its front matter's description tells agents when to use it."
+				)
+			end),
+		},
 		ui.show(function()
-			return #H.skills:get() > 0
+			return #builtin:get() > 0
 		end, function()
-			return K.listCard(H.skills, skillRow, function(s: any)
-				return s.name .. tostring(s.enabled)
-			end)
-		end, function()
-			return K.emptyNote("No skills", "Put a folder with a SKILL.md in ~/Kite/skills.")
+			return K.section {
+				title = "Built in",
+				action = K.hint("Ship with Kite"),
+				K.listCard(builtin, skillRow, skillKey),
+			}
 		end)
 	)
 end

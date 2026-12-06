@@ -1,12 +1,12 @@
 --!strict
--- Settings › Organization › Tabs: tidy and duplicates, sleeping tabs (`kite.tab_sleep`), and the archive
+-- Settings › Organization › Tabs: tidy and duplicates, and the archive
 -- (`kite.archive_hours`, `kite.archive`).
 local H = require("../host")
 local K = require("./settings_kit")
 
 local P = {}
 
--- Sleep after, in minutes: 0 follows the memory mode (Performance).
+-- Sleep after, in minutes (Performance): 0 follows the memory mode.
 P.SLEEP_AFTER = {
 	{ 0, "Automatic" },
 	{ 15, "15 minutes" },
@@ -17,14 +17,6 @@ P.SLEEP_AFTER = {
 }
 local ARCHIVE_AFTER = { { 6, "6 hours" }, { 12, "12 hours" }, { 24, "24 hours" }, { 168, "7 days" }, { 720, "30 days" } }
 
-local function sleep(): any
-	return H.tab_sleep:get()
-end
-
-local function setSleep(change: { [string]: any })
-	H.act("set_tab_sleep", change)
-end
-
 local function plural(n: number, word: string): string
 	return n .. " " .. word .. (if n == 1 then "" else "s")
 end
@@ -32,7 +24,7 @@ end
 function P.page(): any
 	return K.page(
 		"Tabs",
-		"How tabs are grouped, put to sleep and archived.",
+		"How tabs are tidied and archived. Sleeping tabs are in Performance.",
 		K.section {
 			title = "Tidy",
 			K.card({
@@ -57,65 +49,6 @@ function P.page(): any
 					control = K.action { label = "Close", on_click = function()
 						H.act("close_duplicate_tabs")
 					end },
-				},
-			}),
-		},
-		K.section {
-			title = "Sleeping tabs",
-			K.card({
-				K.toggleRow {
-					title = "Put idle tabs to sleep",
-					note = "Tabs you haven't looked at for a while give their memory back. They stay in the sidebar and wake when you select them.",
-					on = function()
-						return sleep().enabled
-					end,
-					on_change = function(on: boolean)
-						setSleep({ enabled = on })
-					end,
-				},
-				K.row {
-					title = "Sleep after",
-					note = "Counted from when the tab went out of sight. Automatic follows the memory mode in Performance.",
-					disabled = function()
-						return not sleep().enabled
-					end,
-					control = K.select {
-						label = "Sleep after",
-						w = 130,
-						value = function()
-							return sleep().minutes
-						end,
-						options = P.SLEEP_AFTER,
-						on_pick = function(m: number)
-							setSleep({ minutes = m })
-						end,
-					},
-				},
-				K.row {
-					title = "Sleep other tabs now",
-					note = "Every tab you can't see goes to sleep now, except those that stay awake.",
-					control = K.action { label = "Sleep now", on_click = function()
-						H.act("sleep_other_tabs")
-					end },
-				},
-			}),
-		},
-		K.section {
-			title = "Never sleep",
-			K.card({
-				K.row {
-					title = "Always awake",
-					note = "The tab on screen, and tabs playing sound or using the camera or microphone.",
-				},
-				K.toggleRow {
-					title = "Pinned tabs",
-					note = "Pinned tabs sleep like the rest unless this is on.",
-					on = function()
-						return sleep().keep_pinned
-					end,
-					on_change = function(on: boolean)
-						setSleep({ keep_pinned = on })
-					end,
 				},
 			}),
 		},

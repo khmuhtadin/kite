@@ -1,6 +1,6 @@
 --!strict
 -- Settings › Performance: the memory mode (how long hidden tabs stay awake under Automatic) and sleeping tabs
--- (`kite.tab_sleep`; their own settings are on Organization › Tabs).
+-- (`kite.tab_sleep`): when idle tabs sleep and which never do.
 local H = require("../host")
 local K = require("./settings_kit")
 local Tabs = require("./settings_tabs")
@@ -30,23 +30,6 @@ local function mode(): { string }
 	return MODES[2]
 end
 
--- When idle tabs sleep now: Never, the mode's time under Automatic, or the chosen time.
-local function sleepAfter(): string
-	local s = sleep()
-	if not s.enabled then
-		return "Never"
-	end
-	if s.minutes == 0 then
-		return mode()[3]
-	end
-	for _, o in Tabs.SLEEP_AFTER do
-		if o[1] == s.minutes then
-			return o[2]
-		end
-	end
-	return s.minutes .. " minutes"
-end
-
 function P.page(): any
 	return K.page(
 		"Performance",
@@ -70,27 +53,41 @@ function P.page(): any
 						end,
 					},
 				},
-				K.row {
-					title = "Idle tabs sleep after",
-					note = "Sleeping tabs give their memory back and wake when you select them.",
-					chevron = true,
-					control = K.hint(sleepAfter),
-					on_click = function()
-						ui.state("settings_page", "general"):set("tabs")
-					end,
-				},
+			}),
+		},
+		K.section {
+			title = "Sleeping tabs",
+			K.card({
 				K.toggleRow {
-					title = "Keep pinned tabs awake",
-					note = "Pinned tabs never sleep, however long they've been hidden. Off, they sleep like the rest.",
+					title = "Put idle tabs to sleep",
+					note = "Tabs you haven't looked at for a while give their memory back. They stay in the sidebar and wake when you select them.",
 					on = function()
-						return sleep().keep_pinned
+						return sleep().enabled
 					end,
 					on_change = function(on: boolean)
-						H.act("set_tab_sleep", { keep_pinned = on })
+						H.act("set_tab_sleep", { enabled = on })
 					end,
 				},
 				K.row {
-					title = "Sleeping now",
+					title = "Sleep after",
+					note = "Counted from when the tab went out of sight. Automatic follows the memory mode above.",
+					disabled = function()
+						return not sleep().enabled
+					end,
+					control = K.select {
+						label = "Sleep after",
+						w = 130,
+						value = function()
+							return sleep().minutes
+						end,
+						options = Tabs.SLEEP_AFTER,
+						on_pick = function(m: number)
+							H.act("set_tab_sleep", { minutes = m })
+						end,
+					},
+				},
+				K.row {
+					title = "Sleep other tabs now",
 					note = function()
 						local asleep, all = 0, 0
 						for _, t in H.tabs:get() do
@@ -99,11 +96,30 @@ function P.page(): any
 								asleep += 1
 							end
 						end
-						return asleep .. " of " .. all .. " tabs are asleep."
+						return asleep .. " of " .. all .. " tabs are asleep. Every tab you can't see goes to sleep now, except those that stay awake."
 					end,
 					control = K.action { label = "Sleep now", on_click = function()
 						H.act("sleep_other_tabs")
 					end },
+				},
+			}),
+		},
+		K.section {
+			title = "Never sleep",
+			K.card({
+				K.row {
+					title = "Always awake",
+					note = "The tab on screen, and tabs playing sound or using the camera or microphone.",
+				},
+				K.toggleRow {
+					title = "Pinned tabs",
+					note = "Pinned tabs sleep like the rest unless this is on.",
+					on = function()
+						return sleep().keep_pinned
+					end,
+					on_change = function(on: boolean)
+						H.act("set_tab_sleep", { keep_pinned = on })
+					end,
 				},
 			}),
 		}

@@ -1,7 +1,7 @@
 --!strict
 -- The new-tab page, drawn where the page is while the active tab is a new tab ("about:blank": Rust keeps that page
 -- hidden). Kite's dithered orb and one field: Search goes to what was typed in this tab (bookmark and history
--- suggestions under the field); Agent starts a chat with it in the agent panel. Tab switches the mode, ⌘↵ always
+-- suggestions under the field); Agent starts a full-screen chat with it. Tab switches the mode, ⌘↵ always
 -- asks the agent, and the mode is remembered. The mic dictates into the field (hold to talk).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -44,12 +44,13 @@ local function toggleMode()
 	Newtab.mode:set(if Newtab.mode:peek() == "agent" then "search" else "agent")
 end
 
--- A new chat with the open chat's agent (else the first one found), its first message the prompt.
+-- A new full-screen chat with the open chat's agent (else the first one found), its first message the prompt.
 local function ask(prompt: string)
 	local chat = H.chat:peek()
 	local first = H.agents:peek()[1]
 	local agent = if chat then chat.agent elseif first then first.id else "claude-code"
 	H.act("new_chat", { agent = agent })
+	H.act("agent_fullscreen", true)
 	H.act("send_message", prompt)
 	Newtab.text:set("")
 end

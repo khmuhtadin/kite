@@ -133,7 +133,7 @@ return function(H: any, mock: { [string]: any })
 			H.import_progress:set({
 				running = true,
 				current = { browser = "dia", profile = "Profile 1", kind = "history", done = 1310, total = 2240 },
-				results = { { browser = "dia", profile = "Default", kite_profile = "dia-maya", counts = { bookmarks = 37, pins = 5, spaces = 3, history = 8412, extensions = 10, passwords = 2, cookies = 6431 }, errors = {} } },
+				results = { { browser = "dia", profile = "Default", kite_profile = "dia-maya", counts = { bookmarks = 37, pinned = 5, spaces = 3, history = 8412, extensions = 10, passwords = 2, cookies = 6431 }, errors = {} } },
 			})
 		elseif name == "done" then
 			H.profiles:update(function(list)
@@ -146,10 +146,10 @@ return function(H: any, mock: { [string]: any })
 			H.import_progress:set({
 				running = false,
 				results = {
-					{ browser = "dia", profile = "Default", kite_profile = "dia-maya", counts = { bookmarks = 37, pins = 5, spaces = 3, history = 8412, extensions = 10, passwords = 2, cookies = 6431 }, errors = {} },
-					{ browser = "dia", profile = "Profile 1", kite_profile = "dia-work", counts = { bookmarks = 112, pins = 8, spaces = 2, history = 2240, extensions = 4 },
+					{ browser = "dia", profile = "Default", kite_profile = "dia-maya", counts = { bookmarks = 37, pinned = 5, spaces = 3, history = 8412, extensions = 10, passwords = 2, cookies = 6431 }, errors = {} },
+					{ browser = "dia", profile = "Profile 1", kite_profile = "dia-work", counts = { bookmarks = 112, pinned = 8, spaces = 2, history = 2240, extensions = 4 },
 						errors = { "Sign-ins and logins weren't imported: macOS didn't give Kite the Keychain password (Dia Safe Storage). Import this profile again and choose Always Allow." } },
-					{ browser = "aside", profile = "Default", kite_profile = "aside-personal", counts = { bookmarks = 214, pins = 12, spaces = 4, history = 12880, extensions = 6, passwords = 41, cookies = 9120 }, errors = {} },
+					{ browser = "aside", profile = "Default", kite_profile = "aside-personal", counts = { bookmarks = 214, pinned = 12, spaces = 4, history = 12880, extensions = 6, passwords = 41, cookies = 9120 }, errors = {} },
 				},
 			})
 		else

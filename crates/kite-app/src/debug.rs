@@ -19,6 +19,7 @@
 //!   press <keys>          one key with modifiers wherever the focus is: "enter", "esc", "tab", "cmd+shift+a", "opt+1"
 //!   drag <x> <y> <x2> <y2> [<x3> <y3> …] [ms] a left drag through those points (window points), as a hand does:
 //!                         the window made key, one event per frame, resting `ms` at each point after the first
+//!   scroll <x> <y> <dy>   the wheel over that point (window points), dy lines (positive: down the content)
 //!   click <x> <y>         a left click at window points from the top left (as `snap` shows them, halved)
 //!   invoke <action> [json] a host action, as `ui.invoke(action, arg)` (agent_runner.rs)
 //!
@@ -152,6 +153,12 @@ fn run(host: &ScriptHost, line: &str) {
                 // The release where the last point is.
                 path.push(*points.last().unwrap());
                 mouse(&path);
+            }
+        }
+        "scroll" => {
+            let v: Vec<f64> = arg.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            if v.len() == 3 {
+                scroll(v[0], v[1], v[2] as i32);
             }
         }
         "key" => cmd_key(arg.chars().next().unwrap_or('a')),
@@ -311,6 +318,48 @@ fn mouse(path: &[(f64, f64)]) {
     }
 }
 
+/// The pointer moved to (x, y) of the main window, then the wheel turned `lines` there: to the frontmost Kite
+/// window at that point (a popup or dialog is a window of its own), as AppKit would hand them to its view.
+fn scroll(x: f64, y: f64, lines: i32) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::NSPoint;
+    let mtm = objc2::MainThreadMarker::new().unwrap();
+    let Some(main) = main_window(mtm) else { return };
+    let f = main.frame();
+    let at_screen = NSPoint::new(f.origin.x + x, f.origin.y + f.size.height - y);
+    let inside = |w: &objc2_app_kit::NSWindow| {
+        let r = w.frame();
+        w.isVisible() && at_screen.x >= r.origin.x && at_screen.x < r.origin.x + r.size.width && at_screen.y >= r.origin.y && at_screen.y < r.origin.y + r.size.height
+    };
+    let main_number = main.windowNumber();
+    let window = objc2_app_kit::NSApp(mtm).windows().iter().filter(|w| w.windowNumber() != main_number).find(|w| inside(w)).unwrap_or(main);
+    let Some(view) = window.contentView() else { return };
+    let r = window.frame();
+    let point = NSPoint::new(at_screen.x - r.origin.x, at_screen.y - r.origin.y);
+    let moved = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::MouseMoved, point, NSEventModifierFlags::empty(), 0., window.windowNumber(), None, 0, 0, 0.,
+    );
+    if let Some(moved) = moved {
+        view.mouseMoved(&moved);
+    }
+    let screen_h = objc2_app_kit::NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
+    let global = CGPoint { x: point.x, y: screen_h - point.y };
+    unsafe {
+        let cg = CGEventCreateScrollWheelEvent2(std::ptr::null(), 1, 1, -lines, 0, 0);
+        if cg.is_null() {
+            return;
+        }
+        // An NSEvent made from a CGEvent has no window: its location is the screen's (from the bottom left). Placed
+        // so that it reads as the point in the window.
+        CGEventSetLocation(cg, global);
+        let event: Option<objc2::rc::Retained<NSEvent>> = objc2::msg_send![objc2::class!(NSEvent), eventWithCGEvent: cg];
+        CFRelease(cg);
+        if let Some(event) = event {
+            view.scrollWheel(&event);
+        }
+    }
+}
+
 fn press(keys: &str) {
     use objc2_app_kit::NSEventModifierFlags as M;
     let mut flags = M::empty();
@@ -441,6 +490,14 @@ unsafe extern "C" {
     fn CGWindowListCreateImageFromArray(bounds: CGRect, windows: CFTypeRef, image_option: u32) -> CFTypeRef;
     fn CGMainDisplayID() -> u32;
     fn CGDisplayIsAsleep(display: u32) -> u32;
+    fn CGEventCreateScrollWheelEvent2(source: CFTypeRef, units: u32, count: u32, w1: i32, w2: i32, w3: i32) -> CFTypeRef;
+    fn CGEventSetLocation(event: CFTypeRef, at: CGPoint);
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
 }
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {

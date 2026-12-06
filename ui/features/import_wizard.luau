@@ -145,7 +145,8 @@ local function payload(): { any }
 	for _, it in selected() do
 		local kinds = {}
 		for _, kd in KINDS do
-			kinds[kd.id] = it.k.kinds[kd.id]:peek()
+			-- A kind with nothing to bring stays off (an empty Login Data would still ask for the Keychain).
+			kinds[kd.id] = it.k.kinds[kd.id]:peek() and (it.p.counts[kd.count] or 0) > 0
 		end
 		local target = it.k.target:peek()
 		local name = string.match(it.k.name:peek(), "^%s*(.-)%s*$")
@@ -696,7 +697,8 @@ local function reviewStep(): any
 		K.card(rows),
 		ui.show(function()
 			for _, it in selected() do
-				if it.p.needs == "keychain" and (it.k.kinds.cookies:get() or it.k.kinds.passwords:get()) then
+				local c = it.p.counts
+				if it.p.needs == "keychain" and ((it.k.kinds.cookies:get() and c.cookies > 0) or (it.k.kinds.passwords:get() and c.passwords > 0)) then
 					return true
 				end
 			end
@@ -845,7 +847,7 @@ local function doneRow(r: any): any
 			ui.text { if kp then kp.name else profileName(r.browser, r.profile), weight = 500, text_size = T.type.label.size + 0.5 },
 			ui.text {
 				summary(function(kd: any): number?
-					return r.counts[kd.id]
+					return r.counts[kd.count]
 				end),
 				color = C.text_muted,
 				text_size = T.type.small.size,

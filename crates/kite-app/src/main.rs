@@ -270,6 +270,9 @@ fn actions(host: &ScriptHost) {
         let url = text(&arg).map(|t| tabs::fix_url(&t)).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
         // In the current space's profile (`set_space_profile`).
         profiles::open(&profiles::for_new_tab(), &url);
+        if url == tabs::NEW_TAB_URL {
+            tabs::focus_new_tab_field();
+        }
     });
     host.action("close_tab", |arg| {
         tabs::with(|t| {

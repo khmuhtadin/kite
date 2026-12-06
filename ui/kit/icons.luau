@@ -67,8 +67,6 @@ local PATHS = {
 	zoom = svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6M11 8v6"/>'),
 	pin = svg('<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6"/>'),
 	reveal = svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
-	-- Kite's mark: the kite and its tail.
-	kite = svg('<path d="M12 2.5l6.5 7-6.5 7-6.5-7z"/><path d="M12 2.5v14M5.5 9.5h13"/><path d="M12 16.5c-1 2 1 2.5 0 4.5"/>'),
 	mic = svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
 	hand = svg('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7 6 6 0 0 1-5-2.7L3.3 15a1.5 1.5 0 0 1 2.4-1.8L8 15.5"/>'),
 	play = svg('<path d="M7 4.5v15l12-7.5z"/>'),
@@ -120,6 +118,9 @@ local M = {}
 -- An icon node: `name` from PATHS, `size` in points (16 by default).
 function M.icon(name: string, size: number?): any
 	local s = size or T.size.icon
+	if name == "kite" then
+		return ui.svg { src = "assets/logos/kite.svg", w = s, h = s, tint = "currentColor", shrink = 0 }
+	end
 	return ui.svg { code = PATHS[name], w = s, h = s, tint = "currentColor", shrink = 0 }
 end
 

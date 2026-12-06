@@ -1024,4 +1024,12 @@ end
 export type RememberedRule = { category: string, subject: string, allow: boolean }
 table.insert(M.actions, "forget_rule")
 
+-- ── Skills folder (Settings › Skills) ──────────────────────────────────────────────────────────────────────────────
+-- Actions:
+--   skills_refresh  no arg: republish `kite.skills` (Settings › Skills opens; folders added by hand show up)
+--   skills_reveal   no arg: ~/Kite/skills in Finder
+for _, name in { "skills_refresh", "skills_reveal" } do
+	table.insert(M.actions, name)
+end
+
 return M

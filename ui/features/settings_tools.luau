@@ -1,6 +1,6 @@
 --!strict
--- Settings › MCP servers (Kite's own server other agents can use, one-click setup for Claude Code and Codex, and the
--- user's own MCP servers over stdio or http).
+-- Settings › MCP servers (the user's own MCP servers over stdio or http, and Kite's own server other agents can use,
+-- with one-click setup for Claude Code and Codex).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Field = require("../kit/field")
@@ -20,7 +20,7 @@ local function externalRow(id: string, name: string): any
 		return H.external:get()[id] == true
 	end)
 	return K.row {
-		lead = Names.chip(H.agent(id) or { id = id, name = name, kind = "acp", models = {} }, 34, C.card),
+		lead = Names.chip(H.agent(id) or { id = id, name = name, kind = "acp", models = {} }, 28, C.card),
 		title = "Use Kite with " .. name,
 		note = function()
 			return if on:get()
@@ -44,6 +44,7 @@ local function externalRow(id: string, name: string): any
 	}
 end
 
+local adding = ui.state("mcp_adding", false)
 local server = {
 	name = ui.state("mcp_name", ""),
 	kind = ui.state("mcp_kind", "stdio"),
@@ -71,7 +72,7 @@ local function serverRow(s: { name: string, command: string, url: string, env_ke
 	return ui.row {
 		px = 16,
 		py = 13,
-		gap = 14,
+		gap = 12,
 		items = "center",
 		K.iconTile(if http then "globe" else "terminal", C.accent_text, C.accent_wash),
 		ui.column {
@@ -94,6 +95,33 @@ local function serverRow(s: { name: string, command: string, url: string, env_ke
 	}
 end
 
+-- The line to add Kite to any MCP client by hand, with Copy.
+local function manualLine(): any
+	return ui.column {
+		px = 16,
+		py = 14,
+		gap = 8,
+		ui.text { "Or by hand, for any MCP client", text_size = T.type.small.size, color = C.text_secondary, weight = 500 },
+		ui.row {
+			h = 40,
+			pl = 14,
+			pr = 5,
+			gap = 10,
+			items = "center",
+			rounded = T.radius.md,
+			bg = C.inset,
+			border = 1,
+			border_color = C.line_subtle,
+			ui.text { "$", color = C.accent_text, font = T.font.mono, text_size = T.type.mono.size },
+			ui.text { P.MCP_LINE, grow = 1, font = T.font.mono, text_size = T.type.mono.size, selectable = true, truncate = true },
+			B.button { "Copy", size = "sm", icon = "copy", on_click = function()
+				ui.clipboard.write(P.MCP_LINE)
+				Toast.show("Copied to the clipboard", { kind = "success" })
+			end },
+		},
+	}
+end
+
 local function saveServer()
 	local name = server.name:peek()
 	local target = server.target:peek()
@@ -111,6 +139,7 @@ local function saveServer()
 	local http = server.kind:peek() == "http"
 	H.act("save_mcp_server", { name = name, command = if http then nil else target, url = if http then target else nil, env = env })
 	Toast.show("Saved " .. name, { kind = "success" })
+	adding:set(false)
 	server.name:set("")
 	server.target:set("")
 	server.env:set("")
@@ -157,8 +186,12 @@ local function serverForm(): any
 		ui.row {
 			px = 16,
 			py = 12,
+			gap = 8,
 			justify = "end",
 			bg = C.window,
+			B.button { "Cancel", tone = "ghost", on_click = function()
+				adding:set(false)
+			end },
 			B.button { "Add server", tone = "primary", icon = "plus", on_click = saveServer },
 		},
 	})
@@ -167,75 +200,51 @@ end
 function P.mcp(): any
 	return K.page(
 		"MCP servers",
-		"Kite serves its tabs to other agents, and gives its own agents the MCP servers you add. Their tools ask before each use.",
-		K.label("Kite's server"),
-		K.card({
-			K.row {
-				lead = K.iconTile("kite", C.accent_text, C.accent_wash),
-				title = "Kite MCP",
-				mono_note = true,
-				note = function()
-					local m = H.mcp:get()
-					return if m.running then "127.0.0.1:" .. m.port .. "  ·  token in mcp.json" else "Starts with Kite (off while Kite AI is off)"
-				end,
-				control = ui.switch(function()
-					return if H.mcp:get().running then "on" else "off"
-				end, {
-					on = K.pill("Listening", C.done, C.orb_done),
-					off = K.pill("Not running", C.text_muted, C.raised),
-				}),
-			},
-			K.row {
-				lead = K.iconTile("terminal"),
-				title = "The kite command",
-				mono_note = true,
-				note = "kite \"task\"  ·  kite session list",
-				control = ui.show(H.cli_installed, function()
-					return K.pill("Installed", C.done, C.orb_done)
-				end, function()
-					return B.button { "Install kite command", size = "sm", icon = "terminal", on_click = function()
-						H.act("install_cli")
-					end }
-				end),
-			},
-			externalRow("claude-code", "Claude Code"),
-			externalRow("codex", "Codex"),
-			ui.column {
-				px = 16,
-				py = 14,
-				gap = 8,
-				ui.text { "Or by hand, for any MCP client", text_size = T.type.small.size, color = C.text_secondary, weight = 500 },
-				ui.row {
-					h = 40,
-					pl = 14,
-					pr = 5,
-					gap = 10,
-					items = "center",
-					rounded = T.radius.md,
-					bg = C.inset,
-					border = 1,
-					border_color = C.line_subtle,
-					ui.text { "$", color = C.accent_text, font = T.font.mono, text_size = T.type.mono.size },
-					ui.text { P.MCP_LINE, grow = 1, font = T.font.mono, text_size = T.type.mono.size, selectable = true, truncate = true },
-					B.button { "Copy", size = "sm", icon = "copy", on_click = function()
-						ui.clipboard.write(P.MCP_LINE)
-						Toast.show("Copied to the clipboard", { kind = "success" })
-					end },
+		"Tools from other apps that Kite's agents can use in chats, and Kite's own server for agents outside Kite. Their tools ask before each use.",
+		K.section {
+			title = "Added",
+			action = ui.show(adding, function()
+				return K.hint("A command Kite starts, or an http URL")
+			end, function()
+				return K.link { label = "Add server", on_click = function()
+					adding:set(true)
+				end }
+			end),
+			ui.show(adding, serverForm),
+			ui.show(function()
+				return #H.mcp_servers:get() > 0
+			end, function()
+				return K.listCard(H.mcp_servers, serverRow, function(s: any)
+					return s.name
+				end)
+			end, function()
+				return K.emptyNote("No servers yet", "Add one with Add server: a command Kite starts (stdio) or an http URL.")
+			end),
+		},
+		K.section {
+			title = "Kite's server",
+			action = K.hint("Your tabs, for agents outside Kite"),
+			K.card({
+				K.row {
+					lead = K.iconTile("kite", C.accent_text, C.accent_wash),
+					title = "Kite MCP",
+					mono_note = true,
+					note = function()
+						local m = H.mcp:get()
+						return if m.running then "127.0.0.1:" .. m.port .. "  ·  token in mcp.json" else "Starts with Kite (off while Kite AI is off)"
+					end,
+					control = ui.switch(function()
+						return if H.mcp:get().running then "on" else "off"
+					end, {
+						on = K.pill("Listening", C.done, C.orb_done),
+						off = K.pill("Not running", C.text_muted, C.raised),
+					}),
 				},
-			},
-		}),
-		K.label("Your servers"),
-		ui.show(function()
-			return #H.mcp_servers:get() > 0
-		end, function()
-			return K.listCard(H.mcp_servers, serverRow, function(s: any)
-				return s.name
-			end)
-		end, function()
-			return K.emptyNote("No servers yet", "Add one below: a command Kite starts (stdio) or an http URL.")
-		end),
-		K.label("Add a server"),
-		serverForm()
+				externalRow("claude-code", "Claude Code"),
+				externalRow("codex", "Codex"),
+				manualLine(),
+			}),
+		}
 	)
 end
 

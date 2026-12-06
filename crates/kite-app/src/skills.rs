@@ -79,3 +79,9 @@ pub fn set_enabled(name: &str, enabled: bool) {
     }
     publish();
 }
+
+/// `skills_reveal`: ~/Kite/skills in Finder.
+pub fn reveal() {
+    let _ = std::fs::create_dir_all(enabled_dir());
+    let _ = std::process::Command::new("open").arg(enabled_dir()).spawn();
+}

@@ -51,9 +51,10 @@ pub(crate) fn list() -> Vec<Value> {
     let id = json!({"type": "integer", "description": "Subagent id from agents_start."});
     vec![
         tool("agents_available", "The agents installed in Kite that agents_start can run (ids like claude-code, codex, acp:<name>, openai:<provider>).", json!({}), &[], true),
-        tool("agents_start", "Start subagents that work in parallel, each in its own Kite chat, on a self-contained task. Give each task everything it needs: the subagent does not see this conversation. Returns their ids at once; collect results with agents_wait. At most 6 working at a time per chat; subagents can start subagents of their own only one level deeper.",
+        tool("agents_start", "Start subagents that work in parallel, each in its own Kite chat, on a self-contained task. Give each task everything it needs: the subagent does not see this conversation. Give each a short distinct `title` (2-6 words) the user sees in Kite's subagent list. Returns their ids at once; collect results with agents_wait. At most 6 working at a time per chat; subagents can start subagents of their own only one level deeper.",
             json!({"tasks": {"type": "array", "items": {"type": "object", "properties": {
                 "task": {"type": "string", "description": "What to do and what to report back."},
+                "title": {"type": "string", "description": "2-6 words naming this subagent's part, distinct from the others (\"n8n pricing plans\"). Default: the start of the task."},
                 "agent": {"type": "string", "description": "Agent id from agents_available. Default: the same agent as you."},
                 "cwd": {"type": "string", "description": "Folder to work in. Default: the project folder (or yours)."},
                 "model": {"type": "string", "description": "Model for that agent. Default: its default."}

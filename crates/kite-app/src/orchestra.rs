@@ -2,7 +2,7 @@
 //! (tabs an agent opened belong to its chat), the board, and kite-mcp's agent tools (`agents_*`, `board_*`,
 //! `project_*`, `tabs_handoff`). The tools run on MCP server threads; what the UI shows is published on the
 //! main thread.
-use crate::{agent_runner, approvals, library, main_thread, mcp_host, projects, providers, store_glue, tabs};
+use crate::{agent_runner, approvals, library, loadouts, main_thread, mcp_host, projects, providers, store_glue, tabs};
 use anyhow::{bail, Context};
 use kite_agents::orchestra::{Hooks, Info, Orchestra, Spec, Status, Update};
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
@@ -77,19 +77,100 @@ pub fn status(chat: i64) -> Option<&'static str> {
     ORCHESTRA.info(chat).map(|i| i.status.as_str())
 }
 
-/// `kite.chat.children`: the subagents a chat started, each with its own children (the tree), the step it is on
-/// and its tabs.
+/// `kite.chat.children`: the subagents a chat started, each with its own children (the tree), the step it is on,
+/// its model, when its run started and ended, the first line of its result and its tabs.
 pub fn children(chat: i64) -> Json {
     let rows = store_glue::with(|s| s.child_chats(chat)).unwrap_or_default();
     let list: Vec<Json> = rows
         .iter()
         .map(|c| {
             let step = crate::timeline::with(|t| t.steps(c.id).last().map(crate::timeline::line));
-            json!({"id": c.id, "title": c.title, "agent": c.agent, "status": status(c.id).unwrap_or("done"),
+            let info = ORCHESTRA.info(c.id);
+            let summary = info.as_ref().and_then(|i| i.result.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| agent_runner::clip(l, 140)));
+            json!({"id": c.id, "title": c.title, "agent": c.agent, "status": info.as_ref().map_or("done", |i| i.state()),
+                   "model": info.as_ref().map(|i| i.model.clone()), "started_at": info.as_ref().map(|i| i.started_at),
+                   "ended_at": info.as_ref().and_then(|i| i.ended_at), "summary": summary,
                    "step": step, "tabs": tabs_of(c.id), "children": children(c.id)})
         })
         .collect();
     Json::Array(list)
+}
+
+/// Words agents put in tasks that say nothing about the task.
+const BOILERPLATE: &[&str] = &[
+    "dengan tools kite", "dengan tool kite", "menggunakan tool kite", "pakai tool kite", "dengan kite",
+    "using kite's tools", "with kite's tools", "using kite tools", "with kite tools", "in kite",
+];
+
+/// A few words for a subagent the parent gave no `title`: the task's first line without URLs (a page's name or
+/// its site instead) and boilerplate, at most 6 words.
+pub fn short_title(task: &str) -> String {
+    let mut line = task.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+    for phrase in BOILERPLATE {
+        // ASCII lowercase keeps the byte offsets.
+        while let Some(at) = line.to_ascii_lowercase().find(phrase) {
+            line.replace_range(at..at + phrase.len(), "");
+        }
+    }
+    let words: Vec<String> = line.split_whitespace().map(url_word).filter(|w| !w.is_empty()).take(6).collect();
+    let title = words.join(" ");
+    agent_runner::clip(title.trim_end_matches(|c: char| ".,:;-…".contains(c)), 60)
+}
+
+/// A URL as a word: its last path segment when that reads as a name ("Kambing"), else its site.
+fn url_word(word: &str) -> String {
+    let w = word.trim_end_matches(|c: char| ".,;:)".contains(c));
+    let Some(rest) = w.strip_prefix("https://").or_else(|| w.strip_prefix("http://")).or_else(|| w.strip_prefix("www.")) else {
+        return word.to_string();
+    };
+    let host = rest.split('/').next().unwrap_or("").trim_start_matches("www.");
+    let last = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if last != host && !last.is_empty() && last.len() <= 30 && last.chars().all(|c| c.is_alphabetic() || c == '_' || c == '-') {
+        last.replace(['_', '-'], " ")
+    } else {
+        host.to_string()
+    }
+}
+
+/// How the UI names the model a subagent runs: the loadout with that agent, model and effort ("Opus High"),
+/// else the model ("sonnet" -> "Sonnet") or "Default", with the effort.
+pub fn model_label(agent: &str, model: Option<&str>, effort: Option<&str>, loadouts: &[loadouts::Loadout]) -> String {
+    let same = |l: &&loadouts::Loadout| l.agent == agent && l.model.as_deref() == model;
+    let named = loadouts.iter().filter(same).find(|l| l.effort.as_deref() == effort).or_else(|| loadouts.iter().find(same));
+    let base = match (named, model) {
+        (Some(l), _) => l.name.clone(),
+        (None, Some(m)) => pretty_model(m),
+        (None, None) => "Default".into(),
+    };
+    match effort {
+        Some(e) if !base.to_lowercase().contains(e) => format!("{base} {}", capitalize(e)),
+        _ => base,
+    }
+}
+
+fn capitalize(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// "claude-opus-4-5-20251101" -> "Opus 4.5", "gpt-5-codex" -> "Gpt 5 Codex".
+fn pretty_model(model: &str) -> String {
+    let mut out = String::new();
+    let mut number = false;
+    for part in model.strip_prefix("claude-").unwrap_or(model).split('-') {
+        let digits = !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+        if digits && part.len() >= 8 {
+            continue; // a date
+        }
+        if digits && number {
+            out.push('.');
+        } else if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&capitalize(part));
+        number = digits;
+    }
+    out
 }
 
 /// The tabs chat `chat`'s agent opened (and still has), oldest first.
@@ -247,7 +328,18 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             None => parent.project_id.and_then(projects::folder).unwrap_or_else(|| PathBuf::from(&parent.cwd)),
         };
         let _ = std::fs::create_dir_all(&cwd);
-        let title = agent_runner::clip(task.lines().next().unwrap_or(""), 60);
+        let title = match t["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => agent_runner::clip(t, 60),
+            None => short_title(task),
+        };
+        // The model it was given, else its parent's when it runs the same agent.
+        let (model, effort) = match t["model"].as_str().filter(|m| !m.is_empty()) {
+            Some(m) => (Some(m.to_string()), None),
+            None if agent == parent.agent => agent_runner::picks(caller),
+            None => (None, None),
+        };
+        let agent_ids: Vec<String> = installed.iter().map(|i| agent_runner::agent_id(&i.kind)).collect();
+        let label = model_label(&agent, model.as_deref(), effort.as_deref(), &loadouts::load(&agent_ids));
         let id = store_glue::with(|s| {
             let id = s.create_chat(&title, &agent, &cwd.to_string_lossy())?;
             s.set_chat_parent(id, caller)?;
@@ -256,13 +348,14 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
         })
         .context("cannot save the subagent's chat")?;
         crate::profiles::set_chat(id, &crate::profiles::of_chat(caller));
+        agent_runner::set_picks(id, model.clone(), effort.clone());
         let (url, token) = mcp_host::endpoint();
         let cfg = SessionConfig {
             cwd,
             mcp_url: format!("{url}?chat={id}"),
             mcp_token: token,
-            model: t["model"].as_str().map(String::from),
-            effort: None,
+            model,
+            effort,
             api_key,
             resume: None,
             plugin_dir: Some(library::plugin_dir()),
@@ -283,7 +376,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
              nobody answers questions. Browse with Kite's tools in tabs you open yourself (`open`); the user watches them. Share findings other agents need with `board_post`. Your last message is your \
              result for chat {caller}: make it complete and self-contained.\n</kite_subagent>\n\n"
         ));
-        ORCHESTRA.start(Spec { id, parent: caller, agent, kind, cfg, task: task.to_string(), preface });
+        ORCHESTRA.start(Spec { id, parent: caller, agent, title, model: label, kind, cfg, task: task.to_string(), preface });
         ids.push(id);
     }
     main_thread::run(|| {
@@ -380,6 +473,30 @@ impl kite_mcp::agents::Orchestra for AppOrchestra {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_titles() {
+        assert_eq!(short_title("Buka https://id.wikipedia.org/wiki/Kambing dengan tool Kite lalu ringkas isinya."), "Buka Kambing lalu ringkas isinya");
+        assert_eq!(short_title("\n  Research n8n pricing plans on https://n8n.io/pricing/ and list every plan with its price"),
+                   "Research n8n pricing plans on pricing");
+        assert_eq!(short_title("Open https://www.example.com/a/b-1.html with Kite's tools"), "Open example.com");
+        assert_eq!(short_title("Check train options Porto to Lisbon\nmore lines"), "Check train options Porto to Lisbon");
+        assert_eq!(short_title(""), "");
+    }
+
+    #[test]
+    fn model_labels() {
+        let l = |name: &str, agent: &str, model: Option<&str>, effort: Option<&str>| loadouts::Loadout {
+            name: name.into(), agent: agent.into(), model: model.map(String::from), effort: effort.map(String::from) };
+        let list = [l("Opus", "claude-code", Some("opus"), Some("high")), l("Sonnet", "claude-code", Some("sonnet"), Some("medium")),
+                    l("Codex", "codex", None, Some("high"))];
+        assert_eq!(model_label("claude-code", Some("opus"), Some("high"), &list), "Opus High");
+        assert_eq!(model_label("claude-code", Some("sonnet"), Some("low"), &list), "Sonnet Low");
+        assert_eq!(model_label("codex", None, Some("high"), &list), "Codex High");
+        assert_eq!(model_label("claude-code", Some("claude-opus-4-5-20251101"), None, &list), "Opus 4.5");
+        assert_eq!(model_label("claude-code", None, None, &list), "Default");
+        assert_eq!(model_label("codex", Some("gpt-5-codex"), Some("max"), &[]), "Gpt 5 Codex Max");
+    }
 
     #[test]
     fn result_block_for_the_parent_chat() {

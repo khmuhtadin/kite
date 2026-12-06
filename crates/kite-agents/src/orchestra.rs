@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub const MAX_CHILDREN: usize = 6;
@@ -58,6 +58,10 @@ pub struct Spec {
     pub id: i64,
     pub parent: i64,
     pub agent: String,
+    /// A few words for the UI.
+    pub title: String,
+    /// The model it runs, as the UI names it ("Opus High").
+    pub model: String,
     pub kind: AgentKind,
     pub cfg: SessionConfig,
     pub task: String,
@@ -70,17 +74,38 @@ pub struct Info {
     pub parent: i64,
     pub depth: u32,
     pub agent: String,
+    pub title: String,
+    pub model: String,
     pub task: String,
     pub status: Status,
+    /// Working and waiting for an approval.
+    pub waiting: bool,
+    /// When its current run started and ended (unix ms); a follow-up starts a new run.
+    pub started_at: i64,
+    pub ended_at: Option<i64>,
     /// The text of its last finished turn (or the error).
     pub result: String,
 }
 
 impl Info {
     pub fn to_json(&self) -> Value {
-        json!({"id": self.id, "parent": self.parent, "depth": self.depth, "agent": self.agent, "task": self.task,
-               "status": self.status.as_str(), "result": self.result})
+        json!({"id": self.id, "parent": self.parent, "depth": self.depth, "agent": self.agent, "title": self.title,
+               "model": self.model, "task": self.task, "status": self.status.as_str(), "result": self.result})
     }
+
+    /// The status the UI shows: "waiting" while an approval is pending, else `status`.
+    pub fn state(&self) -> &'static str {
+        if self.waiting && self.status == Status::Working {
+            "waiting"
+        } else {
+            self.status.as_str()
+        }
+    }
+}
+
+/// Now, in unix ms.
+pub fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 struct Sub {
@@ -141,7 +166,20 @@ impl Orchestra {
             let mut subs = self.lock();
             let depth = Self::depth_of(&subs, spec.parent) + 1;
             subs.push(Sub {
-                info: Info { id: spec.id, parent: spec.parent, depth, agent: spec.agent, task: spec.task, status: Status::Working, result: String::new() },
+                info: Info {
+                    id: spec.id,
+                    parent: spec.parent,
+                    depth,
+                    agent: spec.agent,
+                    title: spec.title,
+                    model: spec.model,
+                    task: spec.task,
+                    status: Status::Working,
+                    waiting: false,
+                    started_at: now_ms(),
+                    ended_at: None,
+                    result: String::new(),
+                },
                 kind: spec.kind,
                 cfg: spec.cfg,
                 queue: VecDeque::new(),
@@ -168,6 +206,10 @@ impl Orchestra {
                 bail!("subagent {id} was cancelled");
             }
             sub.queue.push_back(message.to_string());
+            if sub.info.status != Status::Working {
+                sub.info.started_at = now_ms();
+                sub.info.ended_at = None;
+            }
             sub.info.status = Status::Working;
             sub.seen = false;
             let restart = !sub.running;
@@ -198,7 +240,11 @@ impl Orchestra {
                 todo.extend(subs.iter().filter(|s| s.info.parent == id).map(|s| s.info.id));
                 let Some(sub) = subs.iter_mut().find(|s| s.info.id == id) else { continue };
                 if matches!(sub.info.status, Status::Working | Status::Done) {
+                    if sub.info.status == Status::Working {
+                        sub.info.ended_at = Some(now_ms());
+                    }
                     sub.info.status = Status::Cancelled;
+                    sub.info.waiting = false;
                     sub.queue.clear();
                     stopped.push(id);
                 }
@@ -307,6 +353,7 @@ impl Orchestra {
                 if !has(&subs) {
                     if let Some(s) = subs.iter_mut().find(|s| s.info.id == id) {
                         s.info.status = Status::Done;
+                        s.info.ended_at = Some(now_ms());
                     }
                     self.shared.1.notify_all();
                     drop(subs);
@@ -343,8 +390,10 @@ impl Orchestra {
             s.stopper = None;
             // Follow-ups queued during a failed turn are dropped with it.
             s.queue.clear();
+            s.info.waiting = false;
             if s.info.status != Status::Cancelled && s.info.status != status {
                 s.info.status = status;
+                s.info.ended_at = Some(now_ms());
                 changed = true;
             }
             if let Some(e) = &error {
@@ -364,7 +413,11 @@ impl Orchestra {
         loop {
             match s.next_event() {
                 Some(Event::Permission { id: pid, action }) => {
+                    self.set(id, |s| s.info.waiting = true);
+                    self.hooks.update(id, Update::Status(Status::Working));
                     let allow = self.hooks.approve(id, action);
+                    self.set(id, |s| s.info.waiting = false);
+                    self.hooks.update(id, Update::Status(Status::Working));
                     if let Err(e) = s.respond(&pid, allow) {
                         error = Some(format!("{e:#}"));
                     }
@@ -458,7 +511,7 @@ mod tests {
 
     fn spec(id: i64, parent: i64, task: &str) -> Spec {
         let cfg = SessionConfig { cwd: id.to_string().into(), ..Default::default() };
-        Spec { id, parent, agent: "fake".into(), kind: AgentKind::ClaudeCode, cfg, task: task.into(), preface: "ctx\n".into() }
+        Spec { id, parent, agent: "fake".into(), title: task.into(), model: "Fake High".into(), kind: AgentKind::ClaudeCode, cfg, task: task.into(), preface: "ctx\n".into() }
     }
 
     fn orchestra(auto: bool, idle_ms: u64) -> (Orchestra, Arc<TestHooks>) {
@@ -484,6 +537,9 @@ mod tests {
         }
         assert_eq!(o.info(10).unwrap().result, "echo: ctx\nfind hotels");
         assert_eq!(o.info(11).unwrap().depth, 1);
+        let i = o.info(10).unwrap();
+        assert!(i.started_at > 0 && i.ended_at.is_some_and(|e| e >= i.started_at), "a finished run keeps its times");
+        assert_eq!((i.title.as_str(), i.model.as_str(), i.state()), ("find hotels", "Fake High", "done"));
         assert_eq!(o.list(1).len(), 2);
         assert!(o.list(10).is_empty());
         // Everything reported and nothing working: returns at once.

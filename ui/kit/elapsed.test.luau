@@ -1,0 +1,10 @@
+local elapsed = require("./elapsed")
+
+test("run times read as seconds, minutes, hours", function()
+	expect(elapsed(0)).to_be("0s")
+	expect(elapsed(-500)).to_be("0s")
+	expect(elapsed(42900)).to_be("42s")
+	expect(elapsed(72000)).to_be("1m 12s")
+	expect(elapsed(163000)).to_be("2m 43s")
+	expect(elapsed(3900000)).to_be("1h 5m")
+end)

@@ -1,7 +1,7 @@
 --!strict
 -- The mock host's full-screen chat and live subagents (contract: Full-screen chat and live subagents): the action and
--- the gallery's "subagents-live" scenario, a chat whose agent split "research n8n" across three subagents that browse
--- in their own tabs. Called by mock.luau with its `mock` table.
+-- the gallery's "subagents-live" scenario, a chat whose agent split "research n8n" across four subagents (running,
+-- waiting for an approval, done, failed) that browse in their own tabs. Called by mock.luau with its `mock` table.
 return function(H: any, mock: { [string]: any })
 	local now = os.time()
 
@@ -81,13 +81,19 @@ return function(H: any, mock: { [string]: any })
 	local function scenario()
 		addTabs()
 		local ids = tabIds()
+		-- Running, waiting for an approval, done and failed, each on another model, with their run times.
+		local ms = ui.now()
 		local children = {
-			{ id = 21, title = "Research n8n pricing plans", agent = "claude-code", status = "working",
-				step = "open https://n8n.io/pricing/", tabs = { ids[1] }, children = {} },
-			{ id = 22, title = "How to self-host n8n with Docker", agent = "claude-code", status = "working",
-				step = "text docs.n8n.io/hosting/installation/docker", tabs = { ids[2], ids[3] }, children = {} },
-			{ id = 23, title = "Popular n8n community nodes", agent = "codex", status = "done",
-				step = "web_read https://www.npmjs.com/search?q=n8n-nodes", tabs = {}, children = {} },
+			{ id = 21, title = "n8n pricing plans", agent = "claude-code", status = "working", model = "Opus High",
+				started_at = ms - 163000, step = "open https://n8n.io/pricing/", tabs = { ids[1] }, children = {} },
+			{ id = 22, title = "Self-host n8n with Docker", agent = "claude-code", status = "waiting", model = "Sonnet Medium",
+				started_at = ms - 95000, step = "Bash docker compose up -d", tabs = { ids[2], ids[3] }, children = {} },
+			{ id = 23, title = "Popular community nodes", agent = "codex", status = "done", model = "Codex High",
+				started_at = ms - 200000, ended_at = ms - 128000, step = "web_read https://www.npmjs.com/search?q=n8n-nodes",
+				summary = "Community nodes worth a look: puppeteer, text-manipulation, WhatsApp (waha)", tabs = {}, children = {} },
+			{ id = 24, title = "n8n GitHub activity", agent = "codex", status = "error", model = "Gpt 5 Codex Max",
+				started_at = ms - 60000, ended_at = ms - 41000, step = "open https://github.com/n8n-io/n8n/pulse",
+				summary = "github.com answered 429 Too Many Requests", tabs = {}, children = {} },
 		}
 		H.chats:update(function(list)
 			for _, c in list do
@@ -105,11 +111,11 @@ return function(H: any, mock: { [string]: any })
 			pending = nil, children = children,
 			messages = {
 				{ id = 1, role = "user", text = "Use multiple agents to search for n8n information: pricing, self-hosting and community nodes" },
-				{ id = 2, role = "assistant", text = "I'll split this across three subagents, each browsing in its own tabs." },
-				{ id = 3, role = "tool", tool = "agents_start", text = "3 subagents",
-					detail = "tasks: pricing plans · self-hosting with Docker · community nodes\n\nResult:\nstarted subagents [21, 22, 23]" },
+				{ id = 2, role = "assistant", text = "I'll split this across four subagents, each browsing in its own tabs." },
+				{ id = 3, role = "tool", tool = "agents_start", text = "4 subagents",
+					detail = "tasks: pricing plans · self-hosting with Docker · community nodes · GitHub activity\n\nResult:\nstarted subagents [21, 22, 23, 24]" },
 				{ id = 4, role = "assistant", text = "", blocks = { { kind = "subagent", data = { id = 23,
-					title = "Popular n8n community nodes", agent = "codex", status = "done", result = RESULT } } } },
+					title = "Popular community nodes", agent = "codex", status = "done", result = RESULT } } } },
 				{ id = 5, role = "tool", tool = "agents_wait", text = "", detail = "ids: [21, 22]" },
 				{ id = 6, role = "tool", tool = "Agent", text = "Check n8n's GitHub activity",
 					detail = "description: Check n8n's GitHub activity\n\nResult:\n~180 commits last month, release 1.92 on Nov 28.",
@@ -119,8 +125,8 @@ return function(H: any, mock: { [string]: any })
 		})
 		H.running:set({
 			{ chat = 20, title = "Use multiple agents to research n8n", agent = "claude-code", status = "working", pending_approval = false },
-			{ chat = 21, title = "Research n8n pricing plans", agent = "claude-code", status = "working", pending_approval = false },
-			{ chat = 22, title = "How to self-host n8n with Docker", agent = "claude-code", status = "working", pending_approval = false },
+			{ chat = 21, title = "n8n pricing plans", agent = "claude-code", status = "working", pending_approval = false },
+			{ chat = 22, title = "Self-host n8n with Docker", agent = "claude-code", status = "working", pending_approval = true },
 		})
 		if ids[1] then
 			mock.select_tab(ids[1])

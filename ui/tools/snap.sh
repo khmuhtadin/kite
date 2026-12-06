@@ -20,7 +20,8 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     page:savelogin settings:awareness settings:awareness-off settings:computer approval:computer panel:computer activity:computer newtab newtab:agent palette palette:query
     fullscreen fullscreen:subagents panel:subagents-live panel:subagents-collapsed
     sidebar:resize sidebar:bookmarks pop:extensions pop:profiles sidebar:w160 sidebar:w180 sidebar:w200 sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 sidebar:collapsing pop:more pop:spaces
-    dnd:group dnd:pinned dnd:split dnd:split-left dnd:split3 page:splitnew sidebar:split2 sidebar:split3 sidebar:splitpinned sidebar:pinclosed)
+    dnd:group dnd:pinned dnd:split dnd:split-left dnd:split3 page:splitnew sidebar:split2 sidebar:split3 sidebar:splitpinned sidebar:pinclosed
+    panel:working-run panel:question panel:control page:control-bar fullscreen:working pop:project-menu sidebar:working-pill)
 fi
 ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
 PID=$!

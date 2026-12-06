@@ -363,7 +363,7 @@ pub fn classify(a: &Action) -> Category {
         // Chats started and steered from outside Kite (kite-mcp tasks.rs).
         "run_task" | "session_status" | "session_steer" | "session_queue" | "session_stop" | "session_list" => Category::Tasks,
         // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
-        "show" | "automation_propose" => Category::Read,
+        "show" | "automation_propose" | "ask_user" => Category::Read,
         "sign_in" | "signin" => Category::Signin,
         // Filling a saved login from Kite's vault (the agent never gets the values).
         "autofill" => Category::Signin,

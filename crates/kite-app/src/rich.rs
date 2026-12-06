@@ -65,6 +65,19 @@ impl kite_mcp::Panel for KitePanel {
         let id = automations::propose(chat, &spec)?;
         Ok(id.to_string())
     }
+
+    /// The question card in the chat's panel; this (worker) thread waits for the answers.
+    fn ask(&self, chat: Option<&str>, questions: Json) -> anyhow::Result<Vec<Option<String>>> {
+        let chat = chat.and_then(|c| c.parse::<i64>().ok()).ok_or_else(|| anyhow::anyhow!("ask_user works in Kite chats only"))?;
+        let first = questions[0]["question"].as_str().unwrap_or("").to_string();
+        let shown = move || {
+            main_thread::run(move || {
+                agent_runner::publish();
+                crate::notify::post("An agent has a question for you", &first, Some(chat));
+            })
+        };
+        crate::questions::ask(Some(chat), questions, shown).ok_or_else(|| anyhow::anyhow!("the user stopped the chat before answering"))
+    }
 }
 
 #[cfg(test)]

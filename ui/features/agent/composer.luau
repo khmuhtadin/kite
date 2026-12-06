@@ -17,6 +17,8 @@ local H = require("../../host")
 local Names = require("./names")
 local Page = require("./pagecard")
 local Loadouts = require("./loadouts")
+local ProjectMenu = require("./projectmenu")
+local Strip = require("./strip")
 local Pages = require("../pages")
 local Tabtools = require("../tabtools")
 
@@ -641,6 +643,7 @@ local function composer(): any
 		ui.show(function()
 			return #queued() > 0
 		end, queueList),
+		Strip.view(),
 		contextChips(),
 		ui.show(listening, listeningStrip),
 		ui.textarea {
@@ -650,7 +653,7 @@ local function composer(): any
 			wrap = true,
 			placeholder = function()
 				if H.status() == "working" then
-					return "Steer it: add to what it's doing…"
+					return "Reply, or steer the run…"
 				elseif pageTab() then
 					return "Ask about this page, or @ to add more…"
 				end
@@ -741,7 +744,7 @@ local function composer(): any
 				}),
 			},
 		},
-	} }
+	}, ProjectMenu.footer() }
 end
 
 -- You have the browser: the agent waits. Hand it back with what you did (optional).

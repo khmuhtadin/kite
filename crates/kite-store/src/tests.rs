@@ -667,3 +667,33 @@ fn older_db_gets_profile_columns() {
     drop(s);
     Store::open(&path).unwrap();
 }
+
+#[test]
+fn temporary_chats_stay_out_of_lists_and_go_when_closed() {
+    let (_d, s) = store();
+    let kept = s.create_chat("Kept", "codex", "/tmp").unwrap();
+    let temp = s.create_chat("Secret", "codex", "/tmp").unwrap();
+    s.add_message(temp, "user", &serde_json::json!({"role": "user", "text": "hi"})).unwrap();
+    s.set_chat_temporary(temp, true).unwrap();
+    let sub = s.create_chat("Its subagent", "codex", "/tmp").unwrap();
+    s.set_chat_parent(sub, temp).unwrap();
+    let ids: Vec<i64> = s.list_chats().unwrap().iter().map(|c| c.id).collect();
+    assert_eq!(ids, [sub, kept], "a temporary chat is in no list");
+    assert!(s.chat(temp).unwrap().temporary);
+    assert_eq!(s.delete_temporary_chats(Some(temp)).unwrap(), 0, "the open one stays while it is open");
+    assert_eq!(s.delete_temporary_chats(None).unwrap(), 2, "its subagents go with it");
+    assert!(s.chat(sub).is_err());
+    assert!(s.chat(temp).is_err());
+    assert!(s.messages(temp).unwrap().is_empty(), "its messages went with it");
+    assert_eq!(s.chat(kept).unwrap().title, "Kept");
+}
+
+#[test]
+fn archived_chats_are_listed_as_archived() {
+    let (_d, s) = store();
+    let a = s.create_chat("A", "codex", "/tmp").unwrap();
+    s.set_chat_archived(a, true).unwrap();
+    assert!(s.list_chats().unwrap()[0].archived);
+    s.set_chat_archived(a, false).unwrap();
+    assert!(!s.chat(a).unwrap().archived);
+}

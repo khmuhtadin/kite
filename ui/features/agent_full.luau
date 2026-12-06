@@ -14,8 +14,13 @@ local Header = require("./agent/header")
 local Messages = require("./agent/messages")
 local Approval = require("./agent/approval")
 local Composer = require("./agent/composer")
-local Tree = require("./agent/subagents")
 local Subagents = require("./subagents")
+local Days = require("./agent/days")
+local Projects = require("./agent/projects")
+local Question = require("./agent/question")
+local Control = require("./agent/control")
+local Strip = require("./agent/strip")
+local Tabtools = require("./tabtools")
 
 local C, S, M = T.color, T.size, T.motion
 local Full = {}
@@ -30,8 +35,8 @@ Full.on = ui.computed(function(): boolean
 end)
 Full.paneWidth = ui.persist("full_pane_width", 520)
 Full.paneOpen = ui.persist("full_pane_open", true)
--- What the right pane shows: "page" (the web view) or "subagents" (the live list).
-Full.paneMode = ui.state("full_pane_mode", "page")
+-- What the right pane shows: "live" (the subagents and a live picture of each agent tab) or "page" (the web view).
+Full.paneMode = ui.state("full_pane_mode", "live")
 
 function Full.commands()
 	ui.command { id = "agent_fullscreen", title = "Full-Screen Chat", menu = "View", key = "cmd+shift+f", run = function()
@@ -43,15 +48,12 @@ local function exit()
 	H.act("agent_fullscreen", false)
 end
 
--- ── Left: projects and chats ────────────────────────────────────────────────────────────────────────────────────
-
-local function caps(text: string): any
-	return ui.text { text, px = 10, pt = 14, pb = 4, color = C.text_faint, text_size = T.type.caps.size, weight = T.type.caps.weight }
-end
+-- ── Left: new chat, automations, projects, chats by day, archived ───────────────────────────────────────────────
 
 local function listRow(props: { [any]: any }): any
 	local node: { [any]: any } = {
 		press_scale = 1,
+		w_full = true,
 		h = 32,
 		px = 10,
 		gap = 9,
@@ -74,31 +76,58 @@ local function running(id: number): string?
 	return nil
 end
 
+-- A section's head: its icon and name, a + and a chevron that folds it.
+local function sectionHead(icon: string, name: string, open: any, add: () -> ()): any
+	return ui.row {
+		h = 32,
+		pl = 10,
+		pr = 4,
+		gap = 9,
+		mt = 10,
+		items = "center",
+		color = C.text_secondary,
+		Icons.icon(icon, 14),
+		ui.text { name, grow = 1, text_size = T.type.label.size },
+		B.icon { icon = "plus", size = 13, tooltip = "New " .. string.lower(name), on_click = add },
+		B.icon { icon = "chevron_down", size = 13, tooltip = "Fold " .. string.lower(name), on_click = function()
+			open:set(not open:peek())
+		end },
+	}
+end
+
+Full.projectsOpen = ui.persist("full_projects_open", true)
+Full.chatsOpen = ui.persist("full_chats_open", true)
+Full.archivedOpen = ui.state("full_archived_open", false)
+
 local function projectRows(): any
 	return ui.each(ui.computed(function(): { any }
 		local list = {}
 		for i, p in H.projects:get() do
-			if i <= 8 then
-				table.insert(list, { id = p.id, name = p.name, open = p.open })
+			if i <= 12 then
+				table.insert(list, { id = p.id, name = p.name, open = p.open, count = #p.chats })
 			end
 		end
 		return list
 	end), function(p: any)
 		return listRow {
 			label = "Project " .. p.name,
-			bg = if p.open then C.selected else C.clear,
+			bg = if p.open then C.selected else C.card,
+			border = 1,
+			border_color = C.line_subtle,
 			color = if p.open then C.text else C.text_secondary,
 			on_click = function()
 				H.act("open_project", if p.open then nil else p.id)
 			end,
 			ui.div { color = C.text_muted, Icons.icon("folder", 14) },
 			ui.text { p.name, grow = 1, truncate = true, min_w = 0, text_size = T.type.label.size },
+			ui.text { tostring(p.count), tabular = true, color = C.text_faint, text_size = T.type.small.size },
+			ui.div { color = C.text_faint, Icons.icon("chevron_right", 12) },
 		}
-	end, { gap = 1 })
+	end, { gap = 4 })
 end
 
 -- Top-level chats (not subagents), newest first; the open project's only while one is open.
-local chatList = ui.computed(function(): { any }
+local function topChats(): { any }
 	local project = nil
 	for _, p in H.projects:get() do
 		if p.open then
@@ -108,44 +137,101 @@ local chatList = ui.computed(function(): { any }
 	local list = {}
 	for _, c in H.chats:get() do
 		local any = c :: any
-		if any.parent == nil and (project == nil or table.find(project.chats, c.id) ~= nil) and #list < 40 then
-			table.insert(list, { id = c.id, title = c.title })
+		if any.parent == nil and (project == nil or table.find(project.chats, c.id) ~= nil) and #list < 60 then
+			table.insert(list, { id = c.id, title = c.title, updated = c.updated, archived = any.archived == true })
 		end
 	end
 	return list
+end
+
+-- The rows by day: "d:<label>" for a day's head, else a chat id; archived chats only while Archived is open.
+local chatKeys = ui.computed(function(): { any }
+	local groups, archived = Days(topChats(), os.time())
+	local keys = {}
+	for _, g in groups do
+		table.insert(keys, "d:" .. g.label)
+		for _, c in g.chats do
+			table.insert(keys, c.id)
+		end
+	end
+	if Full.archivedOpen:get() then
+		table.insert(keys, "d:Archived")
+		for _, c in archived do
+			table.insert(keys, c.id)
+		end
+	end
+	return keys
 end)
 
-local function chatRow(c: any): any
+local function title(id: number): string
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.title
+		end
+	end
+	return ""
+end
+
+local function archived(id: number): boolean
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return (c :: any).archived == true
+		end
+	end
+	return false
+end
+
+local function chatRow(key: any): any
+	if type(key) == "string" then
+		return ui.text { string.sub(key, 3), px = 10, pt = 8, pb = 3, color = C.text_faint, text_size = T.type.small.size }
+	end
+	local id = key :: number
+	local function isOpen(): boolean
+		local open = H.chat:get()
+		return open ~= nil and open.id == id
+	end
 	return listRow {
-		label = c.title,
+		label = title(id),
 		bg = function()
-			local open = H.chat:get()
-			return if open and open.id == c.id then C.selected else C.clear
+			return if isOpen() then C.selected else C.clear
 		end,
 		color = function()
-			local open = H.chat:get()
-			return if open and open.id == c.id then C.text else C.text_secondary
+			return if isOpen() then C.text else C.text_secondary
 		end,
 		on_click = function()
-			H.act("open_chat", c.id)
+			H.act("open_chat", id)
 		end,
-		ui.text { c.title, grow = 1, truncate = true, min_w = 0, text_size = T.type.label.size },
-		ui.show(function()
-			return running(c.id) ~= nil
-		end, function()
-			return Orb { status = function()
-				return running(c.id) or "idle"
-			end, size = 12 }
+		ui.switch(function()
+			return running(id) or ""
+		end, {
+			[""] = function()
+				return ui.div { color = C.text_faint, Icons.icon("chat", 13) }
+			end,
+		}, function()
+			return Orb { status = running(id) or "idle", size = 13 }
+		end),
+		ui.text { function()
+			return title(id)
+		end, grow = 1, truncate = true, min_w = 0, text_size = T.type.label.size },
+		ui.show(isOpen, function()
+			return B.icon {
+				icon = "archive",
+				size = 13,
+				tooltip = if archived(id) then "Unarchive" else "Archive",
+				on_click = function()
+					H.act("archive_chat", { chat = id, archived = not archived(id) })
+				end,
+			}
 		end),
 	}
 end
 
 local function left(): any
 	return ui.column {
-		w = 200,
+		w = 248,
 		shrink = 0,
 		h_full = true,
-		px = 6,
+		px = 8,
 		ui.row {
 			h = S.titlebar,
 			shrink = 0,
@@ -158,6 +244,26 @@ local function left(): any
 				return not H.sidebar:get()
 			end, Sidebar.toggleButton),
 		},
+		listRow {
+			label = "New chat",
+			color = C.text_secondary,
+			on_click = function()
+				Header.newChat()
+				ui.after(50, Composer.focus)
+			end,
+			ui.div { color = C.text_muted, Icons.icon("compose", 14) },
+			ui.text { "New chat", grow = 1, text_size = T.type.label.size },
+			ui.text { "⌘⇧E", color = C.text_faint, text_size = T.type.small.size },
+		},
+		listRow {
+			label = "Automations",
+			color = C.text_secondary,
+			on_click = function()
+				Header.openSettings("automations")
+			end,
+			ui.div { color = C.text_muted, Icons.icon("bolt", 14) },
+			ui.text { "Automations", grow = 1, text_size = T.type.label.size },
+		},
 		ui.scroll {
 			grow = 1,
 			ui.column {
@@ -165,27 +271,42 @@ local function left(): any
 				ui.show(function()
 					return #H.projects:get() > 0
 				end, function()
-					return ui.column { caps("PROJECTS"), projectRows() }
+					return ui.column {
+						sectionHead("folder", "Projects", Full.projectsOpen, function()
+							Projects.creating:set(true)
+						end),
+						ui.show(Full.projectsOpen, projectRows),
+					}
 				end),
-				caps("CHATS"),
-				listRow {
-					label = "New chat",
-					color = C.text_secondary,
-					on_click = function()
-						Header.newChat()
-						ui.after(50, Composer.focus)
-					end,
-					ui.div { color = C.text_muted, Icons.icon("compose", 14) },
-					ui.text { "New chat", grow = 1, text_size = T.type.label.size },
-					ui.text { "⌘⇧E", color = C.text_faint, text_size = T.type.small.size },
-				},
-				ui.each(chatList, chatRow, {
-					key = function(c: any)
-						return c.id
-					end,
-					gap = 1,
-				}),
+				sectionHead("chat", "Chats", Full.chatsOpen, function()
+					Header.newChat()
+					ui.after(50, Composer.focus)
+				end),
+				ui.show(Full.chatsOpen, function()
+					return ui.each(chatKeys, chatRow, {
+						key = function(k: any)
+							return k
+						end,
+						gap = 1,
+					})
+				end),
 			},
+		},
+		listRow {
+			label = "Archived",
+			mb = 8,
+			shrink = 0,
+			color = function()
+				return if Full.archivedOpen:get() then C.text else C.text_secondary
+			end,
+			bg = function()
+				return if Full.archivedOpen:get() then C.selected else C.clear
+			end,
+			on_click = function()
+				Full.archivedOpen:set(not Full.archivedOpen:peek())
+			end,
+			ui.div { color = C.text_muted, Icons.icon("archive", 14) },
+			ui.text { "Archived", grow = 1, text_size = T.type.label.size },
 		},
 	}
 end
@@ -236,9 +357,11 @@ local function middle(): any
 			max_w = MEASURE,
 			grow = 1,
 			min_h = 0,
-			Tree.view(),
+			Strip.top(),
 			Messages.view(),
+			Question.view(),
 			Approval.view(),
+			Control.pill(),
 			Composer.view(),
 		},
 	}
@@ -310,15 +433,15 @@ local function tabStrip(): any
 		overflow = "hidden",
 		window_drag = true,
 		paneTab {
-			label = "Subagents",
+			label = "Live",
 			lit = function()
-				return Full.paneMode:get() == "subagents"
+				return Full.paneMode:get() == "live"
 			end,
 			on_click = function()
-				Full.paneMode:set("subagents")
+				Full.paneMode:set("live")
 			end,
-			Icons.icon("branch", 13),
-			ui.text { "Subagents", text_size = T.type.small.size, weight = 500 },
+			Icons.icon("activity", 13),
+			ui.text { "Live", text_size = T.type.small.size, weight = 500 },
 			ui.show(function()
 				return working:get() > 0
 			end, function()
@@ -380,6 +503,116 @@ local function navBar(): any
 	}
 end
 
+-- A live picture of agent tab `id`: its title over the screencast (`host:cast<tab>`), else its last picture. A
+-- click shows the page itself.
+local function preview(id: number): any
+	local function entry(): any?
+		for _, a in H.activity:get() do
+			if a.tab == id then
+				return a
+			end
+		end
+		return nil
+	end
+	return B.pressable {
+		press_scale = 1,
+		w_full = true,
+		gap = 0,
+		direction = "column",
+		rounded = T.radius.lg,
+		overflow = "hidden",
+		bg = C.card,
+		border = 1,
+		border_color = function()
+			local a = entry()
+			return if a and a.status == "working" then C.accent_line else C.line_subtle
+		end,
+		hover = { border_color = C.line_strong },
+		role = "button",
+		label = function()
+			local t = H.tab(id)
+			return "Show " .. (if t then t.title else "tab")
+		end,
+		on_click = function()
+			H.act("select_tab", id)
+			Full.paneMode:set("page")
+		end,
+		ui.row {
+			h = 32,
+			px = 10,
+			gap = 8,
+			items = "center",
+			ui.div { shrink = 0, color = C.text_muted, Icons.icon("globe", 13) },
+			ui.text { function()
+				local t = H.tab(id)
+				return if t then t.title else ""
+			end, grow = 1, truncate = true, min_w = 0, text_size = T.type.small.size, weight = 500 },
+			ui.show(function()
+				local a = entry()
+				return a ~= nil and (a.status == "working" or a.status == "waiting")
+			end, function()
+				return Orb { status = function()
+					local a = entry()
+					return if a then a.status else "idle"
+				end, size = 12 }
+			end),
+		},
+		ui.div {
+			h = 190,
+			w_full = true,
+			bg = C.page,
+			overflow = "hidden",
+			ui.show(function()
+				local a = entry()
+				return a ~= nil and a.frame ~= nil
+			end, function()
+				return ui.image { src = function()
+					local a = entry()
+					return if a then a.frame or "" else ""
+				end, w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } }
+			end, function()
+				return Tabtools.picture(id, { w_full = true, h_full = true })
+			end),
+		},
+	}
+end
+
+-- The pane's Live view: the subagents (their group) and each agent tab, live.
+local function live(): any
+	return ui.scroll {
+		grow = 1,
+		ui.column {
+			p = 6,
+			gap = 10,
+			ui.switch(Subagents.signature, { [""] = function()
+				return ui.div {}
+			end }, function()
+				return Subagents.group(false)
+			end),
+			ui.each(paneTabs, preview, {
+				key = function(id: number)
+					return id
+				end,
+				gap = 10,
+				enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
+			}),
+			ui.show(function()
+				return #paneTabs:get() == 0 and Subagents.signature() == ""
+			end, function()
+				return ui.column {
+					items = "center",
+					gap = 6,
+					py = 40,
+					color = C.text_faint,
+					Icons.icon("activity", 18),
+					ui.text { "Nothing live yet", weight = 500, color = C.text_secondary },
+					ui.text { "Pages the agent opens show here as it works.", color = C.text_muted, text_size = T.type.small.size },
+				}
+			end),
+		},
+	}
+end
+
 local function pane(page: () -> any): any
 	return ui.column {
 		w = Full.paneWidth,
@@ -392,15 +625,7 @@ local function pane(page: () -> any): any
 		Resize { value = Full.paneWidth, min = 260, max = 960, default = 520 },
 		tabStrip(),
 		ui.switch(Full.paneMode, {
-			subagents = function()
-				return ui.column {
-					grow = 1,
-					min_h = 0,
-					Subagents.list(function()
-						Full.paneMode:set("page")
-					end),
-				}
-			end,
+			live = live,
 		}, function()
 			return ui.column { grow = 1, min_h = 0, navBar(), ui.row { grow = 1, min_h = 0, page() } }
 		end),

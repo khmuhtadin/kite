@@ -9,14 +9,14 @@
 //! (main_thread::run), are saved to kite.db when a turn ends, and are
 //! published when their chat is open. Opening or closing a chat never stops
 //! an agent; Stop stops the open chat and its subagents.
-use crate::{agentux, ai, approvals, composer, external, library, loadouts, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
+use crate::{agentux, ai, approvals, composer, questions, external, library, loadouts, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
 use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, LazyLock},
     time::Duration,
@@ -92,6 +92,9 @@ struct Msg {
     /// The tool calls of Claude Code's own subagent (`Agent` / `Task`), on that call's message: `{tool, text}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calls: Option<Vec<Json>>,
+    /// A tool message's kind of step (`step_kind`): read, search, browse, code, edit, question, subagents, other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
 }
 
 struct Chat {
@@ -110,6 +113,9 @@ struct Chat {
     agent_tab: Option<u64>,
     /// The user took over the browser (`take_over`) and has not handed it back yet.
     taken_over: bool,
+    /// The current (or last) turn's start and end, unix ms (`kite.chat.run`); None before one ran here.
+    started_at: Option<u64>,
+    ended_at: Option<u64>,
 }
 
 struct State {
@@ -131,6 +137,8 @@ struct State {
     notices: u64,
     /// kite-agents' detection of the installed agents has finished.
     detected: bool,
+    /// Chats with Personalization off: their agents start without the assistant's and memory's preamble.
+    plain: HashSet<i64>,
 }
 
 thread_local! {
@@ -182,6 +190,10 @@ pub const ACTIONS: &[&str] = &[
     "set_effort",
     "set_chat_full_access",
     "save_loadouts",
+    "answer_question",
+    "set_chat_temporary",
+    "set_chat_personalization",
+    "archive_chat",
 ];
 
 pub fn install(host: &ScriptHost) {
@@ -200,12 +212,15 @@ pub fn install(host: &ScriptHost) {
                 chat_efforts: HashMap::new(),
                 notices: 0,
                 detected: false,
+                plain: HashSet::new(),
             })
     });
     for name in ACTIONS {
         host.action(*name, move |arg| invoke(name, &arg));
     }
     orchestra::install();
+    // Temporary chats left over from a crash.
+    store_glue::with(|s| s.delete_temporary_chats(None));
     // AI off: no MCP server either (ai.rs starts it when AI is turned on).
     let port = if ai::enabled() { mcp_host::start() } else { 0 };
     host.shared("kite.mcp", Value::from_json(&json!({"port": port, "running": port != 0}).to_string()).unwrap());
@@ -385,6 +400,34 @@ pub fn invoke(name: &str, arg: &Value) {
             crate::prefs::set("cli_full_access", json!(arg.as_bool().unwrap_or(false)));
             publish_settings();
         }
+        "answer_question" => {
+            if let Some(id) = s(&arg["id"]) {
+                let answers = arg["answers"].as_array().map(|a| a.iter().map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+                questions::answer(&id, answers);
+                publish();
+            }
+        }
+        "set_chat_temporary" => set_temporary(arg.as_bool().unwrap_or(false)),
+        "set_chat_personalization" => {
+            if open_id().is_none() {
+                new_chat(crate::assistant::default_agent(), None);
+            }
+            with(|st| {
+                let Some(id) = st.open else { return };
+                if arg.as_bool().unwrap_or(true) {
+                    st.plain.remove(&id);
+                } else {
+                    st.plain.insert(id);
+                }
+            });
+            publish();
+        }
+        "archive_chat" => {
+            if let Some(chat) = arg["chat"].as_i64() {
+                store_glue::with(|s| s.set_chat_archived(chat, arg["archived"].as_bool().unwrap_or(true)));
+                publish_chats();
+            }
+        }
         "take_over" => take_over(),
         "hand_back" => hand_back(arg.as_str().unwrap_or("")),
         _ if projects::invoke(name, &arg) => {}
@@ -415,6 +458,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
         st.tidy();
     });
     crate::prefs::set("last_chat", json!(id));
+    drop_temporary();
     publish();
     publish_chats();
     projects::publish_board();
@@ -441,8 +485,49 @@ pub fn open_chat(id: i64) {
     if open_id() == Some(id) {
         crate::prefs::set("last_chat", json!(id));
     }
+    drop_temporary();
     publish();
     projects::publish_board();
+}
+
+/// "Temporary chat" in the project menu: the open chat (a new one when none is open) stays out of the chat list
+/// and of memory, and is deleted once another chat opens or Kite quits.
+fn set_temporary(on: bool) {
+    if open_id().is_none() {
+        new_chat(crate::assistant::default_agent(), None);
+    }
+    let Some(id) = open_id() else { return };
+    store_glue::with(|s| {
+        s.set_chat_temporary(id, on)?;
+        s.set_memory_chat_skipped(id, on)
+    });
+    if on {
+        store_glue::with(|s| s.memory_mark_distilled(id));
+    }
+    publish();
+    publish_chats();
+}
+
+/// Delete the temporary chats but the open one's (its tree's top chat: a subagent of it may be open); their agents
+/// and subagents stop first.
+fn drop_temporary() {
+    let mut keep = open_id();
+    while let Some(parent) = keep.and_then(|id| store_glue::with(|s| s.chat(id))).and_then(|c| c.parent_id) {
+        keep = Some(parent);
+    }
+    let mut gone = store_glue::with(|s| s.temporary_chats()).unwrap_or_default();
+    gone.retain(|id| Some(*id) != keep);
+    for id in &gone {
+        stop_chat(*id);
+        SESSIONS.forget(*id);
+        with(|st| {
+            st.chats.remove(id);
+            st.plain.remove(id);
+        });
+    }
+    if !gone.is_empty() {
+        store_glue::with(|s| s.delete_temporary_chats(keep));
+    }
 }
 
 /// The open chat, if any.
@@ -495,6 +580,8 @@ impl Chat {
             calls: HashMap::new(),
             agent_tab: None,
             taken_over: false,
+            started_at: None,
+            ended_at: None,
         }
     }
 
@@ -627,12 +714,14 @@ pub fn stop_agent() {
 pub fn stop_chat(id: i64) {
     let stopped = orchestra::stop(id);
     approvals::deny(&stopped);
+    questions::cancel(&stopped);
     SESSIONS.stop(id);
     for chat in stopped.iter().chain([&id]) {
         orchestra::chat_done(*chat);
     }
     with(|st| {
         if let Some(c) = st.chats.get_mut(&id) {
+            c.ended_at = Some(now_ms());
             c.end_stream();
             if c.status == "working" {
                 c.status = "idle";
@@ -647,12 +736,14 @@ pub fn stop_chat(id: i64) {
 fn cancel_subagent(chat: i64) {
     let stopped = orchestra::stop(chat);
     approvals::deny(&stopped);
+    questions::cancel(&stopped);
     publish();
 }
 
 /// Stop every chat's agent and every subagent (AI turned off).
 pub fn stop_all() {
     approvals::deny_all();
+    questions::cancel_all();
     for id in orchestra::working() {
         orchestra::stop(id);
     }
@@ -673,6 +764,7 @@ pub fn stop_all() {
 /// Called at quit: no agent outlives Kite.
 pub fn shutdown() {
     approvals::deny_all();
+    questions::cancel_all();
     SESSIONS.stop_all();
     with(|st| {
         for c in st.chats.values_mut() {
@@ -680,6 +772,7 @@ pub fn shutdown() {
             c.persist();
         }
     });
+    store_glue::with(|s| s.delete_temporary_chats(None));
     mcp_host::stop();
 }
 
@@ -761,6 +854,8 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             }
         };
         c.status = "working";
+        c.started_at = Some(now_ms());
+        c.ended_at = None;
         memory::turn_started(id);
         let (mcp_url, mcp_token) = mcp_host::endpoint();
         // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
@@ -770,6 +865,8 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         let mut preface = String::new();
         if fresh {
             preface.push_str(PREAMBLE);
+        }
+        if fresh && !st.plain.contains(&id) {
             preface.push_str(&crate::assistant::preamble());
             preface.push_str(&memory::preamble());
         }
@@ -923,7 +1020,8 @@ fn deliver(chat: i64, event: Option<Event>) {
                     let text = summary(&input);
                     let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
                     let tool = Some(short_tool(&name).to_string());
-                    let i = c.push(next, Msg { role: "tool".into(), text, tool, detail: Some(detail), ..Default::default() });
+                    let kind = Some(step_kind(&name).to_string());
+                    let i = c.push(next, Msg { role: "tool".into(), text, tool, detail: Some(detail), kind, ..Default::default() });
                     c.calls.insert(id, i);
                 }
                 Some(Event::ToolResult { id, output, is_error }) => {
@@ -948,6 +1046,8 @@ fn deliver(chat: i64, event: Option<Event>) {
                 None => ended = true,
             }
             if ended {
+                questions::cancel(&[chat]);
+                c.ended_at = Some(now_ms());
                 c.end_stream();
                 if c.status == "working" {
                     c.status = "idle";
@@ -1186,6 +1286,25 @@ pub(crate) fn short_tool(name: &str) -> &str {
     name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).map_or(name, |(_, tool)| tool)
 }
 
+/// What kind of step a tool call is, for the run's step list (its icon): "read", "search", "browse", "code", "edit",
+/// "question" (`ask_user`), "subagents" or "other".
+pub(crate) fn step_kind(name: &str) -> &'static str {
+    let tool = short_tool(name).to_ascii_lowercase();
+    match tool.as_str() {
+        "ask_user" => "question",
+        "agent" | "task" => "subagents",
+        t if t.starts_with("agents_") => "subagents",
+        "grep" | "glob" | "search" | "websearch" | "web_search" | "memory_search" | "history_search" | "kite_history_search" => "search",
+        "read" | "read_file" | "list" | "ls" | "snapshot" | "text" | "web_read" | "webfetch" | "fetch" | "screenshot" | "network"
+        | "board_read" | "project_info" | "history_read" | "notebookread" => "read",
+        "write" | "write_file" | "edit" | "edit_file" | "multiedit" | "notebookedit" | "filechange" | "memory_write" => "edit",
+        "bash" | "shell" | "commandexecution" | "execute" | "eval" => "code",
+        "open" | "navigate" | "click" | "type" | "fill" | "select" | "press" | "hover" | "scroll" | "wait" | "back" | "forward"
+        | "tabs" | "request" | "upload" | "autofill" | "close" | "dialog" => "browse",
+        _ => "other",
+    }
+}
+
 /// A step as one line: "click e12", "scroll".
 pub(crate) fn step_line(name: &str, summary: &str) -> String {
     let tool = short_tool(name);
@@ -1263,6 +1382,8 @@ pub fn publish() {
         let chat = match open.and_then(|id| st.chats.get(&id)) {
             Some(c) => {
                 let row = store_glue::with(|s| s.chat(c.id));
+                let question = questions::pending(c.id);
+                let waits = pending.is_some() || question.is_some();
                 json!({
                     "id": c.id,
                     "title": c.title,
@@ -1270,9 +1391,13 @@ pub fn publish() {
                     "cwd": c.cwd.to_string_lossy(),
                     "model": st.chat_models.get(&c.id),
                     "effort": st.chat_efforts.get(&c.id),
-                    "status": if pending.is_some() { "waiting" } else { orchestra::status(c.id).unwrap_or(c.status) },
+                    "status": if waits { "waiting" } else { orchestra::status(c.id).unwrap_or(c.status) },
                     "messages": c.messages,
                     "pending": pending,
+                    "question": question,
+                    "run": run(c),
+                    "temporary": row.as_ref().is_some_and(|r| r.temporary),
+                    "personalization": !st.plain.contains(&c.id),
                     "project": row.as_ref().and_then(|r| r.project_id),
                     "parent": row.as_ref().and_then(|r| r.parent_id),
                     "children": orchestra::children(c.id),
@@ -1304,13 +1429,27 @@ pub fn publish() {
 
 /// A chat's status for the Activity view: "waiting" (an approval), "working" or "idle".
 pub fn status_of(chat: i64) -> &'static str {
-    if approvals::waiting(chat) {
+    if approvals::waiting(chat) || questions::waiting(chat) {
         "waiting"
     } else if SESSIONS.working(chat) || orchestra::status(chat) == Some("working") {
         "working"
     } else {
         "idle"
     }
+}
+
+/// `kite.chat.run`: the turn's start and end (unix ms) and what it does now: its last step, one line ("open
+/// https://…"), or "" before the first. Null before a turn ran since the chat was loaded.
+fn run(c: &Chat) -> Json {
+    let Some(started) = c.started_at else { return Json::Null };
+    let turn = c.messages.iter().rposition(|m| m.role == "user" && m.steer != Some(true)).map_or(0, |i| i + 1);
+    let last = c.messages[turn.min(c.messages.len())..].iter().rev().find(|m| m.role == "tool");
+    let activity = last.map(|m| step_line(m.tool.as_deref().unwrap_or(""), &m.text)).unwrap_or_default();
+    json!({"started_at": started, "ended_at": c.ended_at, "activity": activity})
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// `kite.running`: chats whose agent works or waits for an approval, subagents included.
@@ -1322,13 +1461,15 @@ fn running() -> Json {
         .into_iter()
         .filter_map(|id| {
             let row = store_glue::with(|s| s.chat(id))?;
+            let question = questions::waiting(id);
             let pending = approvals::waiting(id);
             Some(json!({
                 "chat": id,
                 "title": row.title,
                 "agent": row.agent,
-                "status": if pending { "waiting" } else { "working" },
+                "status": if pending || question { "waiting" } else { "working" },
                 "pending_approval": pending,
+                "question": question,
                 "profile": crate::profiles::of_chat(id),
                 "origin": row.origin,
             }))
@@ -1347,7 +1488,7 @@ pub fn publish_chats() {
         .map(|(i, c)| {
             let preview = if i < 60 { store_glue::with(|s| s.chat_preview(c.id)).flatten().map(|t| clip(&t, 240)) } else { None };
             json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id,
-                   "origin": c.origin, "preview": preview})
+                   "origin": c.origin, "preview": preview, "archived": c.archived})
         })
         .collect();
     set_shared("kite.chats", Json::Array(list));
@@ -1421,6 +1562,28 @@ fn choose_folder() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_have_kinds() {
+        let kinds: Vec<&str> = ["mcp__kite__ask_user", "Read", "mcp__kite__open", "Bash", "Grep", "Edit", "mcp__kite__agents_start", "Thinking"]
+            .iter()
+            .map(|t| step_kind(t))
+            .collect();
+        assert_eq!(kinds, ["question", "read", "browse", "code", "search", "edit", "subagents", "other"]);
+    }
+
+    #[test]
+    fn the_run_says_its_last_step() {
+        let mut c = Chat::new(1, "t".into(), "codex".into(), PathBuf::from("/tmp"));
+        assert_eq!(run(&c), Json::Null, "no turn ran yet");
+        c.started_at = Some(1000);
+        let msg = |role: &str, tool: Option<&str>, text: &str| Msg { role: role.into(), tool: tool.map(String::from), text: text.into(), ..Default::default() };
+        c.messages = vec![msg("user", None, "a"), msg("tool", Some("open"), "https://a.com"), msg("user", None, "b")];
+        assert_eq!(run(&c)["activity"], "", "the last turn has no step yet");
+        c.messages.push(msg("tool", Some("click"), "e12"));
+        c.messages.push(msg("assistant", None, "done"));
+        assert_eq!(run(&c), json!({"started_at": 1000, "ended_at": null, "activity": "click e12"}));
+    }
 
     #[test]
     fn reopened_chat_has_its_whole_history() {

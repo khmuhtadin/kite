@@ -54,7 +54,7 @@ pub fn send(arg: &Json) {
         agent_runner::send_message(text);
         return;
     }
-    let chips: Vec<Json> = items.iter().map(|i| json!({"kind": i["kind"], "title": i["title"]})).collect();
+    let chips: Vec<Json> = items.iter().map(|i| json!({"kind": i["kind"], "title": i["title"], "detail": i["detail"]})).collect();
     let chat = agent_runner::open_id();
     std::thread::spawn(move || {
         let parts: Vec<Part> = items.iter().map(gather).collect();

@@ -16,7 +16,7 @@ local expanded = ui.persist("running_expanded", false)
 Running.expanded = expanded
 
 local function status(r: any): string
-	return if r.pending_approval then "waiting" else r.status
+	return if r.pending_approval or r.question then "waiting" else r.status
 end
 
 local function row(r: any): any
@@ -41,7 +41,7 @@ local function row(r: any): any
 		end,
 		Orb { status = status(r), size = 14 },
 		ui.row { grow = 1, min_w = 0, ui.text { r.title, truncate = true, text_size = T.type.small.size + 0.5, weight = 500 } },
-		if r.pending_approval
+		if r.pending_approval or r.question
 			then ui.text { "Needs you", shrink = 0, text_size = 11, weight = 600, color = C.warning }
 			else ui.text {
 				(if a then Names.name(a) else r.agent) .. (if r.origin then "  ·  via " .. r.origin else ""),

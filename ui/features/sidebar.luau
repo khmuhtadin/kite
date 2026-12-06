@@ -24,6 +24,7 @@ local Pages = require("./pages")
 local Profiles = require("./profiles")
 local Activity = require("./activity")
 local Bookmarks = require("./bookmarks")
+local Working = require("./working")
 local Extensions = require("./extensions")
 local Settings = require("./settings")
 local Resize = require("../kit/resize")
@@ -1515,6 +1516,7 @@ function Sidebar.view(): any
 				exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
 			}),
 		},
+		Working.view(),
 		agentRow(),
 		-- Compact: the profile, the space and search, the rest in ⋯.
 		ui.show(Sidebar.narrow, function()

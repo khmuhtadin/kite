@@ -137,7 +137,8 @@ To sign in, use `autofill` (the user's saved login, typed in for you); never ask
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \
 For big tasks, run parts in parallel with `agents_start` / `agents_wait`; share findings with `board_post` / `board_read`; \
-`project_info` has the chat's project; `tabs_handoff` gives a tab you opened to the user.";
+`project_info` has the chat's project; `tabs_handoff` gives a tab you opened to the user. \
+When you cannot go on without the user's decision, ask with `ask_user` (short options) and wait for the answer.";
 
 thread_local! {
     /// The `?client=` of the request this thread handles (each request has its own thread).

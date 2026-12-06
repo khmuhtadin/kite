@@ -168,6 +168,11 @@ local function moveMenu(b: Bookmark): { any }
 	return items
 end
 
+-- The sidebar's width (Bookmarks.section's): a row's tooltip wrapper keeps it from stretching, so it is set.
+local sidebarWidth: () -> number = function()
+	return S.sidebar
+end
+
 local function bookmarkRow(id: number): any
 	local dropping = ui.use_state(false)
 	local function b(): Bookmark?
@@ -180,6 +185,9 @@ local function bookmarkRow(id: number): any
 	return B.pressable {
 		press_scale = 1,
 		h = S.row - 4,
+		w = function()
+			return sidebarWidth() - 20
+		end,
 		mx = 10,
 		pl = function()
 			local cur = b()
@@ -478,8 +486,9 @@ local function header(): any
 end
 
 -- The whole section; nothing until there is a bookmark, or while a tab is dragged (its header takes the drop).
--- Long lists scroll within it.
-function Bookmarks.section(): any
+-- Long lists scroll within it; `width` is the sidebar's.
+function Bookmarks.section(width: () -> number): any
+	sidebarWidth = width
 	return ui.show(function()
 		return #H.bookmarks:get() > 0 or Tabtools.dragging:get() ~= nil
 	end, function()

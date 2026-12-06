@@ -234,6 +234,9 @@ local function spaceMenu(): any
 					end)
 				end },
 				Menu.separator(),
+				Menu.item { label = "Tidy Tabs", icon = "sparkle", on_click = function()
+					H.act("tidy_tabs")
+				end },
 				Menu.item { label = "New Tab Group", icon = "folder", on_click = function()
 					H.act("new_folder", { name = "Group", color = "blue" })
 				end },
@@ -283,8 +286,9 @@ local function tidyButton(): any
 	})
 end
 
--- The current space's name, set in the display face, with its mark; Tidy and the ⋯ menu on the right.
-function Tabtools.header(): any
+-- The current space's name, set in the display face, with its mark; Tidy and the ⋯ menu on the right (`narrow`:
+-- Tidy only in the menu, while it isn't working).
+function Tabtools.header(narrow: () -> boolean): any
 	local cases = {}
 	for _, icon in Tabtools.ICONS do
 		cases[icon] = function()
@@ -351,7 +355,9 @@ function Tabtools.header(): any
 				end,
 			}),
 		},
-		tidyButton(),
+		ui.show(function()
+			return not narrow() or H.tidying:get()
+		end, tidyButton),
 		spaceMenu(),
 	}
 end
@@ -417,7 +423,8 @@ local HOURS = { { 0, "Never" }, { 6, "6 h" }, { 12, "12 h" }, { 24, "1 day" }, {
 
 Tabtools.archiveOpen = ui.state("archive_open", false)
 local archiveOpen = Tabtools.archiveOpen
-local function archive(): any
+-- The archive button and its popover; `anchor` in the button's place (the sidebar foot's ⋯ when it's narrow).
+function Tabtools.archive(anchor: any?): any
 	return Popover {
 		items = "stretch",
 		open = archiveOpen,
@@ -426,7 +433,7 @@ local function archive(): any
 		p = 0,
 		gap = 0,
 		placement = { side = "top", align = "end", offset = 6 },
-		anchor = B.icon { icon = "archive", tooltip = "Archive", on_click = function()
+		anchor = anchor or B.icon { icon = "archive", tooltip = "Archive", on_click = function()
 			archiveOpen:set(not archiveOpen:peek())
 		end },
 		build = function()
@@ -546,7 +553,7 @@ end
 -- Too narrow for a mark per space: the current space's mark and a chevron, its menu listing every space.
 local pickerOpen = ui.state("space_picker_open", false)
 Tabtools.pickerOpen = pickerOpen
-local function spacePicker(): any
+function Tabtools.spacePicker(): any
 	return Menu.menu {
 		open = pickerOpen,
 		label = "Spaces",
@@ -631,9 +638,9 @@ function Tabtools.spaceBar(extra: any?, lead: any?, room: () -> number): any
 				end, direction = "row", gap = 2 }),
 				B.icon { icon = "plus", tooltip = "New space", size = 15, on_click = newSpace },
 			}
-		end, spacePicker),
+		end, Tabtools.spacePicker),
 		ui.div { grow = 1 },
-		archive(),
+		Tabtools.archive(),
 		extra,
 	}
 end

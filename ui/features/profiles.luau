@@ -28,34 +28,46 @@ local function initial(text: string): string
 	return string.upper(string.match(text, "^[%z\1-\127\194-\244][\128-\191]*") or "")
 end
 
--- A profile's initial on a wash of its colour.
+-- A profile's initial on a wash of its colour; an imported profile shows its browser's app icon.
 function P.mark(profile: () -> string?, size: number?): any
 	local s = size or 16
 	local function color(): string?
 		local p = H.profile(profile())
 		return p and p.color
 	end
-	return ui.div {
-		w = s,
-		h = s,
-		shrink = 0,
-		rounded = T.radius.pill,
-		items = "center",
-		justify = "center",
-		bg = function()
-			return Tabtools.tint(color(), 0.2)
-		end,
-		ui.text {
-			function()
-				return initial(name(profile()))
+	local function icon(): string?
+		local p = H.profile(profile()) :: any
+		return p and p.icon
+	end
+	return ui.show(function()
+		return icon() ~= nil
+	end, function()
+		return ui.image { src = function()
+			return icon() or ""
+		end, w = s, h = s, shrink = 0 }
+	end, function()
+		return ui.div {
+			w = s,
+			h = s,
+			shrink = 0,
+			rounded = T.radius.pill,
+			items = "center",
+			justify = "center",
+			bg = function()
+				return Tabtools.tint(color(), 0.2)
 			end,
-			color = function()
-				return Tabtools.tint(color())
-			end,
-			text_size = math.floor(s * 0.58 + 0.5),
-			weight = 600,
-		},
-	}
+			ui.text {
+				function()
+					return initial(name(profile()))
+				end,
+				color = function()
+					return Tabtools.tint(color())
+				end,
+				text_size = math.floor(s * 0.58 + 0.5),
+				weight = 600,
+			},
+		}
+	end)
 end
 
 -- One menu item per profile; `current` gets the check.

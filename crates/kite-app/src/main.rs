@@ -206,6 +206,8 @@ fn main() {
             let menus = serve_menus(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
+            // `ui.window.zoom`: the whole app's zoom (zoom.rs), which Luau sets from `kite.zoom.ui`.
+            host.window_zoom(&cx.ui);
             // The close button quits as ⌘Q does: browsers first, then the window.
             cx.on_close_requested(|| {
                 tabs::request_quit();

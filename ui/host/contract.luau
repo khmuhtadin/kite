@@ -185,7 +185,8 @@ export type Download = {
 --   until it is answered with `respond_dialog`.
 export type PageDialog = { tab: number, kind: string, message: string, default: string, url: string }
 -- kind: "alert" | "confirm" | "prompt" | "beforeunload"
--- `kite.zoom`: { ui: number (1 = 100%), sites: { [string]: number } } page zoom percent per site (absent = 100).
+-- `kite.zoom`: { ui: number (1 = 100%), sites: { [string]: number } } `ui`: the whole app's zoom (Kite's UI and every
+--   page with it); `sites`: a site's own page zoom percent on top of it (absent = 100).
 -- `kite.private`: { tabs: { number }, locked: boolean } ids of private tabs (no history, cookies in memory, never
 --   seen by agents). `locked`: Kite was in the background over a minute; the page stays hidden until `unlock_private`.
 -- Actions:
@@ -194,11 +195,13 @@ export type PageDialog = { tab: number, kind: string, message: string, default: 
 --   remove_boost     arg: string (host);  toggle_boost arg: string (host)
 --   cancel_download, open_download, reveal_download   arg: number (download id);  clear_downloads no arg
 --   respond_dialog   arg: { tab: number, accept: boolean, text: string? }
---   zoom_in, zoom_out, zoom_reset   no arg; the active page, remembered for its site
---   set_ui_zoom      arg: number (0.25..5)
+--   zoom_in, zoom_out, zoom_reset   no arg; the whole app, in steps 67..200%
+--   page_zoom_in, page_zoom_out, page_zoom_reset   no arg; the active page alone, remembered for its site
+--   set_ui_zoom      arg: number (0.67..2)
 --   new_private_tab  arg: string? (URL or search text)
 --   unlock_private   no arg; Touch ID or the login password
--- Commands: zoom_in (⌘= / ⌘+), zoom_out (⌘-), zoom_reset (⌘0), new_private_tab (⌘⇧N)
+-- Commands: zoom_in (⌘= / ⌘+), zoom_out (⌘-), zoom_reset (⌘0), page_zoom_in (⌥⌘=), page_zoom_out (⌥⌘-),
+--   page_zoom_reset (⌥⌘0), new_private_tab (⌘⇧N)
 -- ── Spaces, pins, folders, archive, split, peek, switcher, tidy (feat/tabs) ─────────────────────────────────────
 -- More `kite.tabs` fields (Tab above):
 --   space    number, the space the tab belongs to (a pinned tab shows in every space)
@@ -415,11 +418,11 @@ for _, name in { "set_check", "set_appearance", "set_shortcut_preset", "set_show
 	table.insert(M.actions, name)
 end
 for _, name in { "toggle_adblock", "save_boost", "remove_boost", "toggle_boost", "cancel_download", "open_download",
-	"reveal_download", "clear_downloads", "respond_dialog", "zoom_in", "zoom_out", "zoom_reset", "set_ui_zoom", "new_private_tab",
+	"reveal_download", "clear_downloads", "respond_dialog", "zoom_in", "zoom_out", "zoom_reset", "page_zoom_in", "page_zoom_out", "page_zoom_reset", "set_ui_zoom", "new_private_tab",
 	"unlock_private" } do
 	table.insert(M.actions, name)
 end
-for _, name in { "zoom_in", "zoom_out", "zoom_reset", "new_private_tab" } do
+for _, name in { "zoom_in", "zoom_out", "zoom_reset", "page_zoom_in", "page_zoom_out", "page_zoom_reset", "new_private_tab" } do
 	table.insert(M.commands, name)
 end
 for _, name in { "new_space", "edit_space", "delete_space", "switch_space", "space_step", "space_index", "move_to_space",

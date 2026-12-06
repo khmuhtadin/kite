@@ -109,7 +109,7 @@ end
 local function fileList(): any
 	local rows = tree()
 	return ui.column {
-		gap = 22,
+		gap = 32,
 		K.label("Files", B.button { "New file", tone = "ghost", size = "sm", icon = "plus", on_click = function()
 			newName:set("")
 			draft:set("")
@@ -302,7 +302,7 @@ local function configure(): any
 		return H.memory:get().enabled
 	end
 	return ui.column {
-		gap = 22,
+		gap = 32,
 		K.card({
 			K.row {
 				title = "Remember across chats",

@@ -152,7 +152,7 @@ function S.bin(): any
 			return #H.bin:get() > 0
 		end, function()
 			return ui.column {
-				gap = 22,
+				gap = 32,
 				K.label("Deleted by agents", ui.show(confirm, function()
 					return ui.row {
 						gap = 6,

@@ -185,7 +185,7 @@ function P.page(): any
 		return H.profiles:get()
 	end)
 	return ui.column {
-		gap = 22,
+		gap = 32,
 		K.card({ ui.column {
 			K.row {
 				title = "Context awareness",

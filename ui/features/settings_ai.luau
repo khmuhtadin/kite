@@ -374,7 +374,7 @@ function P.automations(): any
 			return #proposals:get() > 0
 		end, function()
 			return ui.column {
-				gap = 22,
+				gap = 32,
 				K.label("Waiting for you"),
 				ui.column {
 					rounded = T.radius.lg,

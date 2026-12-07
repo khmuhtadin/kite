@@ -29,6 +29,7 @@ pub const ACTIONS: &[&str] = &[
     "move_split",
     "split_beside",
     "split_preview",
+    "open_bookmark",
     "hold_pages",
     "split_new_tab",
     "set_divider",
@@ -72,6 +73,20 @@ pub fn invoke(name: &str, a: &Json) {
             "delete_space" => {
                 if let Some(space) = id(a) {
                     t.delete_space(space);
+                }
+            }
+            // A bookmark's row was clicked: its tab, opened in the space's profile if it has none yet.
+            "open_bookmark" => {
+                let (Some(bookmark), Some(url)) = (a["id"].as_i64(), a["url"].as_str()) else { return };
+                match t.model.bookmark_tab(bookmark) {
+                    Some(tab) => t.select(tab),
+                    None => {
+                        let tab = tabs::next_id();
+                        crate::profiles::set_tab(tab, &crate::profiles::of_space(t.model.space));
+                        t.open(tab, &tabs::fix_url(url));
+                        t.model.set_bookmark(tab, bookmark);
+                        t.changed();
+                    }
                 }
             }
             "switch_space" => {

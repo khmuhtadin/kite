@@ -207,6 +207,8 @@ export type PageDialog = { tab: number, kind: string, message: string, default: 
 --   space    number, the space the tab belongs to (a pinned tab shows in every space)
 --   pinned   boolean
 --   folder   number?, the Folder it is in
+--   bookmark number?, the bookmark it was opened from (action `open_bookmark { id, url }`: that bookmark's tab in the
+--            current space is selected, or opened in the space's profile); the bookmark's row stands for it
 --   visible  boolean, shown in the current space (its own tabs, and the pinned ones of its profile)
 --   folded   boolean, a closed folder above it hides it
 --   used     number, unix seconds it was last shown (auto-archive counts from it)

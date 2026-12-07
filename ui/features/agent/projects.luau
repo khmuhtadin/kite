@@ -69,7 +69,7 @@ local function chatRow(id: number): any
 			Projects.page:set(0)
 			H.act("open_chat", id)
 		end,
-		if info.parent then ui.div { color = C.text_muted, w = 20, items = "center", Icons.icon("branch", 12) } else Names.chip(a, 20, C.window),
+		Names.chip(a, 20, C.window),
 		ui.column {
 			grow = 1,
 			min_w = 0,

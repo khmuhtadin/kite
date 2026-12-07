@@ -15,6 +15,8 @@ local Tip = require("../kit/tooltip")
 local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
 local Passwords = require("./passwords")
+local Toast = require("../kit/toast")
+local clean = require("./cleanurl")
 
 local C, S, M = T.color, T.size, T.motion
 local Pages = {}
@@ -41,6 +43,15 @@ function Pages.commands()
 	ui.command { id = "new_private_tab", title = "New Private Tab", menu = "File", key = "cmd+shift+n", run = function()
 		H.act("new_private_tab")
 	end }
+	-- ⇧⌘C (Rust runs it too while a page has the keyboard): the page's link without its tracking parameters.
+	ui.command { id = "copy_clean_link", title = "Copy Clean Link", menu = "Edit", key = "cmd+shift+c", reserved = true,
+		run = function()
+			local t = H.active()
+			if t and string.match(t.url, "^https?://") then
+				ui.clipboard.write(clean(t.url))
+				Toast.show("Clean link copied", { kind = "success" })
+			end
+		end }
 	-- ⌘+/⌘−/⌘0 zoom the whole app: the window here, the pages in Rust (zoom.rs).
 	ui.window.zoomable:set(false)
 	ui.effect(function()

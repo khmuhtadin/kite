@@ -1,10 +1,11 @@
 --!strict
 -- Chats that run right now (`kite.running`), under the header: one line with their status marks, how many run and how many
--- need you (`kite.pending_count`, approvals waiting in any chat); open, each one's status square, title and agent. Clicking one
+-- need you (`kite.pending_count`, approvals waiting in any chat); open, each one's provider logo, title, agent and status square. Clicking one
 -- switches to it; nothing stops.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
+local Logos = require("../../kit/logos")
 local Orb = require("../../kit/orb")
 local H = require("../../host")
 local Names = require("./names")
@@ -39,7 +40,7 @@ local function row(r: any): any
 		on_click = function()
 			H.act("open_chat", r.chat)
 		end,
-		ui.div { w = 8, h = 8, shrink = 0, bg = if status(r) == "waiting" then C.waiting else C.working },
+		Logos.mark(r.agent, 14),
 		ui.row { grow = 1, min_w = 0, ui.text { r.title, truncate = true, text_size = 13, weight = T.type.label.weight } },
 		if r.pending_approval or r.question
 			then ui.text { "Needs you", shrink = 0, text_size = 12, weight = T.type.label.weight, color = C.accent_text }
@@ -49,6 +50,8 @@ local function row(r: any): any
 				text_size = 12,
 				color = C.text_muted,
 			},
+		-- "Needs you" says it already.
+		if r.pending_approval or r.question then nil else ui.div { w = 8, h = 8, shrink = 0, bg = if status(r) == "waiting" then C.waiting else C.working },
 	}
 end
 

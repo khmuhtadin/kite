@@ -34,6 +34,9 @@ return function(H: any): { [string]: any }
 		end)
 	end
 	mock.new_tab = openTab
+	mock.open_bookmark = function(a: any)
+		openTab(a.url)
+	end
 	-- Out of the split, which closes with one tab left.
 	mock.unsplit_tab = function(id: number)
 		local rest = {}
@@ -187,7 +190,7 @@ return function(H: any): { [string]: any }
 		{ id = 6, title = "Compare flight prices to Lisbon", agent = "codex", updated = now - 3600 * 3, origin = "CLI" },
 		{ id = 5, title = "Fix the flaky login test", agent = "claude-code", updated = now - 86400 },
 		{ id = 4, title = "Draft a reply to Maya about the offsite", agent = "acp:opencode", updated = now - 86400 * 2 },
-		{ id = 3, title = "Clean up ~/Downloads", agent = "claude-code", updated = now - 86400 * 6 },
+		{ id = 3, title = "Clean up ~/Downloads", agent = "acp:kimi", updated = now - 86400 * 6 },
 	})
 	H.chat:set(chats["7"])
 	H.panel:set(true)
@@ -2012,7 +2015,7 @@ return function(H: any): { [string]: any }
 						{ id = 2, tool = "mcp__kite__click", summary = "e77", at = now - 4 },
 					} })
 			elseif t.agent_chat == 11 then
-				table.insert(list, { tab = t.id, chat = 11, title = "Check train options Porto → Lisbon", agent = "claude-code", profile = "default",
+				table.insert(list, { tab = t.id, chat = 11, title = "Check train options Porto → Lisbon", agent = "codex", profile = "default",
 					step = "text", status = "done", frame = nil, steps = {
 						{ id = 1, tool = "open", summary = "https://www.cp.pt/", at = now - 320 },
 						{ id = 2, tool = "text", summary = "text", at = now - 300 },

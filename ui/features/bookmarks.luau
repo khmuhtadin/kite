@@ -237,6 +237,22 @@ local function bookmarkRow(id: number): any
 	local lifted = ui.computed(function()
 		return dragging:get() == id
 	end)
+	-- The tab opened from this bookmark in the current space (0: none): this row stands for it, lit while it is the
+	-- active tab, and closes it.
+	local tabId = ui.computed(function(): number
+		for _, t in H.tabs:get() do
+			local p = t :: any
+			if p.bookmark == id and p.visible ~= false then
+				return t.id
+			end
+		end
+		return 0
+	end)
+	local active = ui.computed(function()
+		local t = H.tab(tabId:get())
+		return t ~= nil and t.active
+	end)
+	local hovered = ui.use_state(false)
 	-- In a plain box: a row with a tooltip on it doesn't slide as the list reorders. Its slot shows while it is
 	-- dragged.
 	return ui.div { relative = true, px = PAD, ui.show(lifted, function()
@@ -257,15 +273,27 @@ local function bookmarkRow(id: number): any
 		gap = 10,
 		relative = true,
 		rounded = T.radius.md,
-		color = C.text_muted,
+		color = function()
+			return if tabId:get() ~= 0 then C.text else C.text_muted
+		end,
+		bg = function()
+			return if active:get() then C.selected else C.clear
+		end,
+		shadow = function()
+			return if active:get() then T.shadow.row else false
+		end,
 		hover = { bg = C.field, color = C.text },
 		label = first.title,
 		tooltip = first.url,
 		tooltip_delay = 900,
+		on_hover = function(inside: boolean)
+			hovered:set(inside)
+		end,
+		-- The page opens in this row, not as a tab of the list below.
 		on_click = function()
 			local cur = b()
 			if cur then
-				Bookmarks.go(cur.url)
+				H.act("open_bookmark", { id = id, url = cur.url })
 			end
 		end,
 		on_aux_click = function()
@@ -367,7 +395,17 @@ local function bookmarkRow(id: number): any
 			min_w = 0,
 			truncate = true,
 			text_size = T.type.tab.size,
+			weight = function()
+				return if active:get() then T.type.label.weight else T.type.tab.weight
+			end,
 		},
+		ui.show(function()
+			return tabId:get() ~= 0 and (hovered:get() or active:get())
+		end, function()
+			return B.icon { icon = "close", size = 12, tooltip = "Close Tab", on_click = function()
+				H.act("close_tab", tabId:peek())
+			end }
+		end),
 	} }
 end
 

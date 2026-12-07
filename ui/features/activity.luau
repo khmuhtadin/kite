@@ -6,6 +6,7 @@
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
+local Logos = require("../kit/logos")
 local LightGrid = require("../kit/lightgrid")
 local Tip = require("../kit/tooltip")
 local Tabtools = require("./tabtools")
@@ -250,16 +251,24 @@ local function card(tab: number): any
 			ui.row {
 				gap = 10,
 				items = "center",
+				-- Its agent's provider logo.
+				ui.switch(function()
+					local a = it()
+					return if a then a.agent else ""
+				end, {}, function()
+					local a = it()
+					return Logos.mark(if a then a.agent else nil, 16)
+				end),
+				ui.text { function()
+					local a = it()
+					return if a then a.title else ""
+				end, grow = 1, truncate = true, weight = T.type.label.weight, text_size = T.type.label.size },
 				-- Its status square.
 				ui.div { w = 8, h = 8, shrink = 0, bg = function()
 					local a = it()
 					local st = if a then a.status else "idle"
 					return if st == "working" or st == "waiting" then C.accent elseif st == "done" then C.done elseif st == "error" then C.error else C.idle
 				end },
-				ui.text { function()
-					local a = it()
-					return if a then a.title else ""
-				end, grow = 1, truncate = true, weight = T.type.label.weight, text_size = T.type.label.size },
 			},
 			ui.row {
 				gap = 8,

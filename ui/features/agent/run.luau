@@ -10,6 +10,7 @@ local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Orb = require("../../kit/orb")
+local Logos = require("../../kit/logos")
 local elapsed = require("../../kit/elapsed")
 local H = require("../../host")
 local Sub = require("../subagents")
@@ -208,7 +209,7 @@ local function live(c: any): boolean
 	return c.status == "working" or c.status == "waiting"
 end
 
--- One subagent under the step that started it: its status square and title (a click opens its chat), the step it is
+-- One subagent under the step that started it: its provider's logo, title and status square (a click opens its chat), the step it is
 -- on (or how it ended) under them, and on the right how long it ran (live while it runs).
 local function child(c: any, depth: number): any
 	return B.pressable {
@@ -235,8 +236,9 @@ local function child(c: any, depth: number): any
 				gap = 10,
 				items = "center",
 				min_w = 0,
-				Sub.mark(c.status),
+				Logos.mark(c.agent, 16),
 				ui.text { c.title, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight, color = C.text },
+				Sub.mark(c.status),
 			},
 			ui.row {
 				min_w = 0,

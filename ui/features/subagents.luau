@@ -4,6 +4,7 @@
 -- to a few lines), and Claude Code's own subagent tool call with the calls it made inside.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
+local Logos = require("../kit/logos")
 local elapsed = require("../kit/elapsed")
 local H = require("../host")
 local Names = require("./agent/names")
@@ -229,10 +230,12 @@ local function folding(head: { any }, body: () -> any, label: string): any
 	}
 end
 
--- A finished subagent in its parent's chat (block kind "subagent"): task, agent, how it ended; open: its result.
+-- A finished subagent in its parent's chat (block kind "subagent"): its provider's logo, task, agent, how it ended;
+-- open: its result.
 function Sub.result(d: any): any
 	local failed = d.status == "error"
 	return folding({
+		Logos.mark(d.agent, 16),
 		ui.column {
 			grow = 1,
 			min_w = 0,
@@ -262,13 +265,14 @@ function Sub.result(d: any): any
 	end, "Subagent result: " .. d.title)
 end
 
--- Claude Code's own subagent tool (`Agent` / `Task`): what it was asked, its calls inside, open: their list and its
--- result.
+-- Claude Code's own subagent tool (`Agent` / `Task`): the chat's provider logo, what it was asked, its calls inside,
+-- open: their list and its result.
 function Sub.native(id: number): any
 	local function msg(): Message?
 		return H.message(id)
 	end
 	return folding({
+		Logos.mark((H.chat:peek() :: any).agent, 16),
 		ui.text { "Subagent", shrink = 0, color = C.text, weight = T.type.label.weight, text_size = T.type.label.size },
 		ui.text {
 			function()

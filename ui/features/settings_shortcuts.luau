@@ -21,6 +21,7 @@ local BUILT_IN = {
 	{ "Reopen closed tab", "cmd+shift+t" },
 	{ "New private tab", "cmd+shift+n" },
 	{ "Bookmark this page", "cmd+d" },
+	{ "Copy the page's link without tracking", "cmd+shift+c" },
 	{ "Split with a new tab", "cmd+shift+\\" },
 	{ "Switch tabs", "ctrl+tab" },
 	{ "Switch spaces", "ctrl+1–9" },

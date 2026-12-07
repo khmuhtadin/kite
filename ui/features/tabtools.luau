@@ -572,6 +572,19 @@ end)
 function Tabtools.inSplit(id: number): boolean
 	return table.find(H.split:get().tabs, id) ~= nil
 end
+-- A tab opened from a bookmark that is still there: the bookmark's row stands for it (features/bookmarks).
+local function inBookmark(id: number): boolean
+	local t = H.tab(id) :: any
+	if t == nil or t.bookmark == nil then
+		return false
+	end
+	for _, b in H.bookmarks:get() do
+		if b.id == t.bookmark then
+			return true
+		end
+	end
+	return false
+end
 local function inGrid(id: number): boolean
 	local t = H.tab(id) :: any
 	return t ~= nil and t.pinned and t.folder == nil
@@ -658,7 +671,7 @@ Tabtools.rows = ui.computed(function(): { any }
 	local split = Tabtools.splitTabs:get()
 	local base = {}
 	for _, key in H.rows:get() do
-		if not (type(key) == "number" and (table.find(split, key) or inGrid(key))) then
+		if not (type(key) == "number" and (table.find(split, key) or inGrid(key) or inBookmark(key))) then
 			table.insert(base, key)
 		end
 	end

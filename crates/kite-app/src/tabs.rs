@@ -429,6 +429,7 @@ impl Tabs {
                     "space": place.map(|p| p.space),
                     "pinned": place.is_some_and(|p| p.pinned),
                     "folder": place.and_then(|p| p.folder),
+                    "bookmark": place.and_then(|p| p.bookmark),
                     "visible": self.model.visible(t.id),
                     "folded": !self.model.unfolded(t.id),
                     "used": place.map(|p| p.used),
@@ -1556,6 +1557,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         return match event.windows_key_code {
             0x4E => Some("new_private_tab"), // N
             0xDC => Some("split_new_tab"),   // \
+            0x43 => Some("copy_clean_link"), // C
             0xBB => Some("zoom_in"),         // + (shift =)
             _ => None,
         };
@@ -1726,6 +1728,8 @@ mod tests {
         let shifted = KeyEvent { modifiers: EVENTFLAG_COMMAND_DOWN | EVENTFLAG_SHIFT_DOWN, ..key(0xDC) };
         assert_eq!(shortcut(&shifted), Some("split_new_tab"), "⇧⌘\\");
         assert_eq!(shortcut(&key(0x54)), Some("new_tab"));
+        assert_eq!(shortcut(&KeyEvent { modifiers: EVENTFLAG_COMMAND_DOWN | EVENTFLAG_SHIFT_DOWN, ..key(0x43) }), Some("copy_clean_link"));
+        assert_eq!(shortcut(&key(0x43)), None, "⌘C is the page's own copy");
     }
 
     #[test]

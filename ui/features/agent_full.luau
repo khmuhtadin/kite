@@ -7,6 +7,7 @@ local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Tip = require("../kit/tooltip")
 local Icons = require("../kit/icons")
+local Logos = require("../kit/logos")
 local Resize = require("../kit/resize")
 local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
@@ -173,6 +174,15 @@ local function title(id: number): string
 	return ""
 end
 
+local function agentOf(id: number): string?
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.agent
+		end
+	end
+	return nil
+end
+
 local function archived(id: number): boolean
 	for _, c in H.chats:get() do
 		if c.id == id then
@@ -213,20 +223,25 @@ local function chatRow(key: any): any
 		on_click = function()
 			H.act("open_chat", id)
 		end,
-		-- Its status square: magenta while it runs (or the open one), faint at rest.
-		ui.div {
-			w = 8,
-			h = 8,
-			shrink = 0,
-			bg = function()
-				return if running(id) or isOpen() then C.accent else C.idle
-			end,
-		},
+		-- Its agent's provider logo (the chat's model pill can change the agent).
+		ui.switch(function()
+			return agentOf(id) or ""
+		end, {}, function()
+			return Logos.mark(agentOf(id), 16)
+		end),
 		ui.text { function()
 			return title(id)
 		end, grow = 1, truncate = true, min_w = 0, text_size = T.type.body.size, weight = function()
 			return if isOpen() then T.type.label.weight else T.type.body.weight
 		end },
+		-- Its status square, while it runs.
+		ui.show(function()
+			return running(id) ~= nil
+		end, function()
+			return ui.div { w = 8, h = 8, shrink = 0, bg = function()
+				return if running(id) == "waiting" then C.waiting else C.working
+			end }
+		end),
 		ui.show(isOpen, function()
 			return B.icon {
 				icon = "archive",
@@ -471,6 +486,24 @@ local function closePaneTab(id: number)
 	end
 end
 
+-- The agent whose chat (the open one or a subagent of it) opened tab `id`.
+local function tabAgent(id: number): string?
+	local t = H.tab(id) :: any
+	local chat = H.chat:get() :: any
+	if not t or not chat then
+		return nil
+	end
+	if chat.id == t.agent_chat then
+		return chat.agent
+	end
+	for _, item in Subagents.flat() do
+		if item.c.id == t.agent_chat then
+			return item.c.agent
+		end
+	end
+	return nil
+end
+
 local function paneTab(props: { label: string, lit: () -> boolean, on_click: () -> (), on_aux_click: (() -> ())?, pr: number?, shrink: number?, on_hover: ((boolean) -> ())?, [number]: any }): any
 	local node: { [any]: any } = {
 		press_scale = 1,
@@ -558,6 +591,7 @@ local function tabStrip(): any
 				on_hover = function(inside: boolean)
 					hovered:set(inside)
 				end,
+				Logos.mark(tabAgent(id), 14),
 				ui.text { function()
 					local t = H.tab(id)
 					return if t then t.title else ""
@@ -685,6 +719,7 @@ local function preview(id: number): any
 			px = 12,
 			gap = 8,
 			items = "center",
+			Logos.mark(tabAgent(id), 14),
 			ui.text { function()
 				local t = H.tab(id)
 				return if t then t.title else ""

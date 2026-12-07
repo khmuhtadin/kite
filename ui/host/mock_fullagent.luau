@@ -86,12 +86,12 @@ return function(H: any, mock: { [string]: any })
 		local children = {
 			{ id = 21, title = "n8n pricing plans", agent = "claude-code", status = "working", model = "Opus High",
 				started_at = ms - 163000, step = "open https://n8n.io/pricing/", tabs = { ids[1] }, children = {} },
-			{ id = 22, title = "Self-host n8n with Docker", agent = "claude-code", status = "waiting", model = "Sonnet Medium",
+			{ id = 22, title = "Self-host n8n with Docker", agent = "acp:kimi", status = "waiting", model = "Kimi",
 				started_at = ms - 95000, step = "Bash docker compose up -d", tabs = { ids[2], ids[3] }, children = {} },
 			{ id = 23, title = "Popular community nodes", agent = "codex", status = "done", model = "Codex High",
 				started_at = ms - 200000, ended_at = ms - 128000, step = "web_read https://www.npmjs.com/search?q=n8n-nodes",
 				summary = "Community nodes worth a look: puppeteer, text-manipulation, WhatsApp (waha)", tabs = {}, children = {} },
-			{ id = 24, title = "n8n GitHub activity", agent = "codex", status = "error", model = "Gpt 5 Codex Max",
+			{ id = 24, title = "n8n GitHub activity", agent = "acp:opencode", status = "error", model = "OpenCode",
 				started_at = ms - 60000, ended_at = ms - 41000, step = "open https://github.com/n8n-io/n8n/pulse",
 				summary = "github.com answered 429 Too Many Requests", tabs = {}, children = {} },
 		}
@@ -126,7 +126,7 @@ return function(H: any, mock: { [string]: any })
 		H.running:set({
 			{ chat = 20, title = "Use multiple agents to research n8n", agent = "claude-code", status = "working", pending_approval = false },
 			{ chat = 21, title = "n8n pricing plans", agent = "claude-code", status = "working", pending_approval = false },
-			{ chat = 22, title = "Self-host n8n with Docker", agent = "claude-code", status = "working", pending_approval = true },
+			{ chat = 22, title = "Self-host n8n with Docker", agent = "acp:kimi", status = "working", pending_approval = true },
 		})
 		if ids[1] then
 			mock.select_tab(ids[1])

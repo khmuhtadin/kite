@@ -1,8 +1,9 @@
 --!strict
--- A labelled one-line field: { label, value = state, placeholder?, hint?, secure?, mono?, on_enter? }.
+-- A labelled one-line field: { label, value = state, placeholder?, hint?, secure?, mono?, on_enter? }. Ink-raised with a
+-- hairline; focused, a 1.5 magenta stroke inside and the accent glow under it.
 local T = require("./tokens")
 
-local C, S, M = T.color, T.size, T.motion
+local C, S = T.color, T.size
 
 return ui.component(function(props: { label: string, value: any, placeholder: string?, hint: string?, secure: boolean?, mono: boolean?, grow: number?, on_enter: (() -> ())? }): any
 	local focused = ui.use_state(false)
@@ -16,20 +17,24 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 			label = props.label,
 			value = props.value,
 			placeholder = props.placeholder,
-			placeholder_color = C.text_faint,
+			placeholder_color = C.text_muted,
 			secure = props.secure,
 			w_full = true,
-			h = S.field,
+			h = S.input,
 			px = 12,
 			rounded = T.radius.md,
-			bg = C.inset,
-			border = 1,
-			border_color = ui.tween(focused, { from = C.line, to = C.accent, duration = M.base, ease = M.ease.out }),
+			bg = C.elevated,
+			border = function()
+				return if focused:get() then 1.5 else 1
+			end,
+			border_color = function() return if focused:get() then C.accent else C.line end,
+			shadow = function()
+				return if focused:get() then T.shadow.glow else nil
+			end,
 			color = C.text,
 			caret_color = C.accent,
 			font = if props.mono then T.font.mono else nil,
 			text_size = if props.mono then T.type.mono.size else T.type.body.size,
-			focus = { border = 1 },
 			on_focus = function()
 				focused:set(true)
 			end,

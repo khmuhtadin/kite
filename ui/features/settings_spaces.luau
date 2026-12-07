@@ -13,7 +13,7 @@ local Profiles = require("./profiles")
 local contract = require("../host/contract")
 type Space = contract.Space
 
-local C, M = T.color, T.motion
+local C = T.color
 local P = {}
 
 local function find(id: number): Space?
@@ -105,7 +105,7 @@ local function iconPicker(id: number): any
 			justify = "center",
 			rounded = T.radius.sm,
 			label = icon,
-			bg = ui.tween(on, { from = C.clear, to = C.selected, duration = M.fast }),
+			bg = function() return if on:get() then C.selected else C.clear end,
 			color = function()
 				local s = find(id)
 				return if on:get() then Tabtools.tint(s and s.color) else C.text_muted
@@ -190,7 +190,7 @@ local function spaceRow(s: Space): any
 		},
 		ui.show(editing, function()
 			return ui.column {
-				px = 16,
+				px = 20,
 				pb = 14,
 				gap = 12,
 				ui.row {
@@ -225,7 +225,7 @@ end
 function P.page(): any
 	return K.page(
 		"Spaces",
-		"Each space keeps its own tabs and folders; pinned tabs show in every space.",
+		"Each space keeps its own tabs and folders; pinned tabs show in every space of the same profile.",
 		K.section {
 			title = "Spaces",
 			action = K.link { label = "New space", icon = "plus", on_click = newSpace },

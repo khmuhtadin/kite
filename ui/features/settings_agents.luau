@@ -13,7 +13,7 @@ local H = require("../host")
 local Names = require("./agent/names")
 local K = require("./settings_kit")
 
-local C, M = T.color, T.motion
+local C = T.color
 local P = {}
 
 type Preset = { name: string, logo: string, base_url: string, model: string, pitch: string, keys: string? }
@@ -86,7 +86,7 @@ local function providerForm(kind: string): any
 		formFor:set(nil)
 	end
 	return ui.column {
-		px = 16,
+		px = 20,
 		pt = 4,
 		pb = 14,
 		gap = 12,
@@ -115,7 +115,9 @@ local function providerForm(kind: string): any
 				"Save",
 				tone = "primary",
 				size = "sm",
-				opacity = ui.tween(canSave, { from = 0.4, to = 1, duration = M.fast }),
+				disabled = function()
+					return not canSave:get()
+				end,
 				on_click = save,
 			},
 		},
@@ -124,8 +126,8 @@ end
 
 local function logoTile(id: string): any
 	return ui.div {
-		w = 28,
-		h = 28,
+		w = 32,
+		h = 32,
 		shrink = 0,
 		rounded = T.radius.md,
 		items = "center",
@@ -136,7 +138,7 @@ local function logoTile(id: string): any
 end
 
 local function removeButton(name: string): any
-	return B.icon { icon = "trash", tooltip = "Remove", size = 14, on_click = function()
+	return B.button { "Remove", tone = "danger", size = "sm", on_click = function()
 		if formFor:peek() == name then
 			formFor:set(nil)
 		end
@@ -170,8 +172,8 @@ local function presetRow(p: Preset, kind: string): any
 					return ui.row {
 						gap = 6,
 						items = "center",
-						K.pill("Active", C.done, C.orb_done),
-						B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = edit },
+						K.pill("Active", C.done, C.done_wash),
+						B.button { "Edit", size = "sm", on_click = edit },
 						removeButton(p.name),
 					}
 				end
@@ -204,8 +206,8 @@ local function customRow(p: { name: string, base_url: string, model: string, has
 			note = p.model .. "  ·  " .. p.base_url,
 			mono_note = true,
 			controls = {
-				if p.has_key then K.pill("Key in Keychain", C.done, C.orb_done) else K.pill("No key", C.text_muted, C.raised),
-				B.icon { icon = "pencil", tooltip = "Edit", size = 14, on_click = function()
+				if p.has_key then K.pill("Key in Keychain", C.done, C.done_wash) else K.pill("No key", C.text_muted, C.raised),
+				B.button { "Edit", size = "sm", on_click = function()
 					open(p.name, p)
 				end },
 				removeButton(p.name),
@@ -224,12 +226,12 @@ local function planRow(a: any): any
 	local signedIn = a.signed_in ~= false
 	local version = Names.version(a)
 	return K.row {
-		lead = Names.chip(a, 28, C.card),
+		lead = Names.chip(a, 32, C.card),
 		title = Names.name(a),
 		note = if signedIn
 			then (if version ~= "" then "Version " .. version else "Signed in")
 			else "Not signed in. Run it once in Terminal and sign in there; Kite picks it up.",
-		control = if signedIn then K.pill("Ready", C.done, C.orb_done) else K.pill("Not signed in", C.warning, C.warning_wash),
+		control = if signedIn then K.pill("Ready", C.done, C.done_wash) else K.pill("Not signed in", C.text_muted, C.raised),
 	}
 end
 

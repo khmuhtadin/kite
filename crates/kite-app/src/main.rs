@@ -150,7 +150,7 @@ fn main() {
     };
     let ui_dir = ui_dir(&exe);
     let mut application = Application::new();
-    for name in ["Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf"] {
+    for name in ["Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf"] {
         if let Ok(bytes) = std::fs::read(ui_dir.join("assets/fonts").join(name)) {
             application = application.font(FontData::new(Arc::<[u8]>::from(bytes)).unwrap());
         }
@@ -169,7 +169,7 @@ fn main() {
         .run(move |cx| {
             eprintln!("kite: window open {} ms after launch", started.elapsed().as_millis());
             let mtm = MainThreadMarker::new().unwrap();
-            let host = ScriptHost::new(&cx.ui.runtime, ui_dir.join("app.luau")).app_id("Kite");
+            let host = ScriptHost::new(&cx.ui.runtime, ui_dir.join("app.luau")).storage(data_dir().join("script-state"));
 
             // One container view for every tab's browser view; the layout
             // places it where the script puts `ui.host_view { name = "web" }`.
@@ -238,7 +238,6 @@ fn main() {
                     "CEF failed to initialize"
                 );
                 eprintln!("kite: CEF initialized {} ms after launch", started.elapsed().as_millis());
-                profiles::register_icons();
             });
         })
         .unwrap();
@@ -277,6 +276,7 @@ fn actions(host: &ScriptHost) {
         // In the current space's profile (`set_space_profile`).
         profiles::open(&profiles::for_new_tab(), &url);
         if url == tabs::NEW_TAB_URL {
+            fullscreen::leave();
             tabs::focus_new_tab_field();
         }
     });

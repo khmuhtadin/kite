@@ -54,8 +54,8 @@ pub static SESSION: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Nul
 static PEEK: AtomicU64 = AtomicU64::new(0);
 /// Points between split panes.
 const SPLIT_GAP: f64 = 6.0;
-/// Points between the content's edges and a peek (its top room holds the peek's bar).
-const PEEK_INSET: (f64, f64) = (32.0, 44.0);
+/// Points between the content's edges and a peek (its top room holds the peek's header card: tabtools.luau).
+const PEEK_INSET: (f64, f64) = (20.0, 74.0);
 
 pub fn next_id() -> TabId {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
@@ -158,6 +158,10 @@ pub fn focus_ui_for(command: &str) {
 
 /// A tab is dragged over the page (Tabs::split_preview).
 static SPLIT_PREVIEW: AtomicBool = AtomicBool::new(false);
+
+/// The sidebar is folding away or back (Tabs::hold_pages): the pages keep their frames until it is done.
+static HOLD: AtomicBool = AtomicBool::new(false);
+static HOLD_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The tab model is borrowed (a nested run loop under a CEF call).
 pub fn busy() -> bool {
@@ -490,6 +494,7 @@ impl Tabs {
 
     /// After the model changed: views, `kite.tabs` and the other keys.
     pub fn changed(&mut self) {
+        crate::sidebar::show_bookmarks_of(&crate::profiles::of_space(self.model.space));
         self.layout();
         self.publish();
         self.publish_model();
@@ -653,11 +658,18 @@ impl Tabs {
     /// side by side; the peek over it (hiding the page); nothing while the
     /// switcher is up.
     pub fn layout(&self) {
-        // A tab dragged over the page: the pages keep their frames until the preview ends (split_preview).
-        if SPLIT_PREVIEW.load(Ordering::Relaxed) {
+        self.layout_grown(0.0, 0.0);
+    }
+
+    /// `layout` for the container `grow_w` wider and `grow_h` taller than it is now (the size it is easing to).
+    fn layout_grown(&self, grow_w: f64, grow_h: f64) {
+        // A tab dragged over the page, or the sidebar folding: the pages keep their frames until it ends.
+        if SPLIT_PREVIEW.load(Ordering::Relaxed) || HOLD.load(Ordering::Relaxed) {
             return;
         }
-        let bounds = self.container.bounds();
+        let mut bounds = self.container.bounds();
+        bounds.size.width += grow_w;
+        bounds.size.height += grow_h;
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
         // The container is in AppKit's points; Kite's UI (the gap it draws, the peek's bar) in zgx's, the app's zoom over them.
@@ -692,11 +704,44 @@ impl Tabs {
             self.container.setAutoresizesSubviews(false);
             return;
         }
+        // Through main_thread: it waits while the tabs are borrowed (a nested run loop under a CEF call).
         crate::engine::run_after(Duration::from_millis(300), || {
-            if !SPLIT_PREVIEW.load(Ordering::Relaxed) {
-                with(|t| t.end_split_preview());
-            }
+            crate::main_thread::run(|| {
+                if !SPLIT_PREVIEW.load(Ordering::Relaxed) {
+                    with(|t| t.end_split_preview());
+                }
+            });
         });
+    }
+
+    /// The container is about to ease to a size `grow_w` wider and `grow_h` taller (the sidebar folds away or
+    /// back): the pages take the larger of the two sizes now and keep it while it eases, then one resize. A page
+    /// resized every frame lays itself out again each time; this way it does so at most twice.
+    pub fn hold_pages(&mut self, grow_w: f64, grow_h: f64) {
+        if SPLIT_PREVIEW.load(Ordering::Relaxed) {
+            return;
+        }
+        let zoom = crate::zoom::ui();
+        HOLD.store(false, Ordering::Relaxed);
+        self.layout_grown(grow_w.max(0.0) * zoom, grow_h.max(0.0) * zoom);
+        HOLD.store(true, Ordering::Relaxed);
+        self.container.setAutoresizesSubviews(false);
+        let run = HOLD_RUN.fetch_add(1, Ordering::Relaxed) + 1;
+        crate::engine::run_after(Duration::from_millis(300), move || {
+            crate::main_thread::run(move || {
+                if HOLD_RUN.load(Ordering::Relaxed) == run {
+                    with(|t| t.end_hold());
+                }
+            });
+        });
+    }
+
+    fn end_hold(&mut self) {
+        HOLD.store(false, Ordering::Relaxed);
+        if !SPLIT_PREVIEW.load(Ordering::Relaxed) {
+            self.container.setAutoresizesSubviews(true);
+            self.layout();
+        }
     }
 
     /// The pages follow the container again, laid out for it now.
@@ -1510,6 +1555,7 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
     if event.modifiers & EVENTFLAG_SHIFT_DOWN != 0 {
         return match event.windows_key_code {
             0x4E => Some("new_private_tab"), // N
+            0xDC => Some("split_new_tab"),   // \
             0xBB => Some("zoom_in"),         // + (shift =)
             _ => None,
         };
@@ -1524,7 +1570,6 @@ fn shortcut(event: &KeyEvent) -> Option<&'static str> {
         0xDD => Some("forward"),       // ]
         0x53 => Some("toggle_sidebar"), // S
         0x44 => Some("bookmark_page"),  // D
-        0xDC => Some("split_new_tab"),  // \
         0xBB => Some("zoom_in"),       // =
         0xBD => Some("zoom_out"),      // -
         0x30 => Some("zoom_reset"),    // 0
@@ -1677,7 +1722,9 @@ mod tests {
     #[test]
     fn page_shortcuts() {
         let key = |code: i32| KeyEvent { type_: KeyEventType::RAWKEYDOWN, modifiers: EVENTFLAG_COMMAND_DOWN, windows_key_code: code, ..Default::default() };
-        assert_eq!(shortcut(&key(0xDC)), Some("split_new_tab"), "⌘\\");
+        assert_eq!(shortcut(&key(0xDC)), None, "⌘\\ is the page's");
+        let shifted = KeyEvent { modifiers: EVENTFLAG_COMMAND_DOWN | EVENTFLAG_SHIFT_DOWN, ..key(0xDC) };
+        assert_eq!(shortcut(&shifted), Some("split_new_tab"), "⇧⌘\\");
         assert_eq!(shortcut(&key(0x54)), Some("new_tab"));
     }
 

@@ -1,5 +1,5 @@
 --!strict
--- The composer's model pill and its popover, as in Ask: the loadouts (⌥1..⌥9, ⌥⇥ cycles), "Models ›" to search
+-- The composer's model pill and its popover: the loadouts (⌥1..⌥9, ⌥⇥ cycles), "Models ›" to search
 -- every agent's models, and the reasoning slider for agents that take an effort. A loadout is an agent, a model and
 -- an effort under a name (`kite.loadouts`, edited in Settings › Models).
 --   Loadouts.pill()            the pill with its popover (the open chat's loadout, else its model and effort)
@@ -11,7 +11,7 @@ local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Logos = require("../../kit/logos")
 local Popover = require("../../kit/popover")
-local S = require("../../kit/shaders")
+local Menu = require("../../kit/menu")
 local Tip = require("../../kit/tooltip")
 local H = require("../../host")
 local Names = require("./names")
@@ -105,61 +105,48 @@ local function caps(text: string, right: any?): any
 	return ui.row {
 		px = 10,
 		pt = 8,
-		pb = 6,
+		pb = 8,
 		items = "center",
-		ui.text { text, grow = 1, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.6 },
+		ui.text { text, grow = 1, color = C.text, text_size = 12, weight = T.type.label.weight },
 		right,
 	}
 end
 
--- A row of the popover: lead, label, a faint detail, something at the right; `on` gets the accent bar.
+-- A row of the popover: lead, label, a muted detail, something at the right; `on` is the selected fill inside an accent stroke.
 local function row(props: { lead: any, label: string, detail: string?, right: any?, on: boolean?, on_click: () -> () }): any
 	return B.pressable {
 		press_scale = 1,
 		w_full = true,
-		h = 34,
-		pl = 10,
-		pr = 10,
+		h = 36,
+		px = 10,
 		gap = 10,
 		min_w = 0,
-		relative = true,
 		rounded = T.radius.md,
 		role = "option",
 		label = props.label,
 		checked = props.on,
+		bg = if props.on then C.selected else nil,
+		border = 1.5,
+		border_color = if props.on then C.accent else C.clear,
 		hover = { bg = C.raised },
 		focus = { bg = C.raised },
 		focusable = true,
 		on_click = props.on_click,
-		if props.on then ui.div { absolute = true, left = 0, top = 9, w = 2.5, h = 16, rounded = 2, bg = C.text } else nil,
 		props.lead,
-		ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = 500 },
-		if props.detail then ui.text { props.detail, shrink = 2, min_w = 0, truncate = true, color = C.text_muted, text_size = T.type.small.size } else nil,
+		ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight },
+		if props.detail then ui.text { props.detail, shrink = 2, min_w = 0, truncate = true, color = C.text_muted, text_size = 13 } else nil,
 		ui.div { grow = 1 },
 		props.right,
 	}
 end
 
 local function tile(agent: string?): any
-	return ui.div {
-		w = 22,
-		h = 22,
-		shrink = 0,
-		rounded = T.radius.sm,
-		items = "center",
-		justify = "center",
-		bg = C.inset,
-		border = 1,
-		border_color = C.line_subtle,
-		Logos.mark(agent, 13),
-	}
+	return ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", Logos.mark(agent, 16) }
 end
 
--- The reasoning slider: one bar, dithered kite orange from the left up to the chosen effort (the i-th of n fills
--- i/n; none chosen, the agent's default: nothing), a thumb at the fill's end and a tick per step. A click jumps, a
--- drag snaps to the nearest effort, ←/→ step.
-local THUMB = 14
-
+-- The reasoning slider: one bar, magenta from the left up to the chosen effort (the i-th of n fills i/n; none
+-- chosen, the agent's default: nothing) and a tick per step. A click jumps, a drag snaps to the nearest effort,
+-- ←/→ step.
 Loadouts.slider = ui.component(function(props: { value: () -> string?, efforts: () -> { string }, on_pick: (string?) -> () }): any
 	local track = ui.ref()
 	local hot = ui.use_state(false)
@@ -197,11 +184,11 @@ Loadouts.slider = ui.component(function(props: { value: () -> string?, efforts: 
 		ref = track,
 		relative = true,
 		w_full = true,
-		h = 22,
-		rounded = T.radius.sm,
+		h = 30,
+		rounded = T.radius.xs,
 		bg = C.inset,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		overflow = "hidden",
 		cursor = "pointer",
 		focusable = true,
@@ -242,10 +229,9 @@ Loadouts.slider = ui.component(function(props: { value: () -> string?, efforts: 
 		ui.each(ticks, function(k: number)
 			return ui.div {
 				absolute = true,
-				top = 7,
-				w = 1.5,
-				h = 6,
-				rounded = 1,
+				top = 11,
+				w = 1,
+				h = 8,
 				bg = C.line_strong,
 				hidden = function()
 					return k <= at()
@@ -260,29 +246,11 @@ Loadouts.slider = ui.component(function(props: { value: () -> string?, efforts: 
 			left = 0,
 			top = 0,
 			bottom = 0,
-			min_w = THUMB + 2,
-			rounded = T.radius.sm,
-			bg = C.accent_wash,
+			bg = ui.tween(hot, { from = C.accent, to = C.accent_hover, duration = M.fast }),
 			w = function()
 				local n = #props.efforts()
 				return string.format("%.2f%%", if n > 0 then at() / n * 100 else 0)
 			end,
-			layout = if M.reduced then nil else "width",
-			layout_duration = M.medium,
-			layout_ease = M.ease.out,
-			ui.div(S.fill({ absolute = true, left = 0, top = 0, bottom = 0, right = THUMB / 2 }, S.recipe.bar, C.accent)),
-			ui.div {
-				absolute = true,
-				right = 1,
-				top = 1,
-				bottom = 1,
-				w = THUMB,
-				rounded = T.radius.xs,
-				items = "center",
-				justify = "center",
-				bg = ui.tween(hot, { from = C.accent, to = C.accent_text, duration = M.fast }),
-				ui.div { w = 1.5, h = 6, rounded = 1, bg = C.on_accent },
-			},
 		},
 	}
 end)
@@ -292,22 +260,21 @@ local function reasoning(): any
 		return #efforts() > 0
 	end, function()
 		return ui.column {
-			px = 10,
 			pt = 4,
-			pb = 8,
-			gap = 8,
-			ui.div { h = 1, mx = -10, mb = 4, bg = C.line_subtle },
+			gap = 10,
+			ui.div { h = 1, mb = 6, bg = C.line },
 			ui.row {
+				px = 8,
 				items = "center",
-				ui.text { "REASONING", grow = 1, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.6 },
+				ui.text { "REASONING", grow = 1, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = T.type.caps.size * 0.08 },
 				ui.text {
 					function()
 						local _, _, effort = current()
 						return Loadouts.effortLabel(effort)
 					end,
-					text_size = T.type.small.size,
-					weight = 500,
-					color = C.text_secondary,
+					text_size = 13,
+					weight = T.type.label.weight,
+					color = C.text,
 				},
 			},
 			Loadouts.slider {
@@ -333,14 +300,14 @@ local function loadoutsView(): any
 			h = 20,
 			px = 6,
 			rounded = T.radius.xs,
-			color = C.text_muted,
-			hover = { bg = C.raised, color = C.text },
+			color = C.text,
+			hover = { bg = C.raised },
 			role = "button",
 			on_click = function()
 				Loadouts.open:set(false)
 				Loadouts.openSettings("models")
 			end,
-			ui.text { "Edit", text_size = T.type.small.size },
+			ui.text { "Edit", text_size = 12, weight = T.type.label.weight },
 		}, "Settings › Models"))),
 	}
 	local list = H.loadouts:peek()
@@ -351,7 +318,7 @@ local function loadoutsView(): any
 			py = 6,
 			wrap = true,
 			color = C.text_muted,
-			text_size = T.type.small.size,
+			text_size = 13,
 		})
 	end
 	local here = Loadouts.index(true)
@@ -360,7 +327,7 @@ local function loadoutsView(): any
 			lead = tile(l.agent),
 			label = l.name,
 			detail = if l.effort then Loadouts.effortLabel(l.effort) else nil,
-			right = if i <= 9 then ui.text { "⌥" .. i, color = C.text_faint, text_size = T.type.small.size, shrink = 0 } else nil,
+			right = if i <= 9 then ui.text { "⌥" .. i, color = C.text_muted, text_size = 12, shrink = 0 } else nil,
 			on = i == here,
 			on_click = function()
 				Loadouts.open:set(false)
@@ -369,16 +336,16 @@ local function loadoutsView(): any
 		})
 	end
 	table.insert(items, row {
-		lead = ui.div { w = 22, items = "center", color = C.text_muted, Icons.icon("search", 15) },
+		lead = ui.div { w = 16, items = "center", color = C.text_muted, Icons.icon("search", 14) },
 		label = "Models",
-		right = ui.div { color = C.text_faint, Icons.icon("chevron_right", 13) },
+		right = ui.div { color = C.text_muted, Icons.icon("chevron_right", 12) },
 		on_click = function()
 			query:set("")
 			view:set("models")
 		end,
 	})
 	table.insert(items, reasoning())
-	items.w = 278
+	items.w = 250
 	return ui.column(items)
 end
 
@@ -410,10 +377,9 @@ local function modelsView(): any
 		return out
 	end)
 	return ui.column {
-		w = 278,
+		w = 250,
 		ui.row {
-			px = 4,
-			pb = 4,
+			pb = 6,
 			gap = 4,
 			items = "center",
 			B.icon { icon = "back", tooltip = "Loadouts", size = 15, on_click = function()
@@ -424,14 +390,15 @@ local function modelsView(): any
 				label = "Search models",
 				value = query,
 				placeholder = "Search models",
-				placeholder_color = C.text_faint,
+				placeholder_color = C.text_muted,
 				grow = 1,
-				h = 30,
-				px = 8,
+				h = 32,
+				px = 10,
 				rounded = T.radius.sm,
 				bg = C.inset,
 				border = 1,
-				border_color = C.line_subtle,
+				border_color = C.line,
+				focus = { border_color = C.accent },
 				color = C.text,
 				caret_color = C.accent,
 				text_size = T.type.label.size,
@@ -463,25 +430,25 @@ local function modelsView(): any
 		},
 		ui.scroll {
 			max_h = 300,
-			w = 278,
+			w = 250,
 			ui.column {
 				gap = 0,
 				min_w = 0,
 				ui.show(function()
 					return #rows:get() == 0
 				end, function()
-					return ui.text { "Nothing matches", px = 10, py = 8, color = C.text_muted, text_size = T.type.small.size }
+					return ui.text { "Nothing matches", px = 10, py = 8, color = C.text_muted, text_size = 13 }
 				end),
 				ui.each(rows, function(r: any)
 					if r.head then
-						return caps(string.upper(r.head))
+						return Menu.header(string.upper(r.head))
 					end
 					return row {
 						lead = tile(r.agent),
 						label = r.label,
 						detail = if r.raw and r.raw ~= string.lower(r.label) then r.raw else nil,
 						on = r.on,
-						right = if r.on then ui.div { color = C.accent_text, Icons.icon("check", 14) } else nil,
+						right = if r.on then ui.div { w = 8, h = 8, shrink = 0, bg = C.accent } else nil,
 						on_click = function()
 							Loadouts.open:set(false)
 							local _, _, effort = current(true)
@@ -507,18 +474,16 @@ function Loadouts.pill(): any
 	return Popover {
 		open = Loadouts.open,
 		label = "Loadouts",
-		w = 290,
+		w = 264,
 		placement = { side = "top", align = "end", offset = 8 },
 		anchor = B.pressable(Tip.add({
 			h = 28,
-			pl = 7,
-			pr = 5,
+			px = 6,
 			gap = 6,
 			min_w = 0,
 			shrink = 1,
-			rounded = T.radius.pill,
-			color = C.text_secondary,
-			hover = { bg = C.raised, color = C.text },
+			rounded = T.radius.md,
+			hover = { bg = C.raised },
 			role = "button",
 			label = "Model",
 			on_click = function()
@@ -528,9 +493,9 @@ function Loadouts.pill(): any
 				local agent = current()
 				return agent or ""
 			end, function(agent: string)
-				return Logos.mark(agent, 14)
+				return Logos.mark(agent, 12)
 			end, { shrink = 0 }),
-			ui.text { pillName, shrink = 1, min_w = 0, truncate = true, text_size = T.type.small.size + 0.5, weight = 500 },
+			ui.text { pillName, shrink = 1, min_w = 0, truncate = true, text_size = 13, weight = T.type.label.weight, color = C.text },
 			ui.show(function()
 				local _, _, effort = current()
 				return effort ~= nil
@@ -542,10 +507,9 @@ function Loadouts.pill(): any
 					end,
 					shrink = 0,
 					color = C.text_muted,
-					text_size = T.type.small.size + 0.5,
+					text_size = 13,
 				}
 			end),
-			ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_down", 12) },
 		}, "Model and reasoning", "⌥⇥")),
 		build = function()
 			return ui.presence(view, function(v: string)

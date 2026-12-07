@@ -76,13 +76,13 @@ local function input(state: any, label: string, placeholder: string, on_enter: (
 		value = state,
 		placeholder = placeholder,
 		placeholder_color = C.text_faint,
-		w = 240,
-		h = 28,
+		w = 300,
+		h = 36,
 		px = 10,
 		rounded = T.radius.md,
-		bg = C.raised,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.clear,
+		border_color = C.line,
 		focus = { border_color = C.accent },
 		color = C.text,
 		caret_color = C.accent,
@@ -141,7 +141,7 @@ local function agentSelect(): any
 	end
 	return K.select {
 		label = "Loadout agent",
-		w = 240,
+		w = 300,
 		value = function()
 			return form.agent:get()
 		end,
@@ -164,7 +164,7 @@ local function modelSelect(id: string): any
 	end
 	return K.select {
 		label = "Loadout model",
-		w = 240,
+		w = 300,
 		value = function()
 			return form.model:get()
 		end,
@@ -234,7 +234,7 @@ local function editor(i: number): any
 				save(list)
 				editing:set(nil)
 			end },
-			K.action { label = "Delete", tone = "ghost", on_click = function()
+			K.action { label = "Delete", tone = "danger", on_click = function()
 				local list = copy()
 				table.remove(list, i)
 				save(list)
@@ -250,8 +250,8 @@ local function editor(i: number): any
 	end
 	return ui.column {
 		w_full = true,
-		pl = 56,
-		pr = 16,
+		pl = 84,
+		pr = 20,
 		pt = 4,
 		pb = 14,
 		gap = 10,
@@ -263,7 +263,7 @@ local function editor(i: number): any
 			label = "Loadout instructions",
 			value = form.instructions,
 			placeholder = "Optional. For example: answer in British English.",
-			h = 72,
+			h = 64,
 		}, true),
 		ui.row {
 			w_full = true,

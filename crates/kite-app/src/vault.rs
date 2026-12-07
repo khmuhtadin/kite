@@ -79,10 +79,25 @@ fn keychain_key(service: &str) -> anyhow::Result<[u8; 32]> {
     }
 }
 
+/// A throwaway data folder (`KITE_DATA_DIR`: tests) keeps its key in a file there: a test run never asks the
+/// login Keychain (locked with the screen, it would hold the main thread).
+fn test_key(dir: &std::ffi::OsStr) -> anyhow::Result<[u8; 32]> {
+    let path = std::path::Path::new(dir).join("vault-test-key");
+    if let Ok(bytes) = std::fs::read(&path) {
+        return bytes.try_into().map_err(|_| anyhow::anyhow!("{path:?} is not a vault key"));
+    }
+    let key = vault::new_key();
+    std::fs::write(&path, key.0)?;
+    Ok(key.0)
+}
+
 fn key() -> anyhow::Result<VaultKey> {
     let mut cached = KEY.lock().unwrap();
     if cached.is_none() {
-        *cached = Some(keychain_key(SERVICE)?);
+        *cached = Some(match std::env::var_os("KITE_DATA_DIR") {
+            Some(dir) => test_key(&dir)?,
+            None => keychain_key(SERVICE)?,
+        });
     }
     Ok(VaultKey(cached.unwrap()))
 }

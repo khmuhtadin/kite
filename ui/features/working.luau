@@ -1,12 +1,12 @@
 --!strict
--- The sidebar's working pill, over its foot while agents run (`kite.running`): "1 working · 2 agents", or "1 needs
--- you" in gold while one waits for an answer; a click lists them (each opens its chat).
+-- The sidebar's working pill, over its foot while agents run (`kite.running`): its status square, "1 working" (or
+-- "1 needs you" while one waits for an answer) and how many agents; a click lists them (each opens its chat).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
-local Orb = require("../kit/orb")
 local Popover = require("../kit/popover")
 local H = require("../host")
+local Tabtools = require("./tabtools")
 local Running = require("./agent/running")
 
 local C = T.color
@@ -42,7 +42,7 @@ function Working.view(): any
 	return ui.show(function()
 		return #H.running:get() > 0
 	end, function()
-		return ui.column { px = 10, mb = 4, Popover {
+		return ui.column { px = Tabtools.PAD, shrink = 0, Popover {
 			open = Working.open,
 			label = "Running chats",
 			w = 300,
@@ -50,56 +50,55 @@ function Working.view(): any
 			anchor = B.pressable {
 				press_scale = 1,
 				w_full = true,
-				h = 34,
-				pl = 9,
-				pr = 10,
-				gap = 8,
+				h = 40,
+				px = 12,
+				gap = 10,
 				items = "center",
-				rounded = T.radius.lg,
-				bg = C.card,
+				rounded = T.radius.md,
+				bg = C.elevated,
 				border = 1,
-				border_color = C.line_subtle,
-				hover = { bg = C.raised },
+				border_color = C.line,
+				hover = { bg = C.selected },
 				role = "button",
 				label = "Running chats",
 				on_click = function()
 					Working.open:set(not Working.open:peek())
 				end,
-				Orb { status = function()
+				Tabtools.mark(function()
 					local _, _, waiting = counts()
-					return if waiting > 0 then "waiting" else "working"
-				end, size = 15 },
+					return if waiting > 0 then C.waiting else C.working
+				end),
 				ui.text {
 					function()
 						local chats, _, waiting = counts()
 						return if waiting > 0 then waiting .. " needs you" else chats .. " working"
 					end,
 					shrink = 0,
-					text_size = T.type.small.size + 0.5,
-					weight = 500,
-					color = function()
-						local _, _, waiting = counts()
-						return if waiting > 0 then C.waiting else C.text
-					end,
+					text_size = T.type.note.size,
+					weight = T.type.label.weight,
 				},
-				ui.div { grow = 1 },
-				ui.text {
-					function()
-						local _, agents = counts()
-						return if agents == 1 then "1 agent" else agents .. " agents"
-					end,
-					shrink = 1,
+				-- The agents' count takes the room that is left, and gives way when there is none.
+				ui.row {
+					grow = 1,
 					min_w = 0,
-					truncate = true,
-					tabular = true,
-					text_size = T.type.small.size,
-					color = C.text_faint,
+					justify = "end",
+					ui.text {
+						function()
+							local _, agents = counts()
+							return if agents == 1 then "1 agent" else agents .. " agents"
+						end,
+						min_w = 0,
+						truncate = true,
+						tabular = true,
+						text_size = T.type.small.size,
+						color = C.text_muted,
+					},
 				},
-				ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_down", 12), rotate = 180 },
+				ui.div { shrink = 0, color = C.text_muted, Icons.icon("chevron_up", 12) },
 			},
 			ui.column {
 				gap = 1,
-				ui.text { "RUNNING", px = 8, pt = 6, pb = 4, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight },
+				Tabtools.caps("RUNNING", { px = 8, pt = 6, pb = 4 }),
 				ui.switch(function()
 					local key = ""
 					for _, r in H.running:get() do

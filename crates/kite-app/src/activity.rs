@@ -96,9 +96,10 @@ fn sync() {
     let agent_tabs = tabs::with(|t| t.agent_tabs()).unwrap_or_default();
 
     // The visible page needs no screencast; a sleeping one has no page.
-    // A finished agent's tab only while the view is open.
+    // A finished agent's tab only while the view is open. The full-screen chat's Live pane pictures them all.
+    let live = open || crate::fullscreen::on();
     let wanted: HashSet<TabId> =
-        agent_tabs.iter().filter(|t| t.awake && (open || (!t.shown && !t.done))).map(|t| t.id).collect();
+        agent_tabs.iter().filter(|t| t.awake && (live || (!t.shown && !t.done))).map(|t| t.id).collect();
     let (start, stop, gone) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let stop: Vec<TabId> = s.casting.keys().filter(|t| !wanted.contains(t)).copied().collect();

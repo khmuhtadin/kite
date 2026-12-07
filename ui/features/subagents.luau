@@ -1,11 +1,9 @@
 --!strict
--- Subagents' data and blocks: the open chat's subagents (flat, with their status marks, timers and counts, which the
+-- Subagents' data and blocks: the open chat's subagents (flat, with their status squares, timers and counts, which the
 -- run's subagents step shows: agent/run), the block a finished subagent leaves in its parent chat (its result, folded
 -- to a few lines), and Claude Code's own subagent tool call with the calls it made inside.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
-local Icons = require("../kit/icons")
-local Orb = require("../kit/orb")
 local elapsed = require("../kit/elapsed")
 local H = require("../host")
 local Names = require("./agent/names")
@@ -34,7 +32,7 @@ function Sub.flat(): { { c: any, depth: number } }
 	return out
 end
 
--- The clock the timers read (the text updates, nothing rebuilds), ticked by Sub.tick.
+-- The clock the timers read (the text updates, nothing rebuilds), ticked by Sub.ticker.
 Sub.clock = ui.state("subagents_clock", 0)
 
 -- The strip over the composer bumps `jump` to bring the run's subagents step into view; `anchor` is that step's ref.
@@ -45,16 +43,21 @@ local function live(st: string): boolean
 	return st == "working" or st == "waiting"
 end
 
--- Ticks the clock every second while one runs; call it in the view that shows the timers.
-function Sub.tick()
-	Sub.clock:set(ui.now())
-	ui.every(1000, function()
+-- Ticks the clock every second while one runs: put it in the view that shows the timers. The timer lives on a node
+-- that is mounted only while a subagent works or waits, so nothing ticks when they are idle.
+function Sub.ticker(): any
+	return ui.show(function()
 		for _, it in Sub.flat() do
 			if live(it.c.status) then
-				Sub.clock:set(ui.now())
-				return
+				return true
 			end
 		end
+		return false
+	end, function()
+		ui.every(1000, function()
+			Sub.clock:set(ui.now())
+		end)
+		return ui.div { absolute = true }
 	end)
 end
 
@@ -116,35 +119,15 @@ function Sub.step(s: string): string
 	return if rest == "" then verb else verb .. " " .. rest
 end
 
-local RING = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" '
-	.. 'stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-opacity=".25"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>'
-
--- A ring that spins (static under reduce motion).
-local function ring(size: number, color: any): any
-	return ui.svg {
-		code = RING,
-		w = size,
-		h = size,
-		shrink = 0,
-		color = color,
-		tint = "currentColor",
-		rotate = if M.reduced then nil else ui.loop { from = 0, to = 360, duration = 900, yoyo = false, ease = "linear" },
-	}
-end
-
-local function dot(size: number, color: any): any
-	return ui.div { w = size, h = size, shrink = 0, rounded = T.radius.pill, bg = color }
-end
-
--- How a subagent is doing, as a small mark: a spinning ring while it works, a check once done, a gold dot while it
--- waits for you, a red one when it failed or was cancelled.
+-- How a subagent is doing, as a small sharp square: magenta while it works or waits for you, green once done, red
+-- when it failed or was cancelled.
 function Sub.mark(st: string): any
-	if st == "working" then
-		return ring(12, C.text_muted)
-	elseif st == "done" then
-		return ui.div { shrink = 0, color = C.done_text, Icons.icon("check", 12) }
-	end
-	return ui.div { w = 12, h = 12, shrink = 0, items = "center", justify = "center", dot(7, if st == "waiting" then C.waiting else C.error) }
+	return ui.div {
+		w = 8,
+		h = 8,
+		shrink = 0,
+		bg = if st == "working" then C.working elseif st == "waiting" then C.waiting elseif st == "done" then C.done else C.error,
+	}
 end
 
 -- "2 working · 1 needs you · 1 done · 1 failed" over the open chat's subagents; `brief`: only those still running
@@ -188,17 +171,6 @@ function Sub.total(): string
 	return elapsed(math.max(0, to - from))
 end
 
--- A chevron that turns a quarter as `open` changes.
-local function chevron(open: any, closed: number?, opened: number?): any
-	local ref = ui.ref()
-	ui.effect(function()
-		local o = open:get()
-		if ref:get() then
-			anime.animate(ref, { rotate = if o then opened or 90 else closed or 0, duration = M.base, ease = M.ease.out })
-		end
-	end)
-	return ui.div { ref = ref, shrink = 0, color = C.text_faint, Icons.icon("chevron_right", 13) }
-end
 
 -- What the group shows (ids, statuses, tabs), so it rebuilds when one changes.
 function Sub.signature(): string
@@ -215,13 +187,15 @@ local function folding(head: { any }, body: () -> any, label: string): any
 	local open = ui.use_state(false)
 	local headProps: { [any]: any } = {
 		press_scale = 1,
-		h = 40,
-		px = 10,
+		min_h = 40,
+		px = 12,
+		py = 8,
 		gap = 10,
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
 		role = "button",
 		label = label,
+		expanded = open,
 		on_click = function()
 			open:set(not open:peek())
 		end,
@@ -229,13 +203,12 @@ local function folding(head: { any }, body: () -> any, label: string): any
 	for _, h in head do
 		table.insert(headProps, h)
 	end
-	table.insert(headProps, chevron(open))
 	return ui.column {
 		rounded = T.radius.lg,
-		bg = C.card,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.line_subtle,
-		p = 3,
+		border_color = C.line,
+		p = 4,
 		B.pressable(headProps),
 		ui.show(open, function()
 			local ref = ui.ref()
@@ -260,16 +233,15 @@ end
 function Sub.result(d: any): any
 	local failed = d.status == "error"
 	return folding({
-		Orb { status = if failed then "error" else "done", size = 16 },
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = 1,
-			ui.text { d.title, truncate = true, text_size = T.type.label.size, weight = 500 },
+			gap = 2,
+			ui.text { d.title, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight },
 			ui.text {
 				"Subagent  ·  " .. agentName(d.agent) .. "  ·  " .. (if failed then "Failed" else "Finished"),
-				text_size = T.type.small.size,
-				color = if failed then C.danger_text else C.text_muted,
+				text_size = 13,
+				color = if failed then C.danger else C.text_muted,
 			},
 		},
 	}, function()
@@ -277,9 +249,9 @@ function Sub.result(d: any): any
 			gap = 10,
 			ui.markdown_view {
 				d.result ~= "" and d.result or "(no result)",
-				gap = 10,
+				gap = 9,
 				text_size = T.type.body.size,
-				line_height = 22,
+				line_height = 20,
 				color = C.text,
 				selectable = true,
 			},
@@ -297,20 +269,7 @@ function Sub.native(id: number): any
 		return H.message(id)
 	end
 	return folding({
-		ui.div {
-			w = 24,
-			h = 24,
-			shrink = 0,
-			rounded = T.radius.sm,
-			items = "center",
-			justify = "center",
-			bg = C.inset,
-			border = 1,
-			border_color = C.line_subtle,
-			color = C.accent_text,
-			Icons.icon("branch", 13),
-		},
-		ui.text { "Subagent", shrink = 0, color = C.text_secondary, weight = T.type.label.weight, text_size = T.type.label.size },
+		ui.text { "Subagent", shrink = 0, color = C.text, weight = T.type.label.weight, text_size = T.type.label.size },
 		ui.text {
 			function()
 				local m = msg()
@@ -330,8 +289,8 @@ function Sub.native(id: number): any
 			end,
 			shrink = 0,
 			tabular = true,
-			color = C.text_faint,
-			text_size = T.type.small.size,
+			color = C.text_muted,
+			text_size = 13,
 		},
 	}, function()
 		local m = msg() :: any
@@ -341,8 +300,8 @@ function Sub.native(id: number): any
 			table.insert(calls, ui.row {
 				gap = 10,
 				min_w = 0,
-				ui.text { verb, shrink = 0, w = 84, truncate = true, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
-				ui.text { rest, truncate = true, min_w = 0, font = T.font.mono, text_size = T.type.mono.size, color = C.text_muted },
+				ui.text { verb, shrink = 0, w = 84, truncate = true, weight = T.type.label.weight, text_size = 13, color = C.text },
+				ui.text { rest, truncate = true, min_w = 0, text_size = 13, color = C.text_muted },
 			})
 		end
 		return ui.column {
@@ -351,8 +310,6 @@ function Sub.native(id: number): any
 			ui.column {
 				bg = C.inset,
 				rounded = T.radius.md,
-				border = 1,
-				border_color = C.line_subtle,
 				px = 12,
 				py = 10,
 				selectable = true,

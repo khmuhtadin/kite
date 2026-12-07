@@ -52,6 +52,11 @@ wrap_app! {
             if std::env::var_os("KITE_IN_PROCESS_GPU").is_some() {
                 command_line.append_switch(Some(&CefString::from("in-process-gpu")));
             }
+            // A throwaway data folder (tests, import trials): no Keychain item, so a test build never raises
+            // the "Kite Safe Storage" password prompt (pages wait for its answer).
+            if std::env::var_os("KITE_DATA_DIR").is_some() {
+                command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
+            }
             for (name, value) in SWITCHES {
                 let name = CefString::from(*name);
                 match value {

@@ -1,12 +1,12 @@
 --!strict
 -- Agent activity: every tab an agent controls, live. A button at the sidebar's top (with the count of agents at
--- work) opens it where the page is: a grid of cards, each the tab's live picture, its chat, agent, profile, the
+-- work) opens it where the page is, over the Light grid: cards, each the tab's live picture, its chat, agent, profile, the
 -- step it is on and its status. Clicking a card goes to the tab; Take over stops the agent and hands you the page;
 -- Stop ends its turn. Resting on a card lists its last steps.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
-local Orb = require("../kit/orb")
+local LightGrid = require("../kit/lightgrid")
 local Tip = require("../kit/tooltip")
 local Tabtools = require("./tabtools")
 local Names = require("./agent/names")
@@ -108,8 +108,8 @@ local function stepsCard(tab: number): any
 	return ui.column {
 		ref = ref,
 		w = 300,
-		p = 12,
-		gap = 8,
+		p = 14,
+		gap = 10,
 		rounded = T.radius.lg,
 		bg = C.elevated,
 		border = 1,
@@ -129,28 +129,27 @@ local function stepsCard(tab: number): any
 			return ui.row {
 				gap = 8,
 				items = "center",
-				ui.text { clock(s.at), shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
-				ui.text { verb, shrink = 0, weight = 500, text_size = T.type.small.size },
+				ui.text { clock(s.at), shrink = 0, tabular = true, color = C.text_muted, text_size = 12 },
+				ui.text { verb, shrink = 0, weight = T.type.label.weight, text_size = 13 },
 				ui.text {
 					rest,
 					grow = 1,
 					truncate = true,
 					color = C.text_muted,
-					font = T.font.mono,
-					text_size = 11.5,
+					text_size = 12,
 				},
 			}
 		end, {
 			key = function(s: any)
 				return s.id
 			end,
-			gap = 5,
+			gap = 6,
 		}),
 		ui.show(function()
 			local a = item(tab)
 			return a == nil or #a.steps == 0
 		end, function()
-			return ui.text { "No steps yet", color = C.text_muted, text_size = T.type.small.size }
+			return ui.text { "No steps yet", color = C.text_muted, text_size = 13 }
 		end),
 	}
 end
@@ -158,13 +157,13 @@ end
 -- The page, live: the screencast's frame; until one came, the tab's last picture (or its stand-in).
 local function picture(tab: number): any
 	return ui.div {
-		h = 186,
+		h = 170,
 		relative = true,
 		rounded = T.radius.md,
 		overflow = "hidden",
-		bg = C.page,
+		bg = C.window,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		ui.show(function()
 			local a = item(tab)
 			return a ~= nil and a.frame ~= nil
@@ -191,19 +190,19 @@ local function profileMark(tab: number): any
 		return ui.row {
 			shrink = 0,
 			h = 20,
-			px = 7,
-			gap = 5,
+			px = 8,
+			gap = 6,
 			items = "center",
 			rounded = T.radius.pill,
-			bg = C.inset,
-			ui.div { w = 6, h = 6, rounded = 3, bg = function()
+			bg = C.selected,
+			ui.div { w = 6, h = 6, bg = function()
 				local p = profile()
 				return Tabtools.tint(if p then p.color else nil)
 			end },
 			ui.text { function()
 				local p = profile()
 				return if p then p.name else ""
-			end, text_size = 11.5, color = C.text_secondary },
+			end, text_size = 12, color = C.text },
 		}
 	end)
 end
@@ -224,12 +223,13 @@ local function card(tab: number): any
 		direction = "column",
 		items = "stretch",
 		w = 318,
-		p = 6,
+		p = 10,
 		rounded = T.radius.lg,
-		bg = C.card,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.line_subtle,
-		hover = { bg = C.raised, border_color = C.line },
+		border_color = C.line,
+		shadow = T.shadow.raised,
+		hover = { border_color = C.line_strong },
 		role = "button",
 		label = function()
 			local a = it()
@@ -243,21 +243,23 @@ local function card(tab: number): any
 		end,
 		picture(tab),
 		ui.column {
-			px = 8,
-			pt = 11,
-			pb = 6,
-			gap = 7,
+			px = 4,
+			pt = 12,
+			pb = 4,
+			gap = 12,
 			ui.row {
-				gap = 8,
+				gap = 10,
 				items = "center",
-				Orb { status = function()
+				-- Its status square.
+				ui.div { w = 8, h = 8, shrink = 0, bg = function()
 					local a = it()
-					return if a then a.status else "idle"
-				end, size = 14 },
+					local st = if a then a.status else "idle"
+					return if st == "working" or st == "waiting" then C.accent elseif st == "done" then C.done elseif st == "error" then C.error else C.idle
+				end },
 				ui.text { function()
 					local a = it()
 					return if a then a.title else ""
-				end, grow = 1, truncate = true, weight = 500, text_size = T.type.label.size },
+				end, grow = 1, truncate = true, weight = T.type.label.weight, text_size = T.type.label.size },
 			},
 			ui.row {
 				gap = 8,
@@ -266,12 +268,12 @@ local function card(tab: number): any
 				ui.text { function()
 					local a = it()
 					return if a then Names.name(H.agent(a.agent)) else ""
-				end, shrink = 0, color = C.text_muted, text_size = T.type.small.size },
+				end, shrink = 0, color = C.text_muted, text_size = 13 },
 				profileMark(tab),
 				ui.text { function()
 					local a = it()
 					return if a then (if a.step then Sub.step(a.step) else "Starting…") else ""
-				end, grow = 1, truncate = true, color = C.text_secondary, font = T.font.mono, text_size = 11.5 },
+				end, grow = 1, truncate = true, color = C.text, weight = T.type.label.weight, text_size = 13 },
 			},
 			ui.switch(function()
 				local a = it()
@@ -280,12 +282,11 @@ local function card(tab: number): any
 				busy = function()
 					return ui.row {
 						gap = 6,
-						pt = 3,
-						B.button { "Take over", size = "sm", icon = "hand", on_click = function()
+						B.button { "Take over", size = "sm", text_size = 13, icon = "hand", on_click = function()
 							act("take_over")
 							H.act("focus_agent_tab", { tab = tab })
 						end },
-						B.button { "Stop", size = "sm", tone = "ghost", icon = "stop", on_click = function()
+						B.button { "Stop", size = "sm", tone = "ghost", text_size = 13, color = C.text_muted, on_click = function()
 							act("stop_agent")
 						end },
 					}
@@ -293,8 +294,7 @@ local function card(tab: number): any
 				rest = function()
 					return ui.row {
 						gap = 6,
-						pt = 3,
-						B.button { "Keep tab", size = "sm", tone = "ghost", icon = "check", on_click = function()
+						B.button { ui.div { w = 8, h = 8, bg = C.done }, "Keep tab", size = "sm", text_size = 13, on_click = function()
 							H.act("take_tab", { tab = tab })
 						end },
 					}
@@ -309,17 +309,23 @@ local function empty(): any
 		grow = 1,
 		items = "center",
 		justify = "center",
-		gap = 14,
+		gap = 16,
 		pb = 60,
-		Orb { status = "idle", size = 40 },
-		ui.text { "No agents are browsing", font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight },
+		-- Three outlined squares, the middle one magenta (as the panel's empty chat).
+		ui.row {
+			gap = 8,
+			ui.div { w = 40, h = 40, border = 1.5, border_color = C.line_strong },
+			ui.div { w = 40, h = 40, border = 1.5, border_color = C.accent },
+			ui.div { w = 40, h = 40, border = 1.5, border_color = C.line_strong },
+		},
+		ui.text { "No agents are browsing", text_size = T.type.heading.size, weight = T.type.heading.weight, letter_spacing = -T.type.heading.size * 0.02 },
 		ui.text {
 			"When an agent opens a tab, it shows here live. You can watch it work, take over, or stop it.",
-			max_w = 380,
+			max_w = 420,
 			wrap = true,
 			align = "center",
 			color = C.text_muted,
-			line_height = 21,
+			line_height = 20,
 		},
 		B.button { "Open the agent panel", icon = "panel", on_click = function()
 			H.act("toggle_activity")
@@ -334,6 +340,8 @@ local function view(): any
 	return ui.column {
 		w_full = true,
 		h_full = true,
+		relative = true,
+		overflow = "hidden",
 		bg = C.page,
 		focusable = true,
 		focus = { outline = 0 },
@@ -347,15 +355,16 @@ local function view(): any
 			end
 			return false
 		end,
+		LightGrid(),
 		ui.row {
 			shrink = 0,
 			items = "center",
-			gap = 12,
-			pl = 28,
-			pr = 16,
-			pt = 22,
-			pb = 6,
-			ui.text { "Agent activity", font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight },
+			gap = 14,
+			pl = 40,
+			pr = 32,
+			pt = 36,
+			pb = 8,
+			ui.text { "Agent activity", text_size = T.type.display.size, weight = T.type.display.weight, letter_spacing = -T.type.display.size * 0.02, line_height = 40 },
 			ui.text {
 				function()
 					local tabs, n = #H.activity:get(), Activity.working:get()
@@ -365,9 +374,9 @@ local function view(): any
 					return string.format("%d %s  ·  %d working", tabs, if tabs == 1 then "tab" else "tabs", n)
 				end,
 				grow = 1,
-				pt = 5,
+				pt = 6,
 				color = C.text_muted,
-				text_size = T.type.small.size,
+				text_size = T.type.body.size,
 			},
 			B.icon { icon = "close", tooltip = "Close", keys = "Esc", on_click = function()
 				H.act("toggle_activity")
@@ -385,9 +394,9 @@ local function view(): any
 					end,
 					direction = "row",
 					flex_wrap = true,
-					gap = 14,
-					px = 28,
-					pt = 14,
+					gap = 16,
+					px = 40,
+					pt = 16,
 					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 				}),
@@ -397,10 +406,10 @@ local function view(): any
 					end,
 					direction = "row",
 					flex_wrap = true,
-					gap = 14,
-					px = 28,
-					pt = 14,
-					pb = 28,
+					gap = 16,
+					px = 40,
+					pt = 16,
+					pb = 32,
 					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 				}),

@@ -2,8 +2,8 @@
 -- The approval card, inline above the composer while the agent waits: what it wants, where it will click (a picture
 -- of the page with the element outlined, and its label), the exact values (path, command, amount; some editable
 -- before allowing), and Allow once / Deny, Move to Bin instead for a plain rm, and Allow for session / project where
--- kite-perm lets it be remembered. Tints come from the category (categories.luau): pay, destructive shell and config
--- writes red; send, scripts, requests and Kite settings gold; reading outside and sign-in blue.
+-- kite-perm lets it be remembered. The card wears the accent line and glow; the destructive categories
+-- (categories.luau: pay, send, destructive shell, config writes, computer use) wear a solid red line and no glow.
 -- It takes focus as it appears: Enter allows once, Escape denies.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -41,7 +41,7 @@ local function answer(a: Approval, allow: boolean, remember: string?, to_bin: bo
 	H.act("answer_approval", { id = a.id, allow = allow, remember = remember, edits = changed, to_bin = to_bin })
 end
 
--- An editable value: a field holding the agent's value, which the user may change before allowing.
+-- An editable value: a boxed field holding the agent's value, which the user may change before allowing.
 local function editable(id: string, r: contract.ApprovalRow): any
 	local st = ui.state("approval_edit:" .. id .. ":" .. (r.key :: string), r.value)
 	edits[r.key :: string] = st
@@ -52,17 +52,17 @@ local function editable(id: string, r: contract.ApprovalRow): any
 		grow = 1,
 		basis = 0,
 		min_w = 0,
-		h = if multiline then 64 else 28,
+		h = if multiline then 50 else 32,
 		wrap = multiline,
-		bg = C.field,
+		bg = C.elevated,
 		border = 1,
 		border_color = C.line,
 		focus = { border_color = C.accent },
 		rounded = T.radius.sm,
-		px = 8,
+		px = 10,
 		py = if multiline then 6 else nil,
-		font = T.font.mono,
-		text_size = T.type.mono.size,
+		text_size = 13,
+		line_height = if multiline then 18 else nil,
 		color = C.text,
 		caret_color = C.accent,
 	}
@@ -79,14 +79,8 @@ local function appName(a: Approval): string
 	return "this app"
 end
 
-local function keyHint(text: string, dark: boolean): any
-	return ui.text {
-		text,
-		text_size = 11,
-		font = T.font.mono,
-		color = if dark then C.on_accent else C.text_muted,
-		opacity = 0.6,
-	}
+local function keyHint(text: string, color: string): any
+	return ui.text { text, text_size = 11, weight = 400, color = color }
 end
 
 -- Where it will click: the page with the target outlined (Rust crops it); a stand-in while there is no picture.
@@ -99,36 +93,35 @@ local function preview(a: Approval): any
 		justify = "center",
 		ui.div {
 			px = 14,
-			h = 30,
+			h = 32,
 			rounded = T.radius.sm,
-			border = 2,
-			border_color = C.accent,
-			bg = C.accent_wash,
+			border = 1.5,
+			border_color = C.text,
 			items = "center",
 			justify = "center",
-			ui.text { a.target or "Target", text_size = T.type.small.size, weight = 600, color = C.accent_text },
+			ui.text { a.target or "Target", text_size = 13, weight = T.type.label.weight, color = C.text },
 		},
 	}, Sh.recipe.skeleton, C.text, 0.18))
 	return ui.column {
-		gap = 6,
+		gap = 12,
 		ui.div {
 			w_full = true,
-			h = 104,
+			h = 150,
 			rounded = T.radius.md,
 			overflow = "hidden",
 			border = 1,
-			border_color = C.line_subtle,
+			border_color = C.line,
 			-- Under the mock there is no picture to show: the stand-in.
 			if H.live then ui.image { src = a.preview :: string, w_full = true, h_full = true, fit = "cover", fallback = standIn } else standIn,
 		},
 		if a.target
 			then ui.row {
-				gap = 6,
+				gap = 8,
 				items = "center",
 				color = C.text_muted,
-				Icons.icon("eye", 13),
-				ui.text { if a.category == "computer" then "Target" else "Clicks", text_size = T.type.small.size, shrink = 0 },
-				ui.text { a.target, text_size = T.type.small.size, weight = 600, color = C.text, truncate = true },
+				Icons.icon("eye", 12),
+				ui.text { if a.category == "computer" then "Target" else "Clicks", text_size = 13, shrink = 0 },
+				ui.text { a.target, text_size = 13, weight = T.type.label.weight, color = C.text, truncate = true },
 			}
 			else nil,
 	}
@@ -143,17 +136,18 @@ function Card.card(a: Approval): any
 	table.clear(edits)
 	for _, r in a.rows do
 		table.insert(rows, ui.row {
-			gap = 12,
+			gap = 8,
 			items = if r.key then "center" else "start",
-			ui.text { r.label, w = 64, shrink = 0, color = C.text_muted, text_size = T.type.small.size, mt = if r.key then 0 else 1 },
+			ui.text { r.label, w = 76, shrink = 0, color = C.text_muted, text_size = 13, line_height = 18, py = if r.key then 0 else 6 },
 			if r.key then editable(a.id, r) else ui.text {
 				r.value,
 				grow = 1,
 				basis = 0,
+				px = 10,
+				py = 6,
 				wrap = true,
-				font = T.font.mono,
-				text_size = T.type.mono.size,
-				line_height = 19,
+				text_size = 13,
+				line_height = 18,
 				color = C.text,
 			},
 		})
@@ -166,15 +160,16 @@ function Card.card(a: Approval): any
 	end
 	return ui.column {
 		ref = ref,
-		mx = 12,
-		mb = 10,
-		p = 14,
-		gap = 12,
+		mx = 8,
+		mb = 12,
+		p = 20,
+		gap = 14,
 		rounded = T.radius.xl,
 		bg = tint.surface,
 		border = 1,
 		border_color = tint.line,
-		shadow = T.shadow.raised,
+		-- The accent card carries the view's one glow; a red card sits on a plain neutral shadow.
+		shadow = if danger then T.shadow.raised else T.shadow.glow,
 		role = "dialog",
 		label = a.headline,
 		focusable = true,
@@ -194,17 +189,15 @@ function Card.card(a: Approval): any
 		end,
 		-- What it wants.
 		ui.row {
-			gap = 10,
+			gap = 12,
 			items = "center",
 			ui.div {
-				w = 34,
-				h = 34,
+				w = 40,
+				h = 40,
 				shrink = 0,
 				rounded = T.radius.md,
 				bg = tint.wash,
-				border = 1,
-				border_color = tint.line,
-				color = tint.ink,
+				color = if danger then C.danger else C.text,
 				items = "center",
 				justify = "center",
 				Icons.icon(cat.icon, 16),
@@ -212,90 +205,85 @@ function Card.card(a: Approval): any
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				gap = 3,
+				gap = 4,
 				ui.text {
 					string.upper(cat.label),
 					text_size = T.type.caps.size,
 					weight = T.type.caps.weight,
-					letter_spacing = 0.8,
+					letter_spacing = T.type.caps.size * 0.08,
 					color = tint.ink,
 				},
-				ui.text { a.headline, weight = 600, text_size = T.type.title.size - 0.5, truncate = true },
+				ui.text { a.headline, weight = T.type.title.weight, text_size = T.type.title.size, wrap = true },
 			},
 		},
 		-- Where it will click.
 		if a.preview then preview(a) else nil,
 		-- The exact values.
 		ui.column {
-			gap = 8,
-			px = 12,
-			py = 11,
+			gap = 4,
+			pl = 14,
+			pr = 6,
+			py = 10,
 			rounded = T.radius.md,
 			bg = C.inset,
-			border = 1,
-			border_color = C.line_subtle,
 			selectable = true,
 			table.unpack(rows),
 		},
 		if editableCount > 0
-			then ui.text { "The boxed values can be edited before you allow.", text_size = 11.5, color = C.text_faint, mt = -6 }
+			then ui.text { "The boxed values can be edited before you allow.", text_size = 12, color = C.text_muted, wrap = true }
 			else nil,
 		-- The answers.
-		ui.column {
-			gap = 6,
-			ui.row {
-				gap = 6,
-				B.button {
-					tone = if danger then "danger" else "primary",
-					grow = 1,
-					basis = 0,
-					on_click = function()
-						answer(a, true, nil)
-					end,
-					ui.text { if a.category == "tasks" then "Allow" else "Allow once" },
-					keyHint("↵", not danger),
-				},
-				B.button {
-					tone = "secondary",
-					grow = 1,
-					basis = 0,
-					on_click = function()
-						answer(a, false, nil)
-					end,
-					ui.text { "Deny" },
-					keyHint("esc", false),
-				},
+		ui.row {
+			gap = 8,
+			B.button {
+				tone = if danger then "danger" else "primary",
+				grow = 1,
+				basis = 0,
+				on_click = function()
+					answer(a, true, nil)
+				end,
+				ui.text { if a.category == "tasks" then "Allow" else "Allow once" },
+				keyHint("↵", if danger then C.danger else C.on_accent),
 			},
-			if a.bin
-				then B.button { "Move to Bin instead", tone = "secondary", icon = "trash", on_click = function()
-					answer(a, true, nil, true)
-				end }
-				else nil,
-			-- Computer use: one app, until Kite quits.
-			if a.category == "computer"
-				then B.button { "Allow " .. appName(a) .. " for this session", tone = "ghost", size = "sm", on_click = function()
-					answer(a, true, "session")
-				end }
-			elseif a.rememberable
-				then ui.row {
-					gap = 6,
-					B.button { "Allow for session", tone = "ghost", size = "sm", grow = 1, basis = 0, on_click = function()
-						answer(a, true, "session")
-					end },
-					B.button { "Allow for project", tone = "ghost", size = "sm", grow = 1, basis = 0, on_click = function()
-						answer(a, true, "project")
-					end },
-				}
-				else ui.row {
-					gap = 5,
-					justify = "center",
-					items = "center",
-					pt = 2,
-					color = C.text_faint,
-					Icons.icon("shield", 12),
-					ui.text { NEVER_REMEMBERED[a.category] or "This always asks: it can't be remembered.", text_size = 11.5 },
-				},
+			B.button {
+				tone = "secondary",
+				grow = 1,
+				basis = 0,
+				on_click = function()
+					answer(a, false, nil)
+				end,
+				ui.text { "Deny" },
+				keyHint("esc", C.text_muted),
+			},
 		},
+		if a.bin
+			then B.button { "Move to Bin instead", tone = "secondary", icon = "trash", on_click = function()
+				answer(a, true, nil, true)
+			end }
+			else nil,
+		-- Computer use: one app, until Kite quits.
+		if a.category == "computer"
+			then B.button { "Allow " .. appName(a) .. " for this session", tone = "ghost", size = "sm", text_size = 13, on_click = function()
+				answer(a, true, "session")
+			end }
+		elseif a.rememberable
+			then ui.row {
+				gap = 8,
+				B.button { "Allow for session", tone = "ghost", size = "sm", text_size = 13, grow = 1, basis = 0, on_click = function()
+					answer(a, true, "session")
+				end },
+				B.button { "Allow for project", tone = "ghost", size = "sm", text_size = 13, grow = 1, basis = 0, on_click = function()
+					answer(a, true, "project")
+				end },
+			}
+			else ui.row {
+				gap = 8,
+				justify = "center",
+				items = "center",
+				color = C.text_muted,
+				Icons.icon("shield", 12),
+				ui.text { NEVER_REMEMBERED[a.category] or "This always asks: it can't be remembered.", text_size = 12, shrink = 1, min_w = 0, wrap = true },
+			},
 	}
 end
 

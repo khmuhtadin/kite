@@ -131,9 +131,15 @@ impl TabModel {
         self.mru.insert(0, id);
     }
 
-    /// Shown in the current space: pinned ones and the space's own.
+    /// Shown in the current space: the space's own, and the pinned ones of the space's profile.
     pub fn visible(&self, id: TabId) -> bool {
-        self.place(id).is_some_and(|p| p.pinned || p.space == self.space)
+        self.place(id).is_some_and(|p| {
+            if p.pinned {
+                crate::profiles::of_tab(id) == crate::profiles::of_space(self.space)
+            } else {
+                p.space == self.space
+            }
+        })
     }
 
     /// The current space's tabs in MRU order (⌃Tab), then the never-used ones.

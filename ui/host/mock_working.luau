@@ -113,9 +113,9 @@ return function(H: any, mock: { [string]: any })
 	local function children(ids: { number }): { any }
 		local ms = ui.now()
 		return {
-			{ id = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", status = "working", model = "Opus High",
+			{ id = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", status = "working", model = "Kimi",
 				started_at = ms - 38000, step = "web_read five primary sources on goat feed", tabs = { ids[1] }, children = {} },
-			{ id = 32, title = "Research the nutrition and safety of cat food", agent = "claude-code", status = "working", model = "Sonnet Medium",
+			{ id = 32, title = "Research the nutrition and safety of cat food", agent = "acp:opencode", status = "working", model = "OpenCode",
 				started_at = ms - 36000, step = "Bash python3 compare_labels.py", tabs = {}, children = {} },
 			{ id = 33, title = "Compare a few cat foods sold in Indonesia", agent = "codex", status = "done", model = "Codex High",
 				started_at = ms - 40000, ended_at = ms - 9000, step = "open https://www.royalcanin.com/id",
@@ -154,8 +154,8 @@ return function(H: any, mock: { [string]: any })
 				end
 			end
 			table.insert(list, 1, { id = 30, title = "Research cat and goat food with several agents", agent = "claude-code", updated = now - 30 })
-			for _, id in { 31, 32, 33 } do
-				table.insert(list, { id = id, title = "subagent " .. id, agent = "claude-code", updated = now - 20, parent = 30 })
+			for id, agent in { [31] = "acp:kimi", [32] = "acp:opencode", [33] = "codex" } do
+				table.insert(list, { id = id, title = "subagent " .. id, agent = agent, updated = now - 20, parent = 30 })
 			end
 		end)
 		H.chat:set({
@@ -172,11 +172,11 @@ return function(H: any, mock: { [string]: any })
 			then { { chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", status = "waiting", pending_approval = false, question = true } }
 			else {
 				{ chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", status = "working", pending_approval = false },
-				{ chat = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", status = "working", pending_approval = false },
-				{ chat = 32, title = "Research the nutrition and safety of cat food", agent = "claude-code", status = "working", pending_approval = false },
+				{ chat = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", status = "working", pending_approval = false },
+				{ chat = 32, title = "Research the nutrition and safety of cat food", agent = "acp:opencode", status = "working", pending_approval = false },
 			})
 		H.activity:set({
-			{ tab = ids[1], chat = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", profile = "default",
+			{ tab = ids[1], chat = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", profile = "default",
 				step = "web_read five primary sources on goat feed", status = "working", frame = nil, steps = {} },
 			{ tab = ids[2], chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", profile = "default",
 				step = if asking then "ask_user" else "web_read fermenfeed.com/produk/fermenfeed-pro/", status = if asking then "waiting" else "working",

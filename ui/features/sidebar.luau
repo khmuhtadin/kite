@@ -16,6 +16,7 @@
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
+local Logos = require("../kit/logos")
 local Menu = require("../kit/menu")
 local Tabtools = require("./tabtools")
 local Pages = require("./pages")
@@ -317,17 +318,56 @@ local function omnibox()
 	end)
 	-- Glass; the accent stroke while it has the keyboard. The stroke is 1.5 wide at rest too (clear), so the
 	-- content keeps its place: 12 from the edge with it.
+	-- With no pinned tab yet there is no grid to drop on (it takes no room, so the list doesn't jump as a drag
+	-- starts): a tab dropped here, above Bookmarks, becomes the first pinned tab.
+	local pinOver = ui.use_state(false)
 	return ui.row {
 		mx = PAD,
 		h = S.field,
 		px = 10.5,
 		gap = 10,
 		items = "center",
+		relative = true,
 		rounded = T.radius.md,
 		bg = C.field,
 		border = 1.5,
 		border_color = ui.tween(focused, { from = C.clear, to = C.accent, duration = M.base, ease = M.ease.out }),
 		color = C.text_muted,
+		drop_when = function(p: any)
+			return type(p) == "table" and p.tab ~= nil and #Tabtools.pinned:peek() == 0
+		end,
+		on_drag_over = function()
+			Tabtools.leaveList()
+			pinOver:set(true)
+		end,
+		on_drag_leave = function()
+			pinOver:set(false)
+		end,
+		on_drop = function(p: any)
+			pinOver:set(false)
+			H.act("pin_tab", { id = p.tab, pinned = true })
+		end,
+		ui.show(pinOver, function()
+			return ui.row {
+				absolute = true,
+				left = 0,
+				top = 0,
+				right = 0,
+				bottom = 0,
+				z = 1,
+				gap = 8,
+				items = "center",
+				justify = "center",
+				rounded = T.radius.md,
+				bg = C.window,
+				border = 1.5,
+				border_color = C.accent,
+				color = C.text,
+				pointer_events = false,
+				Icons.icon("pin", 14),
+				ui.text { "Pin tab", text_size = T.type.label.size, weight = T.type.label.weight },
+			}
+		end),
 		-- The page's icon (the glass on a new tab, the lock chip on a private one).
 		ui.show(Pages.activePrivate, Pages.privateChip, function()
 			return ui.switch(function()
@@ -1506,8 +1546,8 @@ local function newTabRow()
 	}
 end
 
--- Recent agent chats, a line each: a chat glyph (its status square while it runs), the title and when it was last
--- touched. The header folds them, and holds Activity and New Chat.
+-- Recent agent chats, a line each: its agent's provider logo, the title, its status square while it runs and when
+-- it was last touched. The header folds them, and holds Activity and New Chat.
 local chatsOpen = ui.persist("sidebar_chats_open", true)
 local recentChats = ui.computed(function(): { any }
 	local list = {}
@@ -1555,24 +1595,15 @@ local function chatRow(c: any): any
 		on_click = function()
 			H.act("open_chat", c.id)
 		end,
-		ui.div {
-			w = S.icon,
-			h = S.icon,
-			shrink = 0,
-			items = "center",
-			justify = "center",
-			color = C.text_muted,
-			ui.show(function()
-				return running:get() ~= nil
-			end, function()
-				return Tabtools.mark(function()
-					return (C :: any)[running:get() or "idle"] or C.idle
-				end)
-			end, function()
-				return Icons.icon("chat", 14)
-			end),
-		},
+		Logos.mark(c.agent, S.icon),
 		ui.text { c.title, grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size },
+		ui.show(function()
+			return running:get() ~= nil
+		end, function()
+			return Tabtools.mark(function()
+				return (C :: any)[running:get() or "idle"] or C.idle
+			end)
+		end),
 		ui.text { when(c.updated), shrink = 0, color = C.text_muted, text_size = T.type.small.size, tabular = true },
 	}
 end
@@ -1607,7 +1638,7 @@ local function chats(): any
 			ui.show(chatsOpen, function()
 				return ui.each(recentChats, chatRow, {
 					key = function(c: any)
-						return c.id .. c.title .. c.updated
+						return c.id .. c.title .. c.updated .. c.agent
 					end,
 					enter = { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
 					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
@@ -1627,8 +1658,18 @@ local function chatTitle(id: number): string
 	return ""
 end
 
+-- The agent of chat `id` (tracked), "" when it isn't listed.
+local function chatAgent(id: number): string
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.agent
+		end
+	end
+	return ""
+end
+
 -- The tabs an agent opened, as one row per chat (subagents' tabs under their parent's), on the accent's wash: its
--- square (the accent while it works, green once done), the chat and how many tabs; folded, so they don't fill the
+-- agent's provider logo, the chat, its square (the accent while it works, green once done) and how many tabs; folded, so they don't fill the
 -- list. A click opens it (its tabs follow, set in); × closes them all. Once the chat is done they sleep (Rust
 -- releases them), and stay here until opened or closed.
 local function agentGroupRow(g: number): any
@@ -1702,14 +1743,11 @@ local function agentGroupRow(g: number): any
 				rotate = ui.tween(open, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
 				Icons.icon("chevron_right", 12),
 			},
-			ui.div {
-				w = 10,
-				h = 10,
-				shrink = 0,
-				bg = function()
-					return if working:get() then C.working else C.done
-				end,
-			},
+			ui.switch(function()
+				return chatAgent(g)
+			end, {}, function()
+				return Logos.mark(chatAgent(g), S.icon)
+			end),
 			ui.text {
 				function()
 					local title = chatTitle(g)
@@ -1721,6 +1759,9 @@ local function agentGroupRow(g: number): any
 				text_size = T.type.tab.size,
 				weight = T.type.label.weight,
 			},
+			Tabtools.mark(function()
+				return if working:get() then C.working else C.done
+			end),
 			-- A set width, so the title doesn't move as the count and × swap.
 			ui.row { w = S.icon_button, shrink = 0, justify = "end", ui.show(hovered, function()
 				return B.icon { icon = "close", tooltip = "Close all", on_click = closeAll }

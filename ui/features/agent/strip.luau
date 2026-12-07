@@ -1,12 +1,13 @@
 --!strict
 -- The subagents' tray, a card over the composer: "3 subagents  2 working · 33s" (a click brings the run's
--- subagents step, agent/run, into view), then each subagent with its status square and the step it is on (a click
--- opens its chat).
+-- subagents step, agent/run, into view), then each subagent with its provider's logo, its status square and the step
+-- it is on (a click opens its chat).
 --   Strip.view()  over the composer
 --   Strip.top()   above the transcript: only a subagent's way back to its parent
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
+local Logos = require("../../kit/logos")
 local H = require("../../host")
 local Sub = require("../subagents")
 local Tree = require("./subagents")
@@ -66,7 +67,8 @@ local function head(): any
 	}
 end
 
--- One subagent: its status square, title and the step it is on (or how it ended). A click opens its chat.
+-- One subagent: its provider's logo, title, status square and the step it is on (or how it ended). A click opens
+-- its chat.
 local function row(id: number): any
 	local function it(): any
 		for _, item in Sub.flat() do
@@ -93,16 +95,7 @@ local function row(id: number): any
 		on_click = function()
 			H.act("open_chat", id)
 		end,
-		ui.div {
-			w = 8,
-			h = 8,
-			shrink = 0,
-			bg = function()
-				local c = it()
-				local st = if c then c.status else "done"
-				return if st == "working" then C.working elseif st == "waiting" then C.waiting elseif st == "done" then C.done else C.error
-			end,
-		},
+		Logos.mark(it().agent, 14),
 		ui.text {
 			function()
 				local c = it()
@@ -114,6 +107,16 @@ local function row(id: number): any
 			text_size = 13,
 			weight = T.type.label.weight,
 			color = C.text,
+		},
+		ui.div {
+			w = 8,
+			h = 8,
+			shrink = 0,
+			bg = function()
+				local c = it()
+				local st = if c then c.status else "done"
+				return if st == "working" then C.working elseif st == "waiting" then C.waiting elseif st == "done" then C.done else C.error
+			end,
 		},
 		ui.text {
 			function()

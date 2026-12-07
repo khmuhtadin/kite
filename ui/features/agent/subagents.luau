@@ -1,8 +1,9 @@
 --!strict
--- A subagent's chat, at its top: the way up to the chat that started it.
+-- A subagent's chat, at its top: the way up to the chat that started it (with that chat's provider logo).
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
+local Logos = require("../../kit/logos")
 local H = require("../../host")
 
 local C = T.color
@@ -15,6 +16,15 @@ local function chatTitle(id: number): string
 		end
 	end
 	return "chat " .. id
+end
+
+local function chatAgent(id: number): string?
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.agent
+		end
+	end
+	return nil
 end
 
 -- A subagent's chat: the way back up to its parent.
@@ -39,6 +49,7 @@ local function parentBar(parent: number): any
 		end,
 		Icons.icon("branch", 14),
 		ui.text { "Subagent of", text_size = 13, color = C.text_muted, shrink = 0 },
+		Logos.mark(chatAgent(parent), 14),
 		ui.text { chatTitle(parent), text_size = 13, weight = T.type.label.weight, color = C.text, truncate = true, grow = 1 },
 		Icons.icon("arrow_up", 12),
 	}

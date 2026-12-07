@@ -31,9 +31,6 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub color: String,
-    /// Its picture, a host image key (`host:profile-<id>`): an imported profile's avatar or browser icon.
-    #[serde(default)]
-    pub icon: Option<String>,
     /// Where it was imported from ("arc · Work"); an import into "new" again reuses it.
     #[serde(default)]
     pub source: Option<String>,
@@ -53,7 +50,7 @@ pub struct Profiles {
 impl Default for Profiles {
     fn default() -> Self {
         Self {
-            profiles: vec![Profile { id: DEFAULT.into(), name: "Default".into(), color: "gray".into(), icon: None, source: None }],
+            profiles: vec![Profile { id: DEFAULT.into(), name: "Default".into(), color: "gray".into(), source: None }],
             chats: BTreeMap::new(),
             spaces: BTreeMap::new(),
         }
@@ -101,7 +98,7 @@ impl Profiles {
             n += 1;
         }
         let name = if name.trim().is_empty() { id.clone() } else { name.trim().to_string() };
-        self.profiles.push(Profile { id: id.clone(), name, color: color.into(), icon: None, source: None });
+        self.profiles.push(Profile { id: id.clone(), name, color: color.into(), source: None });
         id
     }
 
@@ -198,11 +195,6 @@ fn path() -> PathBuf {
     crate::data_dir().join("profiles.json")
 }
 
-/// Imported profiles' pictures (`<id>.png`).
-fn icon_dir() -> PathBuf {
-    crate::data_dir().join("ProfileIcons")
-}
-
 fn cache_dir(id: &str) -> PathBuf {
     // A direct child of CEF's root cache folder: Chrome refuses to create a profile any deeper (it then keeps
     // the profile in memory only).
@@ -212,16 +204,6 @@ fn cache_dir(id: &str) -> PathBuf {
 fn save(saved: &Profiles) {
     if let Err(e) = saved.save(&path()) {
         eprintln!("kite: profiles.json: {e:#}");
-    }
-}
-
-/// The profiles' pictures as `host:profile-<id>` (main thread, once CEF is up: its decoder reads them).
-pub fn register_icons() {
-    let saved = STATE.lock().unwrap().saved.clone();
-    for p in saved.profiles.iter().filter(|p| p.icon.is_some()) {
-        if let Ok(png) = std::fs::read(icon_dir().join(format!("{}.png", p.id))) {
-            crate::sidebar::register_png(&format!("profile-{}", p.id), &png);
-        }
     }
 }
 
@@ -271,20 +253,14 @@ pub fn exists(id: &str) -> bool {
     STATE.lock().unwrap().saved.exists(id)
 }
 
-/// A new profile for an import (main thread): its picture (`png`) is kept and registered as `host:profile-<id>`.
+/// A new profile for an import (main thread).
 /// `then` gets its id once its request context is loaded (cookies can go in).
-pub fn create_imported(name: &str, color: &str, source: &str, png: Option<Vec<u8>>, then: impl FnOnce(String) + 'static) {
+pub fn create_imported(name: &str, color: &str, source: &str, then: impl FnOnce(String) + 'static) {
     let id = {
         let mut st = STATE.lock().unwrap();
         let id = st.saved.create(name, color, |id| cache_dir(id).exists());
         let p = st.saved.profiles.iter_mut().find(|p| p.id == id).unwrap();
         p.source = Some(source.to_string());
-        if let Some(png) = png {
-            let _ = std::fs::create_dir_all(icon_dir());
-            if std::fs::write(icon_dir().join(format!("{id}.png")), &png).is_ok() && crate::sidebar::register_png(&format!("profile-{id}"), &png) {
-                p.icon = Some(format!("host:profile-{id}"));
-            }
-        }
         save(&st.saved);
         id
     };
@@ -300,6 +276,15 @@ pub fn set_space_profile(space: u64, profile: &str) {
     save(&st.saved);
     drop(st);
     publish();
+    // The bookmarks and the pinned tabs shown are the current space's profile's. The active tab may be a pinned
+    // one of the old profile, no longer shown: the space's own most recent tab takes over.
+    tabs::with(|t| {
+        if !t.active_id().is_some_and(|a| t.model.visible(a)) {
+            let space = t.model.space;
+            t.switch_space(space);
+        }
+        t.changed();
+    });
 }
 
 /// The profile new tabs of `space` open in (any thread).
@@ -483,6 +468,9 @@ pub fn invoke(name: &str, a: &Json) {
             let profile = a.as_str().or(s("profile")).unwrap_or(DEFAULT).to_string();
             let url = s("url").map(tabs::fix_url).unwrap_or_else(|| tabs::NEW_TAB_URL.to_string());
             open(&profile, &url);
+            if url == tabs::NEW_TAB_URL {
+                crate::fullscreen::leave();
+            }
         }
         // arg: a profile id (the current space), or { space, profile }.
         "set_space_profile" => {

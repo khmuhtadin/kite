@@ -1,13 +1,12 @@
 --!strict
 -- The new-tab page, drawn where the page is while the active tab is a new tab ("about:blank": Rust keeps that page
--- hidden). Kite's dithered orb and one field: Search goes to what was typed in this tab (bookmark and history
+-- hidden). The Kite wordmark over the Light grid and one field: Search goes to what was typed in this tab (bookmark and history
 -- suggestions under the field); Agent starts a full-screen chat with it. Tab switches the mode, ⌘↵ always
 -- asks the agent, and the mode is remembered. The mic dictates into the field (hold to talk).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
-local Sh = require("../kit/shaders")
-local Menu = require("../kit/menu")
+local LightGrid = require("../kit/lightgrid")
 local Tip = require("../kit/tooltip")
 local H = require("../host")
 local Tabtools = require("./tabtools")
@@ -20,10 +19,40 @@ Newtab.mode = ui.persist("newtab_mode", "search")
 Newtab.text = ui.state("newtab_text", "")
 local field = ui.ref()
 
--- The active tab is a new tab: the view is up (in a split, over its pane).
+-- The active tab is a new tab: the view is up (in a split, over its pane). Not under a peek: the peeked page is
+-- shown where it would draw.
 function Newtab.shown(): boolean
 	local t = H.active()
-	return t ~= nil and t.url == Newtab.URL
+	return t ~= nil and t.url == Newtab.URL and H.peek:get() == nil
+end
+
+-- Kite's mark (brand/README.md): four squares turned 45 degrees into a kite, the right one lit.
+local function mark(): any
+	local cell, gap = 18, 3
+	local side = cell * 2 + gap
+	local function square(x: number, y: number, bg: string): any
+		return ui.div { absolute = true, left = x, top = y, w = cell, h = cell, bg = bg }
+	end
+	return ui.div {
+		w = 56,
+		h = 56,
+		shrink = 0,
+		items = "center",
+		justify = "center",
+		role = "img",
+		label = "Kite",
+		ui.div {
+			relative = true,
+			w = side,
+			h = side,
+			shrink = 0,
+			rotate = 45,
+			square(0, 0, C.text),
+			square(cell + gap, 0, C.accent),
+			square(0, cell + gap, C.text),
+			square(cell + gap, cell + gap, C.text),
+		},
+	}
 end
 
 -- Give the field the keyboard (⌘T; the view also takes it as it mounts).
@@ -55,70 +84,46 @@ local function ask(prompt: string)
 	Newtab.text:set("")
 end
 
--- The orb: kite orange over a soft dithered halo; it breathes while the field asks the agent.
-local function orb(): any
-	local size = 112
-	return ui.div {
-		w = 260,
-		h = 180,
-		relative = true,
-		items = "center",
-		justify = "center",
-		role = "img",
-		label = "Kite",
-		ui.div(Sh.fill({ absolute = true, left = -30, top = -40, w = 320, h = 240 }, Sh.recipe.halo, C.accent, 0.22)),
-		ui.presence(agentMode, function(agent: boolean)
-			local recipe = table.clone(if agent then Sh.recipe.orb_live else Sh.recipe.orb)
-			recipe.cell = 2
-			return ui.div(Sh.fill({ w = size, h = size, rounded = size / 2, bg = C.orb_working }, recipe, C.accent_hover))
-		end, {
-			w = size,
-			h = size,
-			enter = { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.out },
-			exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
-		}),
-	}
-end
-
--- Search | Agent: a pill track, the chosen side raised (Agent in kite orange).
+-- Search | Agent: a well, the chosen side lit in the accent.
 local function modeToggle(): any
-	local function option(value: string, label: string, icon: string): any
+	local function option(value: string, label: string): any
 		local on = ui.computed(function()
 			return (if agentMode() then "agent" else "search") == value
 		end)
 		return B.pressable {
 			press_scale = 1,
-			h = 34,
-			px = 13,
-			gap = 6,
-			rounded = T.radius.pill,
+			h = 33,
+			px = 14,
+			rounded = T.radius.md,
 			role = "radio",
 			checked = on,
 			label = label,
 			text_size = T.type.label.size,
-			weight = 500,
-			bg = ui.tween(on, { from = C.clear, to = if value == "agent" then C.accent_wash else C.selected, duration = M.fast, ease = M.ease.out }),
-			color = ui.tween(on, { from = C.text_muted, to = if value == "agent" then C.accent_text else C.text, duration = M.fast, ease = M.ease.out }),
+			weight = T.type.label.weight,
+			bg = ui.tween(on, { from = C.clear, to = C.accent, duration = M.fast, ease = M.ease.out }),
+			color = ui.tween(on, { from = C.text_muted, to = C.on_accent, duration = M.fast, ease = M.ease.out }),
+			shadow = function()
+				return if on:get() then T.shadow.button else false
+			end,
 			hover = { color = C.text },
 			on_click = function()
 				Newtab.mode:set(value)
 				Newtab.focus()
 			end,
-			Icons.icon(icon, 14),
 			ui.text { label },
 		}
 	end
 	return ui.show(H.ai_enabled, function()
 		return ui.row(Tip.add({
-			p = 3,
-			gap = 2,
+			p = 4,
+			gap = 4,
 			shrink = 0,
-			rounded = T.radius.pill,
-			bg = C.inset,
+			rounded = 12,
+			bg = C.window,
 			role = "radiogroup",
 			label = "Mode",
-			option("search", "Search", "search"),
-			option("agent", "Agent", "sparkle"),
+			option("search", "Search"),
+			option("agent", "Agent"),
 		}, "Switch mode", "⇥"))
 	end)
 end
@@ -142,11 +147,11 @@ local function mic(): any
 		end
 	end)
 	return B.pressable(Tip.add({
-		w = 36,
-		h = 36,
+		w = 32,
+		h = 32,
 		shrink = 0,
 		justify = "center",
-		rounded = T.radius.pill,
+		rounded = T.radius.md,
 		label = "Dictate",
 		color = ui.tween(listening, { from = C.text_muted, to = C.on_accent, duration = M.fast, ease = M.ease.out }),
 		bg = ui.tween(listening, { from = C.clear, to = C.accent, duration = M.fast, ease = M.ease.out }),
@@ -162,47 +167,50 @@ local function mic(): any
 	}, "Hold to dictate"))
 end
 
+-- Bookmark and history matches under the field: rows split by hairlines, the kind at the right.
 local function suggestions(shown: any, sel: any, go: (url: string) -> ()): any
 	local function row(s: any, i: number): any
 		local selected = ui.computed(function()
 			return sel:get() == i
 		end)
-		return B.pressable {
-			press_scale = 1,
-			h = 40,
-			px = 12,
-			gap = 12,
-			rounded = T.radius.md,
-			role = "option",
-			label = s.title,
-			checked = selected,
-			bg = function()
-				return if selected:get() then C.selected else C.clear
-			end,
-			hover = { bg = C.raised },
-			on_click = function()
-				go(s.url)
-			end,
-			ui.div { color = if s.kind == "bookmark" then C.accent_text else C.text_muted, Icons.icon(if s.kind == "bookmark" then "star" else "clock", 15) },
-			ui.text { s.title, truncate = true, min_w = 0, shrink = 1 },
-			ui.text { (string.gsub(string.gsub(s.url, "^https?://", ""), "^www%.", "")), truncate = true, min_w = 0, grow = 1,
-				color = C.text_faint, text_size = T.type.small.size },
+		return ui.column {
+			ui.div { h = 1, bg = if i == 1 then C.clear else C.line },
+			B.pressable {
+				press_scale = 1,
+				h = 46,
+				px = 4,
+				gap = 12,
+				rounded = T.radius.md,
+				role = "option",
+				label = s.title,
+				checked = selected,
+				bg = function()
+					return if selected:get() then C.selected else C.clear
+				end,
+				hover = { bg = C.raised },
+				on_click = function()
+					go(s.url)
+				end,
+				ui.text { s.title, truncate = true, min_w = 0, shrink = 1, text_size = T.type.chat.size, color = C.text },
+				-- Where it goes, so two entries with one title can be told apart.
+				ui.text { (string.gsub(string.match(s.url, "^%a+://([^/?#]+)") or "", "^www%.", "")), truncate = true, min_w = 0, grow = 1,
+					color = C.text_faint, text_size = T.type.small.size },
+				ui.text { if s.kind == "bookmark" then "Bookmark" else "History", shrink = 0, color = C.text_muted, text_size = T.type.note.size },
+			},
 		}
 	end
 	return ui.show(shown, function()
-		return ui.column(Menu.panel {
+		return ui.column {
 			absolute = true,
-			top = 62,
+			top = 56 + 28,
 			left = 0,
 			right = 0,
 			z = 2,
-			p = 6,
-			rounded = T.radius.xl,
 			role = "listbox",
 			ui.each(H.suggestions, row, { key = function(s: any)
 				return s.url
 			end }),
-		})
+		}
 	end)
 end
 
@@ -225,29 +233,20 @@ local function bar(): any
 	end
 	return ui.column {
 		w_full = true,
-		max_w = 680,
+		max_w = 640,
 		relative = true,
+		-- The view's one focused thing: the accent stroke and glow.
 		ui.row {
 			h = 56,
 			pl = 20,
-			pr = 7,
-			gap = 10,
+			pr = 8,
+			gap = 12,
 			items = "center",
-			rounded = T.radius.pill,
-			bg = C.field,
-			border = 1,
-			border_color = ui.tween(focused, { from = C.line, to = C.accent_line, duration = M.base, ease = M.ease.out }),
-			shadow = T.shadow.card,
-			ui.div {
-				color = function()
-					return if agentMode() then C.accent_text else C.text_muted
-				end,
-				ui.show(agentMode, function()
-					return Icons.icon("sparkle", 17)
-				end, function()
-					return Icons.icon("search", 17)
-				end),
-			},
+			rounded = T.radius.xl,
+			bg = C.elevated,
+			border = 1.5,
+			border_color = ui.tween(focused, { from = C.line, to = C.accent, duration = M.base, ease = M.ease.out }),
+			shadow = T.shadow.glow,
 			ui.input {
 				ref = field,
 				label = "Search or type a URL",
@@ -269,7 +268,7 @@ local function bar(): any
 				bg = C.clear,
 				border = 0,
 				color = C.text,
-				text_size = 16,
+				text_size = T.type.title.size,
 				caret_color = C.accent,
 				focus = { border = 0 },
 				on_mount = Newtab.focus,
@@ -374,19 +373,36 @@ function Newtab.view(): any
 			bottom = 0,
 			-- Narrower in a split pane.
 			px = function()
-				return if H.split:get().shown then 20 else 40
+				return if H.split:get().shown then 20 else 48
 			end,
 			pb = 72,
 			gap = 28,
 			items = "center",
 			justify = "center",
-			bg = C.page,
+			overflow = "hidden",
+			rounded = T.radius.card,
+			bg = C.window,
 			on_mount = function()
 				if not M.reduced then
 					anime.animate(ref, { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out })
 				end
 			end,
-			orb(),
+			LightGrid(),
+			ui.column {
+				items = "center",
+				mark(),
+				ui.text { "Kite", mt = 20, font = T.font.display, text_size = T.type.hero.size, weight = T.type.hero.weight,
+					line_height = 76, letter_spacing = -0.02 * T.type.hero.size, color = C.text },
+				-- Not in a split pane: the wordmark and the field are enough there.
+				ui.show(function()
+					return not H.split:get().shown
+				end, function()
+					return ui.text { function()
+						return if H.ai_enabled:get() then "Search the web, or hand it to the agent." else "Search the web."
+					end, mt = 28, text_size = 18, line_height = 22, color = C.text_muted,
+						align = "center" }
+				end),
+			},
 			bar(),
 		}
 		end),

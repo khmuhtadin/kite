@@ -1,7 +1,7 @@
 --!strict
--- Rich answer blocks (the agent's `show` tool): comparison, products, sources, checklist, table and an automation
+-- Rich answer blocks (the agent's `show` tool): comparison, products, sources (a card each), checklist, table and an automation
 -- proposal; and TeX in a reply, set reasonably without a TeX engine: common commands become Unicode, inline math
--- sits in the serif italic, display math on its own centred line.
+-- sits in italic, display math on its own centred line.
 --   Blocks.block(b)        one block
 --   Blocks.text(text, math)  a reply's text with its math spans
 local T = require("../../kit/tokens")
@@ -29,33 +29,29 @@ local function frame(title: string?, ...: any): any
 	return ui.column {
 		rounded = T.radius.lg,
 		border = 1,
-		border_color = C.line_subtle,
-		bg = C.card,
+		border_color = C.line,
+		bg = C.elevated,
 		overflow = "hidden",
 		if title
 			then ui.text {
 				string.upper(title),
 				px = 14,
-				pt = 12,
+				pt = 14,
 				pb = 8,
 				color = C.text_muted,
 				text_size = T.type.caps.size,
 				weight = T.type.caps.weight,
-				letter_spacing = 0.8,
+				letter_spacing = T.type.caps.size * 0.08,
 			}
 			else nil,
 		...,
 	}
 end
 
-local function hairline(): any
-	return ui.div { h = 1, bg = C.line_subtle }
-end
-
 -- A grid of rows: the first column a label (muted), the rest values. `head` the column titles.
 local function grid(head: { string }, rows: { { string } }, firstMuted: boolean): any
 	local function line(cells: { string }, header: boolean): any
-		local out: { [any]: any } = { px = 14, py = if header then 8 else 9, gap = 12, items = "center" }
+		local out: { [any]: any } = { px = 14, h = if header then nil else 34, py = if header then 9 else nil, gap = 12, items = "center", bg = if header then C.raised else nil }
 		for i, c in cells do
 			table.insert(out, ui.text {
 				c,
@@ -64,19 +60,15 @@ local function grid(head: { string }, rows: { { string } }, firstMuted: boolean)
 				min_w = 0,
 				truncate = not header,
 				wrap = header,
-				text_size = if header then T.type.small.size else T.type.label.size,
-				weight = if header or (i == 1 and firstMuted) then 500 else 400,
-				color = if header then C.text_muted elseif i == 1 and firstMuted then C.text_secondary else C.text,
-				font = if not header and string.match(c, "^[%$€£]?[%d.,]+$") then T.font.mono else nil,
+				text_size = if header then 13 else T.type.body.size,
+				color = if header or (i == 1 and firstMuted) then C.text_muted else C.text,
+				tabular = true,
 			})
 		end
 		return ui.row(out)
 	end
-	local col: { [any]: any } = { line(head, true), ui.div { h = 1, bg = C.line } }
-	for i, r in rows do
-		if i > 1 then
-			table.insert(col, hairline())
-		end
+	local col: { [any]: any } = { line(head, true) }
+	for _, r in rows do
 		table.insert(col, line(r, false))
 	end
 	return ui.column(col)
@@ -111,9 +103,9 @@ local function product(p: any): any
 		direction = "column",
 		items = "stretch",
 		rounded = T.radius.md,
-		bg = C.inset,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		hover = { border_color = C.line_strong },
 		overflow = "hidden",
 		role = "link",
@@ -122,27 +114,27 @@ local function product(p: any): any
 			open(p.url)
 		end,
 		if p.image
-			then ui.image { src = p.image, w_full = true, h = 96, fit = "cover", bg = C.raised }
+			then ui.image { src = p.image, w_full = true, h = 96, fit = "cover", bg = C.selected }
 			else ui.div(Sh.fill({
 				w_full = true,
 				h = 96,
-				bg = C.raised,
+				bg = C.selected,
 				items = "center",
 				justify = "center",
-				ui.text { string.sub(p.title, 1, 1), font = T.font.display, text_size = 34, color = C.text_secondary },
-			}, Sh.recipe.skeleton, C.accent, 0.25)),
+				ui.text { string.sub(p.title, 1, 1), text_size = T.type.display.size, weight = T.type.display.weight, color = C.text_muted },
+			}, Sh.recipe.skeleton, C.text, 0.18)),
 		ui.column {
 			p = 10,
 			gap = 4,
-			ui.text { p.title, weight = 500, text_size = T.type.label.size, wrap = true, line_height = 18, lines = 2 },
+			ui.text { p.title, weight = T.type.label.weight, text_size = T.type.label.size, wrap = true, line_height = 18, lines = 2 },
 			ui.row {
 				gap = 6,
 				items = "center",
-				if p.price then ui.text { p.price, font = T.font.mono, text_size = T.type.mono.size, color = C.accent_text, weight = 600 } else nil,
-				if p.rating then ui.text { "★ " .. p.rating, text_size = T.type.small.size, color = C.text_muted } else nil,
+				if p.price then ui.text { p.price, tabular = true, text_size = 13, color = C.text, weight = T.type.label.weight } else nil,
+				if p.rating then ui.text { "★ " .. p.rating, text_size = 13, color = C.text_muted } else nil,
 			},
-			if p.note then ui.text { p.note, text_size = T.type.small.size, color = C.text_muted, truncate = true } else nil,
-			ui.text { host(p.url), text_size = 11.5, color = C.text_faint, truncate = true },
+			if p.note then ui.text { p.note, text_size = 13, color = C.text_muted, truncate = true } else nil,
+			ui.text { host(p.url), text_size = 12, color = C.text_muted, truncate = true },
 		},
 	}
 end
@@ -158,14 +150,15 @@ end
 local function sources(d: any): any
 	local rows = {}
 	for i, s in d.items do
-		if i > 1 then
-			table.insert(rows, hairline())
-		end
 		table.insert(rows, B.pressable {
 			press_scale = 1,
-			px = 14,
-			py = 10,
-			gap = 10,
+			rounded = T.radius.lg,
+			bg = C.elevated,
+			border = 1,
+			border_color = C.line,
+			px = 12,
+			py = 12,
+			gap = 12,
 			items = "start",
 			hover = { bg = C.raised },
 			role = "link",
@@ -175,39 +168,39 @@ local function sources(d: any): any
 			end,
 			ui.text {
 				tostring(i),
-				w = 20,
-				h = 20,
+				w = 24,
+				h = 24,
+				mt = 4,
 				shrink = 0,
 				rounded = T.radius.xs,
-				bg = C.accent_wash,
-				color = C.accent_text,
+				bg = C.selected,
+				color = C.text,
 				align = "center",
-				text_size = 11,
-				weight = 600,
-				line_height = 20,
+				text_size = 12,
+				weight = T.type.label.weight,
+				line_height = 24,
 			},
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				gap = 2,
-				ui.text { s.title, weight = 500, text_size = T.type.label.size, truncate = true },
-				ui.text { host(s.url), color = C.text_faint, text_size = 11.5, truncate = true },
-				if s.snippet then ui.text { s.snippet, color = C.text_muted, text_size = T.type.small.size, wrap = true, line_height = 18 } else nil,
+				ui.text { s.title, weight = T.type.label.weight, text_size = T.type.label.size, truncate = true },
+				ui.text { host(s.url), color = C.text_muted, text_size = 12, truncate = true },
+				if s.snippet then ui.text { s.snippet, pt = 4, color = C.text_muted, text_size = 13, wrap = true, line_height = 18 } else nil,
 			},
 		})
 	end
-	return frame("Sources", table.unpack(rows))
+	return ui.column { gap = 8, table.unpack(rows) }
 end
 
 local function checklist(d: any): any
-	local rows: { [any]: any } = { px = 14, pb = 12, gap = 8 }
+	local rows: { [any]: any } = { px = 14, pb = 14, gap = 9 }
 	for _, item in d.items do
 		table.insert(rows, ui.row {
 			gap = 10,
 			items = "center",
 			ui.div {
-				w = 17,
-				h = 17,
+				w = 16,
+				h = 16,
 				shrink = 0,
 				rounded = T.radius.xs,
 				items = "center",
@@ -222,7 +215,7 @@ local function checklist(d: any): any
 				item.text,
 				grow = 1,
 				wrap = true,
-				text_size = T.type.label.size,
+				text_size = T.type.body.size,
 				color = if item.done then C.text_muted else C.text,
 			},
 		})
@@ -234,45 +227,46 @@ local function automation(d: any): any
 	local confirmed = ui.use_state(false)
 	return ui.column {
 		p = 14,
-		gap = 10,
+		gap = 12,
 		rounded = T.radius.lg,
 		border = 1,
 		border_color = C.accent_line,
-		bg = C.card,
+		bg = C.elevated,
 		ui.row {
 			gap = 10,
 			items = "center",
 			ui.div {
-				w = 30,
-				h = 30,
+				w = 28,
+				h = 28,
 				rounded = T.radius.md,
 				bg = C.accent_wash,
+				border = 1,
+				border_color = C.accent_line,
 				color = C.accent_text,
 				items = "center",
 				justify = "center",
-				Icons.icon("clock", 15),
+				Icons.icon("clock", 14),
 			},
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				gap = 2,
-				ui.text { "PROPOSED AUTOMATION", color = C.accent_text, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.8 },
-				ui.text { d.name, weight = 600, truncate = true },
+				ui.text { "PROPOSED AUTOMATION", color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = T.type.caps.size * 0.08 },
+				ui.text { d.name, weight = T.type.title.weight, truncate = true },
 			},
-			ui.text { d.schedule, px = 7, h = 22, rounded = T.radius.xs, bg = C.inset, font = T.font.mono, text_size = 11.5, color = C.text_secondary, line_height = 22 },
+			ui.text { d.schedule, px = 10, h = 24, rounded = T.radius.pill, bg = C.field, tabular = true, text_size = 12, color = C.text, line_height = 24 },
 		},
-		ui.text { d.prompt, color = C.text_secondary, text_size = T.type.label.size, wrap = true, line_height = 19 },
+		ui.text { d.prompt, color = C.text_muted, text_size = T.type.body.size, wrap = true, line_height = 20 },
 		ui.show(confirmed, function()
-			return ui.row { gap = 6, items = "center", color = C.done, Icons.icon("check", 14), ui.text { "Scheduled", text_size = T.type.small.size, weight = 500 } }
+			return ui.row { gap = 8, items = "center", color = C.done, ui.div { w = 8, h = 8, bg = C.done }, ui.text { "Scheduled", text_size = 13, weight = T.type.label.weight } }
 		end, function()
 			return ui.row {
-				gap = 6,
-				B.button { "Start it", tone = "primary", size = "sm", icon = "check", on_click = function()
+				gap = 8,
+				B.button { "Start it", tone = "primary", h = 32, px = 16, on_click = function()
 					H.act("confirm_automation", d.id)
 					confirmed:set(true)
 					Toast.show(d.name .. " starts on its schedule", { kind = "success" })
 				end },
-				B.button { "Not now", tone = "ghost", size = "sm", on_click = function()
+				B.button { "Not now", tone = "secondary", h = 32, px = 16, on_click = function()
 					H.act("delete_automation", d.id)
 				end },
 			}
@@ -361,7 +355,7 @@ function Blocks.tex(src: string): string
 end
 
 local function prose(text: string): any
-	return ui.markdown_view { text, gap = 12, text_size = T.type.body.size, line_height = 22, color = C.text, breaks = false }
+	return ui.markdown_view { text, gap = 9, text_size = T.type.chat.size, line_height = 22, color = C.text, breaks = false }
 end
 
 local function display(src: string): any
@@ -371,15 +365,13 @@ local function display(src: string): any
 		py = 12,
 		rounded = T.radius.md,
 		bg = C.inset,
-		border = 1,
-		border_color = C.line_subtle,
 		ui.text { Blocks.tex(src), font = T.font.display, italic = true, text_size = 19, color = C.text, wrap = true, align = "center", selectable = true },
 	}
 end
 
--- A paragraph holding inline math: its plain runs and its math runs (serif italic, a faint well).
+-- A paragraph holding inline math: its plain runs and its math runs (italic, a faint well).
 local function paragraph(text: string, spans: { any }): any
-	local runs: { [any]: any } = { text_size = T.type.body.size, line_height = 22, color = C.text, wrap = true, selectable = true }
+	local runs: { [any]: any } = { text_size = T.type.chat.size, line_height = 22, color = C.text, wrap = true, selectable = true }
 	local at = 1
 	for _, m in spans do
 		if m.start > at then
@@ -390,7 +382,7 @@ local function paragraph(text: string, spans: { any }): any
 			literal = true,
 			font = T.font.display,
 			italic = true,
-			text_size = T.type.body.size + 1.5,
+			text_size = T.type.chat.size + 1.5,
 			color = C.text,
 		})
 		at = m.stop + 1
@@ -404,7 +396,7 @@ end
 -- A reply with math: paragraphs without math stay markdown; those with inline math become rich text; display math
 -- gets its own line.
 function Blocks.text(text: string, math: { any }): any
-	local parts: { [any]: any } = { gap = 12 }
+	local parts: { [any]: any } = { gap = 9 }
 	local at = 1
 	-- Paragraph boundaries ("\n\n") and display spans cut the text into pieces.
 	local function flush(stop: number)

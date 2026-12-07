@@ -13,7 +13,7 @@ return function(H: any): { [string]: any }
 	local now = os.time()
 
 	-- The app's fonts (Rust registers them when live).
-	for _, name in { "Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf" } do
+	for _, name in { "Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf" } do
 		ui.load_font("assets/fonts/" .. name)
 	end
 
@@ -225,7 +225,7 @@ return function(H: any): { [string]: any }
 				{ label = "Text", value = "Congrats on the launch!", key = "text" } } },
 		click_preview = { id = "a-clickp", category = "send", headline = "Click “Post reply” on x.com", rememberable = false,
 			preview = "host:preview_a-clickp", target = "button “Post reply”",
-			rows = { { label = "Site", value = "x.com/home" }, { label = "Text", value = "Congrats on the launch! The dither looks great.", key = "text" } } },
+			rows = { { label = "Site", value = "x.com/home" }, { label = "Text", value = "Congrats on the launch! The design looks great.", key = "text" } } },
 		read_outside = { id = "a-ro", category = "read_outside", headline = "Read a file outside the project", rememberable = true,
 			rows = { { label = "File", value = "~/Documents/contracts/lease-2026.pdf" } } },
 		write_config = { id = "a-wc", category = "write_config", headline = "Change your shell settings", rememberable = false,
@@ -505,6 +505,7 @@ return function(H: any): { [string]: any }
 	mock.set_permission_mode = function(v: string)
 		H.permission_mode:set(if v == "full" then "full" else "guard")
 	end
+	mock.hold_pages = function() end
 	mock.toggle_sidebar = function()
 		H.sidebar:set(not H.sidebar:peek())
 	end

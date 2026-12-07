@@ -13,7 +13,7 @@ use zgx_script::{ScriptHost, Value};
 
 pub const MIN_WIDTH: f64 = 160.0;
 pub const MAX_WIDTH: f64 = 480.0;
-pub const DEFAULT_WIDTH: f64 = 210.0;
+pub const DEFAULT_WIDTH: f64 = 264.0;
 /// Where new bookmarks go; it shows as the top level (Chrome's imports put everything under it too).
 pub const TOP_FOLDER: &str = "Bookmarks Bar";
 
@@ -38,6 +38,8 @@ thread_local! {
     static PUBLISH_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static ICONS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// The profile whose bookmarks show: the current space's (`show_bookmarks_of`).
+    static PROFILE: RefCell<String> = RefCell::new(crate::profiles::DEFAULT.to_string());
 }
 
 // --- Width ---
@@ -103,11 +105,26 @@ pub fn badge(title: &str) -> Option<String> {
 
 // --- Bookmarks ---
 
-/// `kite.bookmarks`: every bookmark, by folder then position, with its favicon once Kite has it.
+/// The current space's profile is `profile`: its bookmarks show (tabs.rs, as the space or its profile changes).
+pub fn show_bookmarks_of(profile: &str) {
+    if PROFILE.with(|p| *p.borrow() != profile) {
+        PROFILE.with(|p| *p.borrow_mut() = profile.to_string());
+        // Not now: the caller holds the tabs, and publishing reads them (a favicon fetch needs a browser).
+        main_thread::run(publish_bookmarks);
+    }
+}
+
+fn profile() -> String {
+    PROFILE.with(|p| p.borrow().clone())
+}
+
+/// `kite.bookmarks`: the current space's profile's bookmarks, by folder then position, with its favicon once Kite
+/// has it.
 pub fn publish_bookmarks() {
+    let profile = profile();
     let list = store_glue::with(|s| s.list_bookmarks(None)).unwrap_or_default();
     let mut out = Vec::new();
-    for b in list {
+    for b in list.into_iter().filter(|b| b.profile == profile) {
         let host = crate::pages::site(&b.url);
         if b.url.starts_with("http") && !host.is_empty() {
             BOOKMARKED.with(|m| m.borrow_mut().insert(host.clone()));
@@ -387,9 +404,9 @@ pub fn invoke(name: &str, arg: &Value) {
             if !url.starts_with("http") {
                 return;
             }
-            let ids = store_glue::with(|st| st.bookmarks_of(&url)).unwrap_or_default();
+            let ids = store_glue::with(|st| st.bookmarks_of(&url, &profile())).unwrap_or_default();
             if ids.is_empty() {
-                store_glue::with(|st| st.add_bookmark(&url, &title, TOP_FOLDER));
+                store_glue::with(|st| st.add_bookmark(&url, &title, TOP_FOLDER, &profile()));
             } else {
                 for id in ids {
                     store_glue::with(|st| st.remove_bookmark(id));
@@ -405,8 +422,8 @@ pub fn invoke(name: &str, arg: &Value) {
             let title = if s("title").is_empty() { url.clone() } else { s("title") };
             let folder = a["folder"].as_str().unwrap_or(TOP_FOLDER).to_string();
             match a["index"].as_u64() {
-                Some(index) => store_glue::with_mut(|st| st.add_bookmark_at(&url, &title, &folder, index as usize)),
-                None => store_glue::with(|st| st.add_bookmark(&url, &title, &folder)),
+                Some(index) => store_glue::with_mut(|st| st.add_bookmark_at(&url, &title, &folder, &profile(), index as usize)),
+                None => store_glue::with(|st| st.add_bookmark(&url, &title, &folder, &profile())),
             };
             publish_bookmarks();
         }
@@ -431,7 +448,7 @@ pub fn invoke(name: &str, arg: &Value) {
                     Some((parent, _)) => format!("{parent}/{}", to.trim()),
                     None => to.trim().to_string(),
                 };
-                store_glue::with(|st| st.rename_bookmark_folder(&from, &to));
+                store_glue::with(|st| st.rename_bookmark_folder(&from, &to, &profile()));
                 publish_bookmarks();
             }
         }

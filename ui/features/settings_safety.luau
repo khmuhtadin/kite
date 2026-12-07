@@ -4,7 +4,6 @@
 -- remembers; what sites may use) and Settings › Bin (what agents deleted).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
-local Icons = require("../kit/icons")
 local Toast = require("../kit/toast")
 local H = require("../host")
 local Cat = require("./agent/categories")
@@ -30,18 +29,19 @@ local function approach(mode: string, title: string, note: string, tag: string?)
 		grow = 1,
 		basis = 0,
 		min_w = 0,
-		p = 14,
+		p = 20,
 		gap = 6,
 		direction = "column",
 		items = "start",
-		rounded = 12,
-		border = 1,
+		rounded = T.radius.card,
+		border = function() return if on:get() then 1.5 else 1 end,
 		role = "radio",
 		checked = on,
 		label = title,
 		focusable = true,
-		border_color = ui.tween(on, { from = C.card, to = if danger then C.danger_line else C.line, duration = M.fast }),
-		bg = ui.tween(on, { from = C.card, to = if danger then C.danger_surface else C.raised, duration = M.fast }),
+		border_color = function() return if on:get() then (if danger then C.danger_line else C.accent) else C.line end,
+		shadow = T.shadow.card,
+		bg = function() return if on:get() then (if danger then C.danger_surface else C.card) else C.card end,
 		on_click = function()
 			if H.permission_mode:peek() ~= mode then
 				H.act("set_permission_mode", mode)
@@ -51,23 +51,20 @@ local function approach(mode: string, title: string, note: string, tag: string?)
 			w_full = true,
 			gap = 8,
 			items = "center",
-			ui.text { title, weight = 500, text_size = T.type.body.size },
+			ui.text { title, weight = 600, text_size = T.type.body.size, color = function()
+				return if danger and on:get() then C.danger else C.text
+			end },
 			if tag then K.pill(tag, C.danger_text, C.danger_wash) else nil,
 			ui.div { grow = 1 },
 			ui.div {
-				w = 16,
-				h = 16,
-				rounded = 8,
+				w = 14,
+				h = 14,
 				border = 1,
 				items = "center",
 				justify = "center",
 				shrink = 0,
-				border_color = ui.tween(on, { from = C.line, to = if danger then C.danger else C.accent, duration = M.fast }),
-				bg = ui.tween(on, { from = C.clear, to = if danger then C.danger else C.accent, duration = M.fast }),
-				color = C.window,
-				ui.show(on, function()
-					return Icons.icon("check", 11)
-				end),
+				border_color = function() return if on:get() then (if danger then C.danger else C.accent) else C.line end,
+				bg = function() return if on:get() then (if danger then C.danger else C.accent) else C.clear end,
 			},
 		},
 		ui.text { note, w_full = true, wrap = true, color = C.text_muted, text_size = T.type.small.size + 0.5, line_height = 17 },
@@ -76,11 +73,10 @@ end
 
 local function checkRow(c: { category: string, check: string, warn: boolean }): any
 	local info = Cat.info(c.category)
-	local tint = Cat.tint(c.category)
 	local risky = c.warn or RISKY[c.category] == true
 	return ui.column {
 		K.row {
-			lead = K.iconTile(info.icon, if info.tint then tint.ink else nil, if info.tint then tint.wash else nil),
+			lead = K.iconTile(info.icon),
 			title = info.title,
 			note = info.note,
 			control = K.segmented {
@@ -119,16 +115,32 @@ function S.permissions(): any
 			title = "Approach",
 			ui.row {
 				w_full = true,
-				gap = 8,
+				gap = 12,
 				approach("guard", "Ask before actions", "Agents act on their own and wait for you on what is marked below."),
 				approach("full", "Full Access", "Nothing waits for your approval. Meant for testing.", "Unguarded"),
 			},
 			ui.show(full, function()
-				return K.callout(
+				return ui.column {
+					gap = 16,
+					K.callout(
 					"Full Access is on: every agent action runs without your approval, shell commands (rm included), "
 						.. "writes anywhere on this Mac, sending messages and payments. Turn it on only in a folder you can lose.",
 					"danger"
-				)
+					),
+					ui.column {
+						p = 20,
+						gap = 12,
+						rounded = T.radius.card,
+						bg = C.card,
+						border = 1,
+						border_color = C.line,
+						ui.text { "What it unlocks", text_size = T.type.label.size, weight = T.type.label.weight },
+						ui.text { "Running commands without asking, rm -rf and force push included.", color = C.text_muted, text_size = 13, wrap = true },
+						ui.text { "Writing anywhere on this Mac, outside the project and in shell and git settings.", color = C.text_muted, text_size = 13, wrap = true },
+						ui.text { "Sending messages, posts and emails, and making payments.", color = C.text_muted, text_size = 13, wrap = true },
+						ui.text { "Secrets like ~/.ssh still always ask.", color = C.text_muted, text_size = 13, wrap = true },
+					},
+				}
 			end),
 		},
 		K.section {
@@ -182,6 +194,7 @@ end
 local function binRow(item: { id: string, name: string, original: string, deleted_at: number }): any
 	local left = math.max(0, 30 - math.floor((os.time() - item.deleted_at) / 86400))
 	return K.row {
+		py = 12,
 		lead = K.iconTile(if string.find(item.name, "%.") then "file" else "folder"),
 		title = item.name,
 		note = item.original .. "  ·  deleted " .. age(item.deleted_at) .. "  ·  " .. left .. " days left",

@@ -19,11 +19,20 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     panel:context panel:mention panel:selection activity activity:empty panel:timeline settings:passwords page:autofill
     page:savelogin settings:awareness settings:awareness-off settings:computer approval:computer panel:computer activity:computer newtab newtab:agent palette palette:query
     fullscreen fullscreen:subagents panel:subagents-live
-    sidebar:resize sidebar:bookmarks pop:extensions pop:profiles sidebar:w160 sidebar:w180 sidebar:w200 sidebar:w210 sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 sidebar:collapsing pop:more pop:spaces
+    sidebar:resize sidebar:bookmarks pop:extensions sidebar:w160 sidebar:w180 sidebar:w200 sidebar:w210 sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 sidebar:collapsing pop:more pop:spaces
     dnd:group dnd:pinned dnd:split dnd:split-left dnd:split3 page:splitnew sidebar:split2 sidebar:split3 sidebar:splitpinned sidebar:pinclosed
-    panel:working-run panel:question panel:control page:control-bar fullscreen:working pop:project-menu sidebar:working-pill)
+    panel:working-run panel:question panel:control page:control-bar fullscreen:working pop:project-menu sidebar:working-pill
+    kit:menu kit:popover kit:dialog kit:toast kit:tooltip pop:extensions-manage
+    settings:profiles settings:shortcuts settings:appearance settings:spaces settings:tabs settings:performance
+    settings:extensions settings:privacy settings:private settings:bin settings:developer settings:about settings:search
+    settings:assistant settings:models settings:capabilities settings:checks settings:memory-file settings:memory-configure
+    settings:memory-history
+    import:welcome import:browsers import:profiles import:review import:progress import:done import:safari-fda
+    wizard:browsers wizard:profiles wizard:review wizard:progress wizard:done wizard:safari-fda
+    shell:light sidebar:light kit:light newtab:light palette:light panel:light approval:shell:light settings:general:light
+    settings:permissions:light fullscreen:light import:browsers:light)
 fi
-ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >/tmp/kite-gallery.log 2>&1 &
+ZGX_OFFSCREEN=1 "$BIN/zgx-run" --inspect "$UI/gallery.luau" "${ENTRIES[0]}" >"$OUT/gallery.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null' EXIT
 for _ in $(seq 1 50); do "$BIN/zgx" inspect --app $PID windows >/dev/null 2>&1 && break; sleep 0.2; done

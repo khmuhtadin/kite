@@ -29,6 +29,7 @@ pub const ACTIONS: &[&str] = &[
     "move_split",
     "split_beside",
     "split_preview",
+    "hold_pages",
     "split_new_tab",
     "set_divider",
     "open_peek",
@@ -181,6 +182,7 @@ pub fn invoke(name: &str, a: &Json) {
             }
             // A tab dropped on the page: beside it, on the side it was dropped.
             "split_preview" => t.split_preview(a.as_bool().unwrap_or(false)),
+            "hold_pages" => t.hold_pages(a["w"].as_f64().unwrap_or(0.0), a["h"].as_f64().unwrap_or(0.0)),
             "split_beside" => {
                 // The pages follow the container again before the split lays them out.
                 t.end_split_preview();

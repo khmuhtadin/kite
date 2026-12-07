@@ -6,17 +6,17 @@ local T = require("./tokens")
 local C, M = T.color, T.motion
 local Tip = {}
 
--- The card: the label, and the keys after it in a muted face.
+-- The card: the label in semibold, and the keys after it in a muted face.
 function Tip.card(label: string, keys: string?): any
 	local ref = ui.ref()
 	return ui.row {
 		ref = ref,
-		h = T.size.tooltip,
-		px = 9,
+		px = 10,
+		h = 28,
 		gap = 8,
 		items = "center",
 		rounded = T.radius.sm,
-		bg = C.elevated,
+		bg = C.selected,
 		border = 1,
 		border_color = C.line,
 		shadow = T.shadow.raised,
@@ -27,8 +27,8 @@ function Tip.card(label: string, keys: string?): any
 				anime.animate(ref, { opacity = { 0, 1 }, y = { 3, 0 }, duration = M.overlay_enter, ease = M.ease.out })
 			end
 		end,
-		ui.text { label },
-		if keys then ui.text { keys, color = C.accent_text } else nil,
+		ui.text { label, weight = 600 },
+		if keys then ui.text { keys, color = C.text_muted } else nil,
 	}
 end
 

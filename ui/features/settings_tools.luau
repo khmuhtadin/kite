@@ -9,7 +9,7 @@ local Toast = require("../kit/toast")
 local H = require("../host")
 local K = require("./settings_kit")
 
-local C, M = T.color, T.motion
+local C = T.color
 local P = {}
 
 P.MCP_LINE = "claude mcp add kite -- kite mcp"
@@ -40,11 +40,11 @@ local function serverRow(s: { name: string, command: string, url: string, env_ke
 		})
 	end
 	return ui.row {
-		px = 16,
-		py = 13,
+		px = 20,
+		py = 20,
 		gap = 12,
 		items = "center",
-		K.iconTile(if http then "globe" else "terminal", C.accent_text, C.accent_wash),
+		K.iconTile(if http then "globe" else "terminal"),
 		ui.column {
 			grow = 1,
 			min_w = 0,
@@ -53,12 +53,12 @@ local function serverRow(s: { name: string, command: string, url: string, env_ke
 				gap = 8,
 				items = "center",
 				ui.text { s.name, weight = 500, text_size = T.type.label.size + 0.5 },
-				K.pill(if http then "http" else "stdio", C.text_muted, C.raised),
 			},
 			ui.text { if http then s.url else s.command, color = C.text_muted, text_size = T.type.small.size, truncate = true, font = T.font.mono },
 			if #keys > 0 then ui.row { gap = 4, table.unpack(keys) } else nil,
 		},
-		B.icon { icon = "trash", tooltip = "Remove", size = 15, on_click = function()
+		K.pill(if http then "http" else "stdio", C.text_muted, C.raised),
+		B.button { "Remove", tone = "danger", size = "sm", on_click = function()
 			H.act("remove_mcp_server", s.name)
 			Toast.show("Removed " .. s.name)
 		end },
@@ -68,18 +68,18 @@ end
 -- The line to add Kite to any MCP client by hand, with Copy.
 local function manualLine(): any
 	return ui.column {
-		px = 16,
-		py = 14,
+		px = 20,
+		py = 16,
 		gap = 8,
 		ui.text { "Or by hand, for any MCP client", text_size = T.type.small.size, color = C.text_secondary, weight = 500 },
 		ui.row {
-			h = 40,
+			h = 46,
 			pl = 14,
 			pr = 5,
 			gap = 10,
 			items = "center",
 			rounded = T.radius.md,
-			bg = C.inset,
+			bg = C.elevated,
 			border = 1,
 			border_color = C.line_subtle,
 			ui.text { "$", color = C.accent_text, font = T.font.mono, text_size = T.type.mono.size },
@@ -118,7 +118,7 @@ end
 local function serverForm(): any
 	return K.card({
 		ui.column {
-			px = 16,
+			px = 20,
 			py = 16,
 			gap = 14,
 			ui.row {
@@ -154,7 +154,7 @@ local function serverForm(): any
 			},
 		},
 		ui.row {
-			px = 16,
+			px = 20,
 			py = 12,
 			gap = 8,
 			justify = "end",
@@ -206,7 +206,7 @@ function P.mcp(): any
 					control = ui.switch(function()
 						return if H.mcp:get().running then "on" else "off"
 					end, {
-						on = K.pill("Listening", C.done, C.orb_done),
+						on = K.pill("Listening", C.done, C.done_wash),
 						off = K.pill("Not running", C.text_muted, C.raised),
 					}),
 				},

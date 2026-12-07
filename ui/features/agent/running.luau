@@ -1,6 +1,6 @@
 --!strict
--- Chats that run right now (`kite.running`), under the header: one line with their orbs, how many run and how many
--- need you (`kite.pending_count`, approvals waiting in any chat); open, each one's orb, title and agent. Clicking one
+-- Chats that run right now (`kite.running`), under the header: one line with their status marks, how many run and how many
+-- need you (`kite.pending_count`, approvals waiting in any chat); open, each one's status square, title and agent. Clicking one
 -- switches to it; nothing stops.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -26,8 +26,8 @@ local function row(r: any): any
 		w_full = true,
 		min_w = 0,
 		h = 32,
-		px = 8,
-		gap = 9,
+		px = 10,
+		gap = 10,
 		rounded = T.radius.md,
 		bg = function()
 			local chat = H.chat:get()
@@ -39,15 +39,15 @@ local function row(r: any): any
 		on_click = function()
 			H.act("open_chat", r.chat)
 		end,
-		Orb { status = status(r), size = 14 },
-		ui.row { grow = 1, min_w = 0, ui.text { r.title, truncate = true, text_size = T.type.small.size + 0.5, weight = 500 } },
+		ui.div { w = 8, h = 8, shrink = 0, bg = if status(r) == "waiting" then C.waiting else C.working },
+		ui.row { grow = 1, min_w = 0, ui.text { r.title, truncate = true, text_size = 13, weight = T.type.label.weight } },
 		if r.pending_approval or r.question
-			then ui.text { "Needs you", shrink = 0, text_size = 11, weight = 600, color = C.warning }
+			then ui.text { "Needs you", shrink = 0, text_size = 12, weight = T.type.label.weight, color = C.accent_text }
 			else ui.text {
 				(if a then Names.name(a) else r.agent) .. (if r.origin then "  ·  via " .. r.origin else ""),
 				shrink = 0,
-				text_size = 11.5,
-				color = C.text_faint,
+				text_size = 12,
+				color = C.text_muted,
 			},
 	}
 end
@@ -74,17 +74,17 @@ function Running.view(): any
 	end, function()
 		return ui.column {
 			shrink = 0,
-			mx = 10,
-			mb = 6,
-			p = 3,
+			mx = 8,
+			mb = 8,
+			p = 4,
 			rounded = T.radius.lg,
-			bg = C.card,
+			bg = C.elevated,
 			border = 1,
-			border_color = C.line_subtle,
+			border_color = C.line,
 			B.pressable {
 				press_scale = 1,
-				h = 30,
-				px = 8,
+				h = 32,
+				px = 10,
 				gap = 8,
 				rounded = T.radius.md,
 				hover = { bg = C.raised },
@@ -94,25 +94,23 @@ function Running.view(): any
 				on_click = function()
 					expanded:set(not expanded:peek())
 				end,
-				ui.row {
+				ui.each(H.running, function(r: any)
+					return Orb { status = status(r), size = 12 }
+				end, {
+					key = function(r: any)
+						return tostring(r.chat) .. status(r)
+					end,
+					direction = "row",
+					gap = 4,
 					shrink = 0,
-					pl = 5,
-					ui.each(H.running, function(r: any)
-						return ui.div { ml = -5, rounded = T.radius.pill, border = 2, border_color = C.card, Orb { status = status(r), size = 12 } }
-					end, {
-						key = function(r: any)
-							return tostring(r.chat) .. status(r)
-						end,
-						direction = "row",
-					}),
-				},
+				}),
 				ui.text {
 					function()
 						return #H.running:get() .. " running"
 					end,
-					text_size = T.type.small.size,
-					weight = 600,
-					color = C.text_secondary,
+					text_size = 13,
+					weight = T.type.label.weight,
+					color = C.text,
 				},
 				ui.show(function()
 					return H.pending_count:get() > 0
@@ -122,9 +120,9 @@ function Running.view(): any
 							local n = H.pending_count:get()
 							return "·  " .. n .. (if n == 1 then " needs you" else " need you")
 						end,
-						text_size = T.type.small.size,
-						weight = 600,
-						color = C.warning,
+						text_size = 13,
+						weight = T.type.label.weight,
+						color = C.accent_text,
 					}
 				end),
 				ui.div { grow = 1 },
@@ -160,8 +158,8 @@ function Running.badge(): any
 			h = 15,
 			px = 4,
 			rounded = T.radius.pill,
-			bg = C.warning,
-			color = C.on_ink,
+			bg = C.accent,
+			color = C.on_accent,
 			text_size = 10,
 			weight = 700,
 			align = "center",

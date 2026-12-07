@@ -34,6 +34,7 @@ function P.page(): any
 			end },
 			K.card({
 				K.row {
+					py = 12,
 					lead = K.iconTile("lock"),
 					title = "Nothing is saved",
 					note = "No history, cache or cookies are written to disk, and agents never see these tabs.",
@@ -43,11 +44,13 @@ function P.page(): any
 					end),
 				},
 				K.row {
+					py = 12,
 					lead = K.iconTile("fingerprint"),
 					title = "Lock when away",
 					note = "After a minute with Kite in the background, private pages hide until Touch ID or your Mac password unlocks them.",
 				},
 				K.toggleRow {
+					py = 12,
 					lead = K.iconTile("trash"),
 					title = "Erase when the last private tab closes",
 					note = "Sign-ins and cache from private tabs are gone once none is open. Off, they last until Kite quits.",

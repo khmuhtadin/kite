@@ -25,11 +25,9 @@ local steps = ui.computed(function(): { any }
 	return list
 end)
 
--- "mcp__kite__click" → "click".
-
 -- A step's picture at `w` x `h`; the mock has none to show: a stand-in.
 local function shot(s: any, w: number, h: number, radius: number): any
-	local props: { [any]: any } = { w = w, h = h, shrink = 0, rounded = radius, overflow = "hidden", bg = C.page, border = 1, border_color = C.line_subtle }
+	local props: { [any]: any } = { w = w, h = h, shrink = 0, rounded = radius, overflow = "hidden", bg = C.selected }
 	if H.live then
 		table.insert(props, ui.image { src = s.shot, w_full = true, h_full = true, fit = "cover" })
 		return ui.div(props)
@@ -41,7 +39,7 @@ local function large(s: any): any
 	local ref = ui.ref()
 	return ui.div {
 		ref = ref,
-		p = 5,
+		p = 6,
 		rounded = T.radius.lg,
 		bg = C.elevated,
 		border = 1,
@@ -59,21 +57,20 @@ end
 local function row(s: any): any
 	local verb, rest = Sub.parts(s.tool .. " " .. s.summary)
 	return ui.row {
-		h = 34,
+		h = 38,
 		px = 8,
-		gap = 9,
+		gap = 8,
 		items = "center",
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
-		ui.text { os.date("%H:%M:%S", s.at) :: string, shrink = 0, color = C.text_faint, font = T.font.mono, text_size = 11.5 },
-		ui.text { verb, shrink = 0, weight = 500, text_size = T.type.small.size, color = C.text_secondary },
+		ui.text { os.date("%H:%M:%S", s.at) :: string, shrink = 0, tabular = true, color = C.text_muted, text_size = 12 },
+		ui.text { verb, shrink = 0, weight = T.type.label.weight, text_size = 13, color = C.text },
 		ui.text {
 			rest,
 			grow = 1,
 			truncate = true,
 			color = C.text_muted,
-			font = T.font.mono,
-			text_size = 11.5,
+			text_size = 12,
 		},
 		if s.shot
 			then ui.div {
@@ -101,16 +98,17 @@ function Timeline.view(): any
 	end, function()
 		return ui.column {
 			shrink = 0,
-			mx = 10,
-			mb = 6,
-			p = 3,
+			mx = 8,
+			mb = 8,
+			p = 6,
 			rounded = T.radius.lg,
-			bg = C.card,
+			bg = C.elevated,
 			border = 1,
-			border_color = C.line_subtle,
+			border_color = C.line,
+			shadow = T.shadow.raised,
 			B.pressable {
 				press_scale = 1,
-				h = 30,
+				h = 34,
 				px = 8,
 				gap = 8,
 				rounded = T.radius.md,
@@ -121,22 +119,22 @@ function Timeline.view(): any
 				on_click = function()
 					expanded:set(not expanded:peek())
 				end,
-				ui.div { color = C.text_muted, Icons.icon("clock", 14) },
-				ui.text { "Timeline", text_size = T.type.small.size, weight = 600, color = C.text_secondary },
+				ui.div { color = C.text_muted, Icons.icon("clock", 12) },
+				ui.text { "Timeline", text_size = T.type.label.size, weight = T.type.label.weight, color = C.text },
 				ui.text {
 					function()
 						local n = #H.timeline:get()
 						return n .. (if n == 1 then " step" else " steps")
 					end,
-					text_size = T.type.small.size,
-					color = C.text_faint,
+					text_size = 13,
+					color = C.text_muted,
 				},
 				ui.div { grow = 1 },
-				ui.div { ref = chevron, color = C.text_faint, Icons.icon("chevron_right", 13) },
+				ui.div { ref = chevron, color = C.text_muted, Icons.icon("chevron_right", 12) },
 			},
 			ui.show(expanded, function()
 				return ui.scroll {
-					max_h = 232,
+					max_h = 236,
 					ui.each(steps, row, {
 						key = function(s: any)
 							return tostring(s.id) .. tostring(s.shot ~= nil)

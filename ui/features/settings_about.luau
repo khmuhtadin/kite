@@ -22,23 +22,23 @@ end
 function P.page(): any
 	return ui.column {
 		w_full = true,
-		gap = 32,
+		gap = 16,
 		ui.row {
 			gap = 14,
 			items = "center",
 			ui.div {
-				w = 44,
-				h = 44,
-				rounded = 12,
+				w = 56,
+				h = 56,
+				rounded = T.radius.card,
 				items = "center",
 				justify = "center",
-				bg = C.accent_wash,
-				color = C.accent_text,
+				bg = C.accent,
+				color = C.on_accent,
 				Icons.icon("kite", 26),
 			},
 			ui.column {
 				gap = 3,
-				ui.text { "About Kite", font = T.font.display, text_size = 23, weight = T.type.heading.weight, line_height = 29 },
+				ui.text { "About Kite", font = T.font.display, text_size = T.type.display.size, weight = T.type.display.weight, line_height = 40, letter_spacing = -0.02 * T.type.display.size },
 				ui.text {
 					function()
 						return "Version " .. H.version:get()

@@ -49,12 +49,12 @@ end)
 
 local function icon(e: Extension): any
 	if e.icon then
-		return ui.div { w = 28, h = 28, rounded = T.radius.md, items = "center", justify = "center", bg = C.raised,
+		return ui.div { w = 32, h = 32, rounded = T.radius.md, items = "center", justify = "center", bg = C.raised,
 			ui.image { src = e.icon, w = 18, h = 18 } }
 	end
 	return ui.div {
-		w = 28,
-		h = 28,
+		w = 32,
+		h = 32,
 		rounded = T.radius.md,
 		items = "center",
 		justify = "center",
@@ -87,6 +87,7 @@ local function row(e: Extension): any
 		end,
 	})
 	return K.row {
+		py = 10,
 		lead = icon(e),
 		title = e.name,
 		note = function()
@@ -147,13 +148,17 @@ local function importRow(): any
 		end
 		return list
 	end)
-	return ui.column {
-			px = 16,
+	return ui.row {
+			px = 20,
 			py = 12,
-			gap = 10,
+			gap = 12,
+			items = "center",
 			ui.column {
+				grow = 1,
+				basis = 0,
+				min_w = 0,
 				gap = 2,
-				ui.text { "Import from a browser", text_size = T.type.body.size },
+				ui.text { "Import from a browser", text_size = T.type.body.size, weight = 600 },
 				ui.text {
 					"Copies its extensions into the active tab's profile. They load when Kite restarts.",
 					color = C.text_muted,

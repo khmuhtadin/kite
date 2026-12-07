@@ -6,7 +6,6 @@ local T = require("./kit/tokens")
 local B = require("./kit/button")
 local Icons = require("./kit/icons")
 local Orb = require("./kit/orb")
-local S = require("./kit/shaders")
 local Menu = require("./kit/menu")
 local Popover = require("./kit/popover")
 local Dialog = require("./kit/dialog")
@@ -14,6 +13,8 @@ local Toast = require("./kit/toast")
 local Toggle = require("./kit/toggle")
 local Field = require("./kit/field")
 local Tip = require("./kit/tooltip")
+local Segmented = require("./kit/segmented")
+local LightGrid = require("./kit/lightgrid")
 local H = require("./host")
 local Shell = require("./shell")
 local Panel = require("./features/agent")
@@ -111,7 +112,7 @@ local Header = require("./features/agent/header")
 local Loadouts = require("./features/agent/loadouts")
 local ModelsPage = require("./features/settings_models")
 -- The sidebar: dragged wider, its bookmarks with a folder open, the page popup, the profile switcher.
-for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions", "pop:profiles" } do
+for _, e in { "sidebar:resize", "sidebar:bookmarks", "pop:extensions" } do
 	table.insert(ENTRIES, e)
 end
 -- The sidebar at its narrowest, compact, default and wider widths: the strip and the foot fit at each; and dragged
@@ -157,18 +158,35 @@ local ProjectMenu = require("./features/agent/projectmenu")
 for _, e in { "shell:zoom80", "shell:zoom100", "shell:zoom125", "shell:zoom150" } do
 	table.insert(ENTRIES, e)
 end
+-- The kit's overlays open (menu with a checked row, a shortcut, a separator, a submenu and a danger row; popover;
+-- dialog; the three toasts; a tooltip), the import wizard full-window over the Light grid (no sidebar), the strip's
+-- ⋯ at a narrow sidebar, and the extensions' Manage view.
+for _, e in { "kit:menu", "kit:popover", "kit:dialog", "kit:toast", "kit:tooltip", "wizard:browsers", "wizard:profiles",
+	"wizard:review", "wizard:progress", "wizard:done", "wizard:safari-fda", "pop:extensions-manage" } do
+	table.insert(ENTRIES, e)
+end
 local Pages = require("./features/pages")
 local Tabtools = require("./features/tabtools")
 local Extensions = require("./features/extensions")
 local Bookmarks = require("./features/bookmarks")
 local POPS = { shield = Pages.shieldOpen, boost = Pages.boostOpen, downloads = Pages.downloadsOpen, archive = Tabtools.archiveOpen,
-	space = Tabtools.editOpen, extensions = Extensions.open, profiles = Sidebar.profileOpen,
-	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen, ["project-menu"] = ProjectMenu.open }
+	space = Tabtools.editOpen, extensions = Extensions.open,
+	more = Sidebar.moreOpen, spaces = Tabtools.pickerOpen, ["project-menu"] = ProjectMenu.open,
+	["extensions-manage"] = Extensions.open }
 local entry = ui.state("gallery_entry", ui.args[1] or "shell")
+
+-- The main screens in the light theme: any entry with ":light" on the end is that entry, light.
+for _, e in { "kit", "newtab", "palette", "panel", "approval:shell", "settings:general", "settings:permissions", "fullscreen",
+	"import:browsers" } do
+	table.insert(ENTRIES, e .. ":light")
+end
+local function base(e: string): string
+	return string.match(e, "^(.+):light$") or e
+end
 
 -- Each entry's mock scenario.
 ui.effect(function()
-	local e = entry:get()
+	local e = base(entry:get())
 	if string.sub(e, 1, 9) == "approval:" then
 		H.mock.scenario(e)
 	elseif string.sub(e, 1, 6) == "panel:" then
@@ -183,8 +201,21 @@ ui.effect(function()
 	H.mock.activity(if e == "activity" or e == "activity:computer" then "live" elseif e == "activity:empty" then "empty" else "closed")
 	H.mock.computer(if e == "settings:computer" then "settings" elseif e == "panel:computer" or e == "activity:computer" then "active" else "off")
 	-- Risky checks turned off: their warnings.
-	H.mock.set_check({ category = "pay", check = if e == "settings:risky" then "never" else "always" })
-	H.mock.set_check({ category = "shell_destructive", check = if e == "settings:risky" then "never" else "always" })
+	for _, category in { "pay", "shell_destructive", "write_config" } do
+		H.mock.set_check({ category = category, check = if e == "settings:risky" then "never" else "always" })
+	end
+	H.mock.set_check({ category = "send", check = "always" })
+	for _, category in { "read_outside", "write_outside", "signin", "script", "upload" } do
+		H.mock.set_check({ category = category, check = if e == "settings:checks" then "first_time" else "always" })
+	end
+	H.ai_enabled:set(e ~= "settings:awareness-off")
+	if e == "settings:general" then
+		H.browser:patch({ confirm_quit = true })
+	end
+	if e == "settings:permissions" or e == "settings:checks" or e == "settings:risky" or e == "settings:full" then
+		H.show_click_target:set(true)
+		H.remembered:set({})
+	end
 	Composer.draft:set(if e == "panel:working" then "and keep it under 200 words"
 		elseif e == "panel:context" then "Compare this with my notes"
 		elseif e == "panel:mention" then "Compare this with @no"
@@ -198,17 +229,22 @@ ui.effect(function()
 		else {})
 	local pageName = string.match(e, "^settings:(.+)$")
 	local memoryTab = pageName and string.match(pageName, "^memory%-(.+)$")
-	if pageName and string.sub(pageName, 1, 9) == "awareness" then
-		H.mock.set_awareness(pageName == "awareness")
+	if pageName == "awareness-off" then
+		pageName = "assistant"
+	elseif pageName == "awareness" then
+		H.mock.set_awareness(true)
 		pageName, memoryTab = "memory", "awareness"
 	end
 	if pageName and string.sub(pageName, 1, 6) == "memory" then
 		pageName = "memory"
 		MemoryPage.show(memoryTab)
+		if memoryTab == "configure" then
+			ui.after(400, function() MemoryPage.confirmForget:set(true) end)
+		end
 	end
 	-- The import wizard (Settings › Import): each step over the mock's Dia, Aside, Ask and Safari.
-	local imp = string.match(e, "^import:(.+)$")
-	if imp == "welcome" then
+	local imp = string.match(e, "^import:(.+)$") or string.match(e, "^wizard:(.+)$")
+	if imp == "welcome" or string.sub(e, 1, 7) == "wizard:" then
 		pageName = nil
 	elseif imp then
 		pageName = "import"
@@ -221,7 +257,7 @@ ui.effect(function()
 		pageName = "privacy"
 	end
 	Settings.page:set(if pageName == nil then "general" elseif pageName == "full" then "permissions" elseif pageName == "risky" then "permissions" else pageName)
-	H.permission_mode:set(if e == "settings:full" or e == "settings:risky" or e == "shell:full" then "full" else "guard")
+	H.permission_mode:set(if e == "settings:full" or e == "shell:full" then "full" else "guard")
 	H.sidebar:set(e ~= "shell:hidden" and e ~= "shell:peek")
 	Sidebar.peek:set(e == "shell:peek")
 	-- Browser scenarios and appearance.
@@ -233,7 +269,10 @@ ui.effect(function()
 		page = "reorder"
 	end
 	H.mock.browser(page or (if string.sub(e, 1, 6) == "newtab" then "newtab" else "plain"))
-	if e == "pop:more" or e == "pop:spaces" then
+	-- The strip's ⋯ shows under about 190 wide.
+	if e == "pop:more" then
+		width = 180
+	elseif e == "pop:spaces" then
 		width = 240
 	end
 	if width then
@@ -252,10 +291,10 @@ ui.effect(function()
 	end
 	local zoom = tonumber(string.match(e, "^shell:zoom(%d+)$"))
 	H.mock.set_ui_zoom(if zoom then zoom / 100 else 1)
-	local light = e == "shell:light" or e == "sidebar:light"
+	local light = base(entry:peek()) ~= entry:peek()
 	local comfortable = e == "shell:comfortable"
 	H.appearance:set({ theme = if light then "light" else "dark", density = if comfortable then "comfortable" else "compact",
-		text_size = if comfortable then 15 else 13, dither = true, grain = true })
+		text_size = if comfortable then 15 else 13 })
 	for _, open in POPS do
 		open:set(false)
 	end
@@ -343,12 +382,13 @@ ui.effect(function()
 			end
 		end)
 	end
-	H.mock.set_space_profile(if e == "pop:profiles" then "work" else "default")
+	H.mock.set_space_profile("default")
 	if e == "page:autofill" then
 		ui.after(500, function()
 			Passwords.sheetOpen:set(true)
 		end)
 	end
+	Extensions.view:set(if e == "pop:extensions-manage" then "manage" else "main")
 	local pop = string.match(e, "^pop:(.+)$")
 	if pop then
 		H.panel:set(false)
@@ -386,8 +426,31 @@ local function frame(child: any, w: number?): any
 	}
 end
 
+-- An eyebrow: caps, tracked 8%, muted.
 local function label(text: string): any
-	return ui.text { text, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight }
+	return ui.text {
+		text,
+		color = C.text_muted,
+		text_size = T.type.caps.size,
+		weight = T.type.caps.weight,
+		letter_spacing = T.type.caps.size * 0.08,
+	}
+end
+
+-- Each button tone at md and sm, enabled and disabled.
+local function buttonRow(tone: string, text: string): any
+	local off = function()
+		return true
+	end
+	return ui.row {
+		gap = 12,
+		items = "center",
+		ui.text { tone, w = 80, color = C.text_muted, text_size = 13 },
+		B.button { text, tone = tone },
+		B.button { text, tone = tone, disabled = off },
+		B.button { text, tone = tone, size = "sm" },
+		B.button { text, tone = tone, size = "sm", disabled = off },
+	}
 end
 
 local function kitPage(): any
@@ -395,6 +458,8 @@ local function kitPage(): any
 	local popOpen = ui.use_state(false)
 	local dialogOpen = ui.use_state(false)
 	local on = ui.use_state(true)
+	local off = ui.use_state(false)
+	local keep = ui.use_state("forever")
 	local name = ui.use_state("")
 	local orbs = {}
 	for _, s in { "idle", "working", "waiting", "question", "done", "error" } do
@@ -409,35 +474,17 @@ local function kitPage(): any
 		ui.column {
 			p = 32,
 			gap = 28,
-			ui.column { gap = 12, label("ORB"), ui.row { gap = 28, table.unpack(orbs) }, ui.row { gap = 14, table.unpack(smallOrbs) } },
+			ui.column { gap = 12, label("WORKING MARK"), ui.row { gap = 28, table.unpack(orbs) }, ui.row { gap = 14, table.unpack(smallOrbs) } },
 			ui.column {
 				gap = 12,
-				label("DITHER FILLS (15 FPS): LOADING, KITE TAIL, ACTIVE GLOW, SKELETON, WORKING"),
-				ui.row {
-					gap = 14,
-					ui.div(S.fill({ w = 220, h = 56, rounded = T.radius.lg, bg = C.page }, S.recipe.loading, C.accent, 0.8)),
-					ui.div(S.fill({ w = 220, h = 6, rounded = 2 }, S.recipe.tail, C.accent)),
-					ui.div(S.fill({ w = 220, h = 36, rounded = T.radius.md, bg = C.selected }, S.recipe.glow, C.accent, 0.34)),
-					ui.column {
-						gap = 8,
-						w = 220,
-						ui.div(S.fill({ h = 12, w_full = true, rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
-						ui.div(S.fill({ h = 12, w = "70%", rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
-						ui.div(S.fill({ h = 12, w = "85%", rounded = T.radius.xs, bg = C.page }, S.recipe.skeleton, C.text, 0.5)),
-					},
-					ui.div(S.fill({ w = 56, h = 56, rounded = 28, bg = C.orb_ground }, S.recipe.working, C.text)),
-				},
-			},
-			ui.column {
-				gap = 12,
-				label("BUTTONS"),
+				label("BUTTONS  /  DEFAULT, DISABLED  /  MD AND SM"),
+				buttonRow("primary", "Allow once"),
+				buttonRow("secondary", "Secondary"),
+				buttonRow("ghost", "Ghost"),
+				buttonRow("danger", "Deny"),
 				ui.row {
 					gap = 8,
 					items = "center",
-					B.button { "Allow once", tone = "primary" },
-					B.button { "Secondary" },
-					B.button { "Ghost", tone = "ghost" },
-					B.button { "Deny", tone = "danger" },
 					B.button { "Small", size = "sm", icon = "copy" },
 					B.icon { icon = "gear", tooltip = "Settings", keys = "⌘,", on_click = function() end },
 					B.icon { icon = "history", tooltip = "Chats", on_click = function() end },
@@ -445,19 +492,27 @@ local function kitPage(): any
 			},
 			ui.column {
 				gap = 12,
-				label("CONTROLS"),
+				label("TOGGLE, SEGMENTED CONTROL, TEXT FIELD"),
 				ui.row {
-					gap = 16,
+					gap = 28,
 					items = "end",
-					Field { label = "Name", value = name, placeholder = "OpenRouter" },
-					Toggle { label = "Demo", on = on, on_change = function(v: boolean)
+					Toggle { label = "Demo on", on = on, on_change = function(v: boolean)
 						on:set(v)
 					end },
+					Toggle { label = "Demo off", on = off, on_change = function(v: boolean)
+						off:set(v)
+					end },
+					Segmented { value = function()
+						return keep:get()
+					end, options = { { "30", "30 days" }, { "90", "90 days" }, { "forever", "Forever" } }, on_pick = function(v: any)
+						keep:set(v)
+					end },
+					ui.column { w = 170, Field { label = "Name", value = name, placeholder = "OpenRouter" } },
 				},
 			},
 			ui.column {
 				gap = 12,
-				label("OVERLAYS"),
+				label("OVERLAYS (OPEN ONE: KIT:MENU, KIT:POPOVER, KIT:DIALOG, KIT:TOAST, KIT:TOOLTIP)"),
 				ui.row {
 					gap = 8,
 					Menu.menu {
@@ -495,9 +550,10 @@ local function kitPage(): any
 					title = "Delete this chat?",
 					w = 400,
 					ui.column {
-						p = 22,
+						px = 24,
+						pb = 24,
 						gap = 20,
-						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 20 },
+						ui.text { "The transcript is removed. Files the agent wrote stay where they are.", wrap = true, color = C.text_secondary, line_height = 21 },
 						ui.row { justify = "end", gap = 8, B.button { "Cancel", on_click = function()
 							dialogOpen:set(false)
 						end }, B.button { "Delete", tone = "danger", on_click = function()
@@ -517,7 +573,102 @@ local function kitPage(): any
 	}
 end
 
+-- One kit overlay, open (kit-components-2): the menu, the popover, the dialog, the toasts, a tooltip.
+local function kitOpen(which: string): any
+	local open = ui.use_state(false)
+	local sub = ui.use_state(false)
+	if which == "menu" or which == "popover" or which == "dialog" then
+		ui.after(400, function()
+			open:set(true)
+			if which == "menu" then
+				ui.after(300, function()
+					sub:set(true)
+				end)
+			end
+		end)
+	end
+	local noop = function() end
+	local body: any
+	if which == "menu" then
+		body = Menu.menu {
+			open = open,
+			label = "Tab",
+			w = 260,
+			anchor = B.button { "Menu", on_click = function()
+				open:set(not open:peek())
+			end },
+			Menu.item { label = "New Tab", shortcut = "⌘T", on_click = noop },
+			Menu.item { label = "Duplicate tab", on_click = noop },
+			Menu.separator(),
+			Menu.item { label = "Pin tab", checked = true, on_click = noop },
+			Menu.submenu {
+				label = "Move to space",
+				open = sub,
+				Menu.item { label = "Personal", checked = true, on_click = noop },
+				Menu.item { label = "Work", checked = false, on_click = noop },
+			},
+			Menu.item { label = "Close tab", danger = true, on_click = noop },
+		}
+	elseif which == "popover" then
+		body = Popover {
+			open = open,
+			label = "Camera",
+			w = 280,
+			p = 16,
+			gap = 10,
+			anchor = B.button { "Popover", on_click = function()
+				open:set(not open:peek())
+			end },
+			ui.text { "Allow this site to use your camera?", text_size = 15, weight = 600, wrap = true },
+			ui.text { "meet.example.com asks for the camera. You can change this later in Privacy.", color = C.text_secondary, text_size = 13, line_height = 19, wrap = true },
+			ui.row { w_full = true, justify = "end", gap = 8, B.button { "Block", size = "sm", on_click = noop }, B.button { "Allow", tone = "primary", size = "sm", on_click = noop } },
+		}
+	elseif which == "dialog" then
+		body = Dialog {
+			open = open,
+			title = "Empty the Bin?",
+			w = 400,
+			ui.column {
+				px = 24,
+				pb = 24,
+				gap = 16,
+				ui.text { "12 closed tabs will be deleted for good. This can't be undone.", wrap = true, color = C.text_secondary, line_height = 21 },
+				ui.row { justify = "end", gap = 8, B.button { "Cancel", on_click = function()
+					open:set(false)
+				end }, B.button { "Empty Bin", tone = "danger", on_click = function()
+					open:set(false)
+				end } },
+			},
+		}
+	elseif which == "toast" then
+		body = ui.column {
+			w = 380,
+			gap = 14,
+			Toast.card({ id = 1, text = "Link copied", kind = "info" }),
+			Toast.card({ id = 2, text = "Import finished: 1,284 bookmarks added", kind = "success" }),
+			Toast.card({ id = 3, text = "Could not reach the provider", kind = "error" }),
+		}
+	else
+		body = Tip.card("Reload page", "⌘R")
+	end
+	return ui.column { grow = 1, p = 40, gap = 16, label(string.upper(which)), ui.row { body } }
+end
+
+-- The import wizard full-window, as the first run shows it: the Light grid behind, the steps 880 wide.
+local function wizard(): any
+	return ui.column {
+		grow = 1,
+		h_full = true,
+		relative = true,
+		overflow = "hidden",
+		bg = C.window,
+		LightGrid(),
+		ui.scroll { grow = 1, ui.row { justify = "center", pt = 88, pb = 48, ui.column { w = 880, ImportWizard.view() } } },
+	}
+end
+
 local function stage(e: string): any
+	e = base(e)
 	if e == "pop:project-menu" then
 		return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), 400) }
 	end
@@ -529,13 +680,17 @@ local function stage(e: string): any
 	elseif string.sub(e, 1, 8) == "sidebar:" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "import:welcome" then
-		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = 660, frame(ui.scroll { grow = 1, ui.column { px = 32, pt = 26, pb = 32, ImportWizard.welcome() } }, 720) } }
+		return ImportWizard.welcomeScreen()
 	elseif string.sub(e, 1, 8) == "settings" or string.sub(e, 1, 7) == "import:" then
 		return ui.row { grow = 1, justify = "center", items = "center", p = 24, ui.column { h = Settings.H, frame(Settings.content(), Settings.W) } }
 	elseif e == "sidebar" then
 		return ui.row { grow = 1, p = 24, frame(Sidebar.view()) }
 	elseif e == "kit" then
-		return kitPage()
+		return ui.column { grow = 1, relative = true, overflow = "hidden", LightGrid(), kitPage() }
+	elseif string.sub(e, 1, 4) == "kit:" then
+		return ui.column { grow = 1, relative = true, overflow = "hidden", LightGrid(), kitOpen(string.sub(e, 5)) }
+	elseif string.sub(e, 1, 7) == "wizard:" then
+		return wizard()
 	end
 	return ui.row { grow = 1, justify = "center", p = 24, frame(Panel.content(), tonumber(string.match(e, "^panel:(%d+)$")) or 400) }
 end

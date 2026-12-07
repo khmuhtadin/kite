@@ -67,8 +67,8 @@ function P.chip(): any
 			items = "stretch",
 			open = P.sheetOpen,
 			label = "Saved logins",
-			w = 300,
-			p = 6,
+			w = 332,
+			p = 8,
 			gap = 2,
 			-- The chip sits in the narrow sidebar: the sheet opens toward the page.
 			placement = { side = "bottom", align = "start", offset = 8 },
@@ -96,34 +96,51 @@ function P.chip(): any
 			build = function()
 				local a = here()
 				local rows: { any } = {
-					ui.column {
-						px = 10,
-						pt = 8,
-						pb = 8,
-						gap = 2,
-						ui.text { "Fill a saved login", weight = 600 },
-						ui.text { if a then site(a.origin) else "", color = C.text_muted, text_size = T.type.small.size, font = T.font.mono, truncate = true },
+					ui.text {
+						"SAVED LOGINS FOR " .. string.upper(if a then site(a.origin) else ""),
+						truncate = true,
+						px = 2,
+						pt = 4,
+						pb = 4,
+						color = C.text_muted,
+						text_size = T.type.caps.size,
+						weight = T.type.caps.weight,
+						letter_spacing = 0.08 * T.type.caps.size,
 					},
 				}
 				for _, l in (if a then a.logins else {}) do
+					-- The row under the pointer is the current one: its mark lit, its name bold.
+					local hot = ui.state("autofill_hot_" .. l.id, false)
 					table.insert(rows, B.pressable {
 						press_scale = 1,
-						h = 40,
+						h = S.menu_row,
 						px = 10,
 						gap = 10,
 						rounded = T.radius.md,
 						focusable = true,
 						role = "button",
 						label = "Fill " .. l.username,
-						hover = { bg = C.selected },
+						bg = function()
+							return if hot:get() then C.selected else C.clear
+						end,
+						shadow = function()
+							return if hot:get() then T.shadow.row else false
+						end,
 						focus = { bg = C.selected },
+						on_hover = function(inside: boolean)
+							hot:set(inside)
+						end,
 						on_click = function()
 							P.sheetOpen:set(false)
 							H.act("autofill_fill", { tab = a.tab, id = l.id })
 						end,
-						initial(l.username, 24),
-						ui.text { l.username, grow = 1, truncate = true },
-						ui.div { color = C.text_faint, Icons.icon("key", 13) },
+						ui.div { w = 8, h = 8, shrink = 0, bg = function()
+							return if hot:get() then C.accent else C.idle
+						end },
+						ui.text { l.username, grow = 1, truncate = true, weight = function()
+							return if hot:get() then T.type.label.weight else T.type.body.weight
+						end },
+						ui.text { "Fill", shrink = 0, color = C.text_muted, text_size = T.type.small.size },
 					})
 				end
 				table.insert(rows, Menu.separator())
@@ -137,7 +154,7 @@ function P.chip(): any
 							return if H.passwords:get().touch_id then "Touch ID asks before filling" else "Fills without Touch ID"
 						end,
 						grow = 1,
-						color = C.text_faint,
+						color = C.text_muted,
 						text_size = T.type.small.size,
 					},
 					B.button { "Manage", tone = "ghost", size = "sm", on_click = function()
@@ -168,16 +185,18 @@ function P.offer(): any
 		return ui.column {
 			ref = card,
 			absolute = true,
-			top = 12,
+			top = 18,
 			right = 12,
-			w = 336,
-			p = 16,
+			w = 420,
+			max_w = "90%",
+			p = 20,
 			gap = 14,
 			bg = C.elevated,
 			rounded = T.radius.xl,
 			border = 1,
 			border_color = C.line,
-			shadow = T.shadow.overlay,
+			-- It asks the user something: the view's one glow.
+			shadow = T.shadow.glow,
 			pointer_events = true,
 			role = "dialog",
 			label = if o.update then "Update password?" else "Save login?",
@@ -195,42 +214,43 @@ function P.offer(): any
 			end,
 			ui.row {
 				gap = 12,
-				items = "start",
+				items = "center",
 				ui.div {
-					w = 36,
-					h = 36,
+					w = 40,
+					h = 40,
 					shrink = 0,
 					rounded = T.radius.md,
 					items = "center",
 					justify = "center",
-					bg = C.accent_wash,
+					bg = C.selected,
 					color = C.accent_text,
-					Icons.icon("key", 18),
+					Icons.icon("key", 16),
 				},
 				ui.column {
 					grow = 1,
 					min_w = 0,
-					gap = 3,
+					gap = 2,
 					ui.text {
 						if o.update then "Update password?" else "Save login for " .. site(o.origin) .. "?",
-						weight = 600,
+						text_size = T.type.chat.size,
+						weight = 700,
 						wrap = true,
-						line_height = 20,
+						line_height = 18,
 					},
 					ui.text {
 						if o.update then "For " .. o.username .. " on " .. site(o.origin)
 							elseif o.username == "" then "No username, just the password"
 							else o.username,
 						color = C.text_muted,
-						text_size = T.type.small.size,
+						text_size = T.type.note.size,
 						truncate = true,
 					},
 				},
 			},
 			ui.row {
-				gap = 6,
+				gap = 8,
 				items = "center",
-				if o.update then nil else B.button { "Never for this site", tone = "ghost", size = "sm", on_click = function()
+				if o.update then nil else B.button { "Never for this site", tone = "ghost", size = "sm", px = 10, color = C.text_muted, on_click = function()
 					answer("never")
 				end },
 				ui.div { grow = 1 },

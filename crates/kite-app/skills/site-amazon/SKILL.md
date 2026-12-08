@@ -34,6 +34,10 @@ description: Site knowledge for Amazon shopping sites (amazon.com, amazon.co.uk,
 
 ## Pitfalls
 - Robot check or captcha page: stop and ask the user to solve it in the tab. Do not retry in a loop.
+- Amazon's bot detection watches for sessions that jump straight to deep links. If search, product, cart or order URLs land on "Access Denied" or a robot check, start from the home page and click through like a person: header search box, result links, the page's own sort, filter and page links.
+- A notice like "Access restricted ... unauthorized AI agent": do not click "Continue" past it. Tell the user Amazon blocked that step.
+- Snapshots of whole pages are large: scope reads to `[data-component-type="s-search-results"]` (results) or `#activeCartViewForm` (cart). The checkout button sits outside the cart form: `input[name="proceedToRetailCheckout"]`.
+- Orders, returns and invoices live under "Your Orders"; check the account name and delivery address in the header first. Order cards re-render when expanded, so snapshot again.
 - Prices differ by delivery location; the "Deliver to" location affects results.
 - Many rapid page loads trigger bot checks; read search pages with `text`/`eval` instead of opening every product.
 - Selectors above are long-lived but not guaranteed; fall back to snapshot roles and visible text.

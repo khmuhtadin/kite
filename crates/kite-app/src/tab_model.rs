@@ -47,6 +47,9 @@ pub struct Place {
     /// A pinned tab's own address: closing it unloads its page, and it opens here again.
     #[serde(default)]
     pub home: Option<String>,
+    /// The bookmark it was opened from: the bookmark's row stands for it in the sidebar, not a row of its own.
+    #[serde(default)]
+    pub bookmark: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,13 +107,25 @@ impl TabModel {
         self.places.iter().find(|p| p.id == id)
     }
 
+    /// The tab shown in the current space that was opened from bookmark `bookmark`.
+    pub fn bookmark_tab(&self, bookmark: i64) -> Option<TabId> {
+        self.places.iter().find(|p| p.bookmark == Some(bookmark) && self.visible(p.id)).map(|p| p.id)
+    }
+
+    /// Tab `id` was opened from bookmark `bookmark`.
+    pub fn set_bookmark(&mut self, id: TabId, bookmark: i64) {
+        if let Some(p) = self.place_mut(id) {
+            p.bookmark = Some(bookmark);
+        }
+    }
+
     fn place_mut(&mut self, id: TabId) -> Option<&mut Place> {
         self.places.iter_mut().find(|p| p.id == id)
     }
 
     /// A new tab, at the end of the current space.
     pub fn add(&mut self, id: TabId, now: u64) {
-        self.places.push(Place { id, space: self.space, pinned: false, folder: None, used: now, home: None });
+        self.places.push(Place { id, space: self.space, pinned: false, folder: None, used: now, home: None, bookmark: None });
     }
 
     pub fn remove(&mut self, id: TabId) {
@@ -131,9 +146,15 @@ impl TabModel {
         self.mru.insert(0, id);
     }
 
-    /// Shown in the current space: pinned ones and the space's own.
+    /// Shown in the current space: the space's own, and the pinned ones of the space's profile.
     pub fn visible(&self, id: TabId) -> bool {
-        self.place(id).is_some_and(|p| p.pinned || p.space == self.space)
+        self.place(id).is_some_and(|p| {
+            if p.pinned {
+                crate::profiles::of_tab(id) == crate::profiles::of_space(self.space)
+            } else {
+                p.space == self.space
+            }
+        })
     }
 
     /// The current space's tabs in MRU order (⌃Tab), then the never-used ones.

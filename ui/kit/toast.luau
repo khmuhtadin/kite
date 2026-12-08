@@ -3,8 +3,8 @@
 -- take no focus; each goes after 3.2 s (an error stays until dismissed).
 --   Toast.show("Copied", { kind = "success" })
 --   Toast.host()   -- once, at the root
+--   Toast.card({ id, text, kind })   one toast, drawn in place
 local T = require("./tokens")
-local Icons = require("./icons")
 local B = require("./button")
 
 local C, M = T.color, T.motion
@@ -42,34 +42,29 @@ function Toast.show(text: string, opts: { kind: string? }?)
 	end
 end
 
-local ICONS = { success = "check", error = "warning", info = "sparkle" }
-
-
-local function card(t: Item): any
+-- One toast (the gallery draws them in place).
+function Toast.card(t: Item): any
+	local failed = t.kind == "error"
 	return ui.row {
 		h = 46,
-		pl = 6,
-		pr = 6,
-		gap = 11,
+		pl = 16,
+		pr = 10,
+		gap = 12,
 		items = "center",
 		rounded = T.radius.lg,
 		bg = C.elevated,
 		border = 1,
-		border_color = C.line,
-		shadow = T.shadow.overlay,
+		border_color = if failed then C.danger else C.line,
+		shadow = T.shadow.raised,
 		color = C.text,
 		text_size = T.type.body.size,
 		role = "status",
-		-- A tinted chip with the kind's icon, then the message.
+		-- A small sharp square in the kind's colour, then the message.
 		ui.div {
-			w = 32,
-			h = 32,
-			rounded = T.radius.sm,
-			items = "center",
-			justify = "center",
-			bg = C.raised,
-			color = ({ success = C.done, error = C.danger } :: any)[t.kind] or C.accent,
-			Icons.icon(ICONS[t.kind] or "sparkle", 16),
+			w = 8,
+			h = 8,
+			shrink = 0,
+			bg = ({ success = C.done, error = C.danger } :: any)[t.kind] or C.text_faint,
 		},
 		ui.text { t.text, grow = 1, max_w = 420, truncate = true },
 		B.icon { icon = "close", tooltip = "Dismiss", on_click = function()
@@ -81,15 +76,18 @@ end
 function Toast.host(): any
 	return ui.layer {
 		placement = { x = "end", y = "end", inset = { 0, 16, 16, 0 } },
-		ui.each(items, card, {
+		ui.each(items, Toast.card, {
 			key = function(t: Item)
 				return t.id
 			end,
 			gap = 8,
 			items = "end",
-			animate = { spring = T.spring() },
-			enter = { opacity = { 0, 1 }, y = { 12, 0 }, duration = M.medium, ease = M.ease.enter },
-			exit = { opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = M.exit, ease = M.ease.exit },
+			-- With reduce motion on, toasts only fade: no slide, no shrink, the others jump to their place.
+			animate = if M.reduced then nil else { spring = T.spring() },
+			enter = if M.reduced then { opacity = { 0, 1 }, duration = M.medium }
+				else { opacity = { 0, 1 }, y = { 12, 0 }, duration = M.medium, ease = M.ease.enter },
+			exit = if M.reduced then { opacity = { 1, 0 }, duration = M.exit }
+				else { opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = M.exit, ease = M.ease.exit },
 		}),
 	}
 end

@@ -16,6 +16,17 @@ pub trait Panel: Send + Sync {
     fn ask(&self, _chat: Option<&str>, _questions: Value) -> anyhow::Result<Vec<Option<String>>> {
         anyhow::bail!("no one to ask here")
     }
+    /// Show `form` (`{title, kind, site, fields: [{key, label, optional}]}`) as a card in the chat (fields filled from
+    /// the vault when its kind was saved) and block until the user sends it. Returns one value per field (None:
+    /// left empty), or None when the user cancelled.
+    fn form(&self, _chat: Option<&str>, _form: Value) -> anyhow::Result<Option<Vec<Option<String>>>> {
+        anyhow::bail!("no one to ask here")
+    }
+    /// Kite's card form (number, expiry, CVC, name on card, a name for it): the card goes into the vault, never to
+    /// the agent. Returns what the agent is told (the new card's id, name, last 4 digits), or that the user cancelled.
+    fn add_card(&self, _chat: Option<&str>, _title: &str, _site: &str) -> anyhow::Result<String> {
+        anyhow::bail!("no one to ask here")
+    }
 }
 
 static PANEL: OnceLock<Arc<dyn Panel>> = OnceLock::new();
@@ -55,6 +66,36 @@ Keep a short text answer too; the block is shown right where you call this.",
             "annotations": {"readOnlyHint": false},
         }),
         json!({
+            "name": "ask_form",
+            "description": "Ask the user for details a page needs (a billing or shipping address, contact details, a company's \
+details) with a form card in Kite's panel, instead of asking in chat or making them open the tab. The user fills it in \
+the panel and can save it to Kite's vault; next time the same `kind` comes pre-filled. Returns each field's value; then \
+fill them into the page yourself. Never use it for passwords (use `new_password` / `autofill`) or card numbers.\n\
+For an address use kind \"address\" with these keys (drop the ones the page has no field for): first_name, last_name, \
+street, street2 (optional), city, region, postal_code, country, phone (optional).",
+            "inputSchema": {"type": "object", "properties": {
+                "title": {"type": "string", "description": "Card title, e.g. \"Oracle Cloud billing address\"."},
+                "kind": {"type": "string", "description": "What the details are, for the vault: \"address\", \"contact\", \"company\" or your own word."},
+                "site": {"type": "string", "description": "Optional: the site that asks, e.g. oracle.com."},
+                "fields": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {
+                    "key": {"type": "string", "description": "Stable id, e.g. postal_code."},
+                    "label": {"type": "string", "description": "What the user sees, e.g. \"ZIP or postal code\"."},
+                    "optional": {"type": "boolean"}
+                }, "required": ["key", "label"], "additionalProperties": false}}
+            }, "required": ["title", "kind", "fields"], "additionalProperties": false},
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "card_add",
+            "description": "Ask the user to add a payment card with Kite's secure card form in the panel. The number and CVC go \
+straight into Kite's vault: you never see them, and they never go through chat. Returns the new card's id for `autofill_card`.",
+            "inputSchema": {"type": "object", "properties": {
+                "title": {"type": "string", "description": "Why, e.g. \"Card to verify your Oracle Cloud account\"."},
+                "site": {"type": "string", "description": "The site that asks, e.g. oracle.com."}
+            }, "required": ["title"], "additionalProperties": false},
+            "annotations": {"readOnlyHint": false},
+        }),
+        json!({
             "name": "ask_user",
             "description": "Ask the user one or more questions in Kite's panel and wait for the answers. Use it when you \
 cannot go on without a decision (which item, which account, which of two readings). Give 2-4 short options when you can; \
@@ -76,6 +117,16 @@ the user may also type their own answer. Several questions are shown one at a ti
 pub fn call(name: &str, args: &Value, chat: Option<&str>) -> Option<anyhow::Result<Value>> {
     if name == "ask_user" {
         return Some(ask(args, chat));
+    }
+    if name == "ask_form" {
+        return Some(form(args, chat));
+    }
+    if name == "card_add" {
+        return Some((|| {
+            let panel = PANEL.get().ok_or_else(|| anyhow::anyhow!("no Kite panel here"))?;
+            let text = panel.add_card(chat, args["title"].as_str().unwrap_or("Add a card"), args["site"].as_str().unwrap_or(""))?;
+            Ok(json!([{"type": "text", "text": text}]))
+        })());
     }
     if name != "show" && name != "automation_propose" {
         return None;
@@ -118,5 +169,29 @@ fn ask(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
         })
         .collect::<Vec<_>>()
         .join("\n\n");
+    Ok(json!([{"type": "text", "text": text}]))
+}
+
+/// `ask_form`: the form, cleaned up, to the panel; the values back as "key: value" lines.
+fn form(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
+    let panel = PANEL.get().ok_or_else(|| anyhow::anyhow!("no Kite panel here"))?;
+    let word = |k: &str| args[k].as_str().map(str::trim).unwrap_or("").to_string();
+    let list = args["fields"].as_array().filter(|l| !l.is_empty()).ok_or_else(|| anyhow::anyhow!("fields: give at least one"))?;
+    let mut fields = Vec::new();
+    for f in list {
+        let key = f["key"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("each field needs a key"))?;
+        let label = f["label"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(key);
+        fields.push(json!({"key": key, "label": label, "optional": f["optional"].as_bool().unwrap_or(false)}));
+    }
+    let form = json!({"title": word("title"), "kind": word("kind").to_lowercase(), "site": word("site"), "fields": fields});
+    let text = match panel.form(chat, form)? {
+        None => "The user cancelled the form. Don't ask again unless they say so.".to_string(),
+        Some(values) => fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("{}: {}", f["key"].as_str().unwrap_or(""), values.get(i).cloned().flatten().unwrap_or_else(|| "(empty)".into())))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
     Ok(json!([{"type": "text", "text": text}]))
 }

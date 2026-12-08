@@ -1,11 +1,12 @@
 --!strict
--- The composer, as in Aside and Ask: a field (Enter sends, Shift+Enter breaks the line) that grows to eight lines. Sent while the agent works, a message steers the running turn (⌥Enter queues it instead). Over the
+-- The composer: a field (Enter sends, Shift+Enter breaks the line) that grows to eight lines. Sent while the agent works, a message steers the running turn (⌥Enter queues it instead). Over the
 -- field, what goes with the message: the active tab as a small card (its readable text, url and selection; × leaves
 -- it out of this message) and what `@` added (tabs, history, memory, files of the chat's folder); typing `@` opens the
 -- picker. Beside the field: + (add context, summarize the page, the project folder, remember this chat, and while it
 -- works queue and take over), the mic (click to dictate and click again, or hold to talk: the words go into the field
 -- as they come) and send, which turns into stop while the agent works and nothing is typed. Under the card: the
--- project, the confirmation toggle (red: this chat skips every approval) and the model pill (loadouts and reasoning). The chat browses in the profile of its tab (no picker here).
+-- project, the profile the chat browses in (a label when it is not the default: the chat takes its tab's; no picker), the
+-- confirmation toggle (red: this chat skips every approval) and the model pill (loadouts and reasoning).
 -- While you've taken over, a banner stands in for it: hand back, with what you did. The draft is kept per tab.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
@@ -33,6 +34,10 @@ local LINE = 20
 -- What `@` added ({ Attachment }), and the tab whose page chip was removed for this message (0: none).
 Composer.attached = ui.state("composer_attached", {} :: { any })
 Composer.pageOff = ui.state("composer_page_off", 0)
+-- Set by the full-screen chat: true while a live preview there carries the view's one glow.
+Composer.glowTaken = function(): boolean
+	return false
+end
 -- The text after a typed `@` while the picker is open (nil: closed), and its highlighted row.
 local mention = ui.state("composer_mention", nil :: string?)
 local mentionSel = ui.state("composer_mention_sel", 1)
@@ -128,22 +133,22 @@ local function queueList(): any
 		gap = 4,
 		ui.each(queued, function(q: any)
 			return ui.row {
-				h = 24,
+				h = 28,
 				pl = 8,
-				pr = 2,
+				pr = 4,
 				gap = 6,
 				items = "center",
 				rounded = T.radius.md,
-				bg = C.raised,
-				color = C.text_secondary,
+				bg = C.selected,
+				color = C.text_muted,
 				Icons.icon("clock", 12),
-				ui.text { q.text, text_size = T.type.small.size, truncate = true, grow = 1, min_w = 0 },
+				ui.text { q.text, text_size = 13, color = C.text, truncate = true, grow = 1, min_w = 0 },
 				B.pressable {
 					w = 20,
 					h = 20,
 					justify = "center",
-					rounded = T.radius.pill,
-					hover = { bg = C.selected },
+					rounded = T.radius.xs,
+					hover = { bg = C.raised },
 					role = "button",
 					label = "Remove from queue",
 					on_click = function()
@@ -165,16 +170,12 @@ function Composer.focus()
 	end
 end
 
--- The folder's last part, "~" for home.
-local function basename(path: string): string
-	return string.match(path, "([^/]+)/*$") or path
-end
-
-local function round(props: { [string]: any }, tip: string, keys: string?): any
-	props.w = props.w or 32
-	props.h = props.h or 32
+-- A square button of the field's row (+, the mic, send, stop).
+local function square(props: { [string]: any }, tip: string, keys: string?): any
+	props.w = props.w or 28
+	props.h = props.h or 28
 	props.justify = "center"
-	props.rounded = T.radius.pill
+	props.rounded = props.rounded or T.radius.md
 	props.role = "button"
 	props.shrink = 0
 	return B.pressable(Tip.add(props, tip, keys))
@@ -193,16 +194,14 @@ local function plusMenu(): any
 		label = "Add",
 		w = 270,
 		placement = { side = "top", align = "start", offset = 8 },
-		anchor = round({
-			w = 28,
-			h = 28,
-			color = C.text_secondary,
-			bg = C.raised,
-			hover = { bg = C.selected, color = C.text },
+		anchor = square({
+			color = C.text,
+			bg = C.field,
+			hover = { bg = C.glass_hover },
 			on_click = function()
 				open:set(not open:peek())
 			end,
-			Icons.icon("plus", 15),
+			Icons.icon("plus", 14),
 		}, "Add context and options"),
 		build = function()
 			local chat = H.chat:peek() :: any
@@ -246,6 +245,47 @@ local function plusMenu(): any
 	}
 end
 
+-- The profile the chat browses in, when it is not the default one: its colour square and name. Only a label: the
+-- chat takes the profile of its tab.
+local function profilePill(): any
+	return ui.show(function()
+		local chat = H.chat:get() :: any
+		return chat ~= nil and chat.profile ~= nil and chat.profile ~= "default" and H.profile(chat.profile) ~= nil
+	end, function()
+		local function profile(): any
+			local chat = H.chat:get() :: any
+			return H.profile(chat and chat.profile)
+		end
+		return ui.row {
+			h = 22,
+			px = 10,
+			gap = 8,
+			mx = 4,
+			shrink = 0,
+			items = "center",
+			rounded = T.radius.pill,
+			bg = C.field,
+			ui.div {
+				w = 8,
+				h = 8,
+				bg = function()
+					local p = profile()
+					return Tabtools.tint(p and p.color)
+				end,
+			},
+			ui.text {
+				function()
+					local p = profile()
+					return if p then p.name .. " profile" else ""
+				end,
+				text_size = 13,
+				weight = T.type.label.weight,
+				color = C.text,
+			},
+		}
+	end)
+end
+
 -- Confirmations: off (the shield) asks before risky actions as Settings › Permissions says; on (red, the bolt) this
 -- chat's agent acts without asking. In the global Full Access mode it stays red and leads to Settings.
 local function confirmToggle(): any
@@ -259,7 +299,7 @@ local function confirmToggle(): any
 		h = 28,
 		shrink = 0,
 		justify = "center",
-		rounded = T.radius.pill,
+		rounded = T.radius.md,
 		border = 1,
 		border_color = ui.tween(skip, { from = C.clear, to = C.danger_line, duration = M.fast }),
 		bg = ui.tween(skip, { from = C.clear, to = C.danger_wash, duration = M.fast }),
@@ -285,7 +325,7 @@ local function confirmToggle(): any
 		ui.presence(function()
 			return if skip:get() then "bolt" else "shield"
 		end, function(icon: string)
-			return Icons.icon(icon, 14)
+			return Icons.icon(icon, 12)
 		end, {
 			mode = "wait",
 			enter = { opacity = { 0, 1 }, scale = { 0.8, 1 }, duration = M.base, ease = M.ease.out },
@@ -294,29 +334,31 @@ local function confirmToggle(): any
 	}
 end
 
-local function sendButton(): any
+-- Send: glass while nothing is typed, magenta once there is something to send. `size`: 32 in the panel, 40 full screen.
+local function sendButton(size: number): any
 	local none = ui.computed(empty)
-	return round({
-		bg = ui.tween(none, { from = C.accent, to = C.selected, duration = M.base, ease = M.ease.out }),
-		color = ui.tween(none, { from = C.on_accent, to = C.text_faint, duration = M.base, ease = M.ease.out }),
-		w = 28,
-		h = 28,
+	return square({
+		bg = ui.tween(none, { from = C.accent, to = C.field, duration = M.base, ease = M.ease.out }),
+		color = ui.tween(none, { from = C.on_accent, to = C.text_muted, duration = M.base, ease = M.ease.out }),
+		w = size,
+		h = size,
 		on_click = send,
-		Icons.icon("arrow_up", 15),
+		Icons.icon("arrow_up", 16),
 	}, if busy() then "Steer" else "Send", "↵")
 end
 
-local function stopButton(): any
-	return round({
-		w = 28,
-		h = 28,
-		bg = C.text,
-		color = C.on_ink,
-		hover = { bg = C.text_secondary },
+-- Stop: in the panel a white square with an ink square inside; full screen (size 40) magenta with a white one.
+local function stopButton(size: number): any
+	local full = size > 32
+	return square({
+		w = size,
+		h = size,
+		bg = if full then C.accent else C.text,
+		hover = if full then { bg = C.accent_hover } else nil,
 		on_click = function()
 			H.act("stop_agent")
 		end,
-		Icons.icon("square", 12),
+		ui.div { w = if full then 12 else 10, h = if full then 12 else 10, rounded = 2, bg = if full then C.on_accent else C.window },
 	}, "Stop", "⌘.")
 end
 
@@ -363,11 +405,12 @@ local function micButton(listening: any): any
 	end)
 	local pressedAt = 0
 	local wasListening = false
-	return round({
-		w = 28,
-		h = 28,
-		color = ui.tween(listening, { from = C.text_secondary, to = C.on_accent, duration = M.fast }),
-		bg = ui.tween(listening, { from = C.clear, to = C.danger, duration = M.fast }),
+	return square({
+		rounded = T.radius.pill,
+		border = 1.5,
+		border_color = ui.tween(listening, { from = C.clear, to = C.danger, duration = M.fast }),
+		color = ui.tween(listening, { from = C.text_muted, to = C.danger, duration = M.fast }),
+		bg = ui.tween(listening, { from = C.clear, to = C.danger_wash, duration = M.fast }),
 		hover = { bg = C.raised },
 		label = "Dictate",
 		on_press = function()
@@ -383,23 +426,23 @@ local function micButton(listening: any): any
 				H.act("dictation_stop")
 			end
 		end,
-		Icons.icon("mic", 15),
+		Icons.icon("mic", 14),
 	}, "Dictate: click, or hold to talk")
 end
 
--- While listening: a pulsing dot and the words so far, over the field.
+-- While listening: a pulsing square and what to do, over the field.
 local function listeningStrip(): any
 	local dot = ui.ref()
 	return ui.row {
 		gap = 8,
+		px = 8,
 		items = "start",
 		ui.div {
 			ref = dot,
 			w = 8,
 			h = 8,
-			mt = 7,
+			mt = 6,
 			shrink = 0,
-			rounded = 4,
 			bg = C.danger,
 			on_mount = function()
 				if not M.reduced then
@@ -418,9 +461,9 @@ local function listeningStrip(): any
 			grow = 1,
 			wrap = true,
 			line_height = LINE,
-			text_size = T.type.small.size,
+			text_size = 13,
 			color = function()
-				return if H.dictation:get().state == "error" then C.danger_text else C.text_muted
+				return if H.dictation:get().state == "error" then C.danger else C.text_muted
 			end,
 		},
 	}
@@ -428,31 +471,29 @@ end
 
 local KIND_ICON = { history = "clock", memory = "brain", file = "file", selection = "pencil", tab = "globe" }
 
--- One chip over the field: an icon, the title, a faint detail and ×.
-local function chip(lead: any, title: any, detail: any, remove: () -> ()): any
+-- One chip over the field: an icon, the title (semibold for a memory), a faint detail and ×.
+local function chip(lead: any, title: any, detail: any, strong: boolean, remove: () -> ()): any
 	return ui.row {
-		h = 26,
-		pl = 7,
-		pr = 2,
-		gap = 6,
+		h = 28,
+		pl = 8,
+		pr = 4,
+		gap = 8,
 		min_w = 0,
 		max_w = 230,
 		items = "center",
 		rounded = T.radius.pill,
-		bg = C.raised,
-		border = 1,
-		border_color = C.line_subtle,
+		bg = C.selected,
 		ui.div { w = 14, h = 14, shrink = 0, items = "center", justify = "center", color = C.text_muted, lead },
-		ui.text { title, text_size = T.type.small.size, weight = 500, truncate = true, max_w = 130 },
-		if detail ~= "" then ui.text { detail, text_size = 11.5, color = C.text_faint, truncate = true, min_w = 0, shrink = 1, max_w = 90 } else nil,
+		ui.text { title, text_size = 13, weight = if strong then T.type.label.weight else nil, truncate = true, max_w = 130 },
+		if detail ~= "" then ui.text { detail, text_size = 12, color = C.text_muted, truncate = true, min_w = 0, shrink = 1, max_w = 90 } else nil,
 		B.pressable {
 			w = 20,
 			h = 20,
 			shrink = 0,
 			justify = "center",
-			rounded = T.radius.pill,
+			rounded = T.radius.xs,
 			color = C.text_muted,
-			hover = { bg = C.selected, color = C.text },
+			hover = { bg = C.raised, color = C.text },
 			role = "button",
 			label = "Remove",
 			on_click = remove,
@@ -464,48 +505,38 @@ end
 -- The active tab, as a small card: its icon, title and "TAB host"; × leaves it out of this message.
 local function pageCard(id: number): any
 	return ui.row {
-		h = 40,
-		pl = 9,
-		pr = 4,
-		gap = 9,
+		h = 47,
+		pl = 8,
+		pr = 6,
+		gap = 10,
 		min_w = 0,
 		max_w = 260,
 		items = "center",
-		rounded = T.radius.lg,
-		bg = C.raised,
-		ui.div {
-			w = 24,
-			h = 24,
-			shrink = 0,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = C.inset,
-			Tabtools.favicon(id, 14),
-		},
+		rounded = T.radius.md,
+		bg = C.selected,
+		Tabtools.favicon(id, 20),
 		ui.column {
 			min_w = 0,
 			shrink = 1,
-			gap = 1,
 			ui.text {
 				function()
 					local t = H.tab(id)
 					return if t then t.title else ""
 				end,
-				text_size = T.type.small.size,
-				weight = 500,
+				text_size = 13,
+				weight = T.type.label.weight,
 				truncate = true,
 			},
 			ui.row {
-				gap = 5,
+				gap = 6,
 				min_w = 0,
-				ui.text { "TAB", text_size = 9.5, weight = 600, letter_spacing = 0.5, color = C.text_faint },
+				ui.text { "TAB", text_size = 12, color = C.text_muted },
 				ui.text {
 					function()
 						local t = H.tab(id)
 						return if t then host(t.url) else ""
 					end,
-					text_size = 11,
+					text_size = 12,
 					color = C.text_muted,
 					truncate = true,
 					min_w = 0,
@@ -517,9 +548,9 @@ local function pageCard(id: number): any
 			h = 20,
 			shrink = 0,
 			justify = "center",
-			rounded = T.radius.pill,
-			color = C.text_faint,
-			hover = { bg = C.selected, color = C.text },
+			rounded = T.radius.xs,
+			color = C.text_muted,
+			hover = { bg = C.raised, color = C.text },
 			role = "button",
 			label = "Remove",
 			on_click = function()
@@ -560,8 +591,12 @@ local function contextChips(): any
 				return pageCard(tonumber(page) :: number)
 			end
 			local a = find(key)
-			local lead = if a.kind == "tab" and H.tab(tonumber(a.ref) or 0) then Tabtools.favicon(tonumber(a.ref) :: number, 14) else Icons.icon(KIND_ICON[a.kind] or "file", 13)
-			return chip(lead, a.title, if a.kind == "tab" or a.kind == "history" then a.detail or "" else "", function()
+			-- A memory wears the brand's mark, a sharp magenta square; the rest their icon.
+			local lead = if a.kind == "memory"
+				then ui.div { w = 10, h = 10, bg = C.accent }
+				elseif a.kind == "tab" and H.tab(tonumber(a.ref) or 0) then Tabtools.favicon(tonumber(a.ref) :: number, 14)
+				else Icons.icon(KIND_ICON[a.kind] or "file", 13)
+			return chip(lead, a.title, if a.kind == "tab" or a.kind == "history" then a.detail or "" else "", a.kind == "memory", function()
 				for i, b in Composer.attached:peek() do
 					if b.kind .. ":" .. b.ref == key then
 						Composer.attached:remove(i)
@@ -575,7 +610,7 @@ local function contextChips(): any
 			end,
 			direction = "row",
 			flex_wrap = true,
-			gap = 6,
+			gap = 8,
 			enter = { opacity = { 0, 1 }, scale = { 0.96, 1 }, duration = M.fast, ease = M.ease.out },
 			exit = { opacity = { 1, 0 }, scale = { 1, 0.96 }, duration = M.exit, ease = M.ease.exit },
 		})
@@ -593,9 +628,9 @@ local function mentionPicker(): any
 		local tab = if item.kind == "tab" then tonumber(item.ref) else nil
 		return B.pressable {
 			press_scale = 1,
-			h = 36,
+			h = 38,
 			px = 8,
-			gap = 9,
+			gap = 10,
 			rounded = T.radius.sm,
 			role = "option",
 			label = item.title,
@@ -605,28 +640,26 @@ local function mentionPicker(): any
 				pick(item)
 			end,
 			ui.div {
-				w = 22,
-				h = 22,
+				w = 20,
+				h = 20,
 				shrink = 0,
-				rounded = T.radius.sm,
 				items = "center",
 				justify = "center",
-				bg = C.inset,
 				color = C.text_muted,
-				if tab and H.tab(tab) then Tabtools.favicon(tab, 14) else Icons.icon(KIND_ICON[item.kind] or "file", 13),
+				if tab and H.tab(tab) then Tabtools.favicon(tab, 20) else Icons.icon(KIND_ICON[item.kind] or "file", 16),
 			},
-			ui.text { item.title, grow = 1, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size },
-			ui.text { item.detail or "", shrink = 2, min_w = 0, max_w = 140, truncate = true, color = C.text_faint, text_size = T.type.small.size },
-			ui.text { KIND_LABEL[item.kind] or "", shrink = 0, color = C.text_muted, text_size = 11 },
+			ui.text { item.title, grow = 1, shrink = 1, min_w = 0, truncate = true, text_size = T.type.body.size },
+			ui.text { item.detail or "", shrink = 2, min_w = 0, max_w = 140, truncate = true, color = C.text_muted, text_size = 12 },
+			ui.text { KIND_LABEL[item.kind] or "", shrink = 0, color = C.text_muted, text_size = 12 },
 		}
 	end
 	return ui.show(function()
 		return mention:get() ~= nil
 	end, function()
 		return ui.column(Menu.panel {
-			mx = 12,
-			mb = 6,
-			p = 4,
+			mx = 8,
+			mb = 12,
+			p = 6,
 			gap = 0,
 			max_h = 300,
 			overflow = "hidden",
@@ -642,7 +675,7 @@ local function mentionPicker(): any
 					px = 8,
 					py = 9,
 					color = C.text_muted,
-					text_size = T.type.small.size,
+					text_size = 13,
 				}
 			end),
 			ui.each(mentionItems, row, {
@@ -654,8 +687,16 @@ local function mentionPicker(): any
 	end)
 end
 
-local function composer(): any
+-- `size`: the send button's (32 in the panel, 40 full screen).
+local function composer(size: number): any
 	local focused = ui.state("composer_focused", false)
+	-- One accent glow per view: a pending approval, a question, the subagents' tray or a live preview has it, not
+	-- the field.
+	local lit = ui.computed(function()
+		local chat = H.chat:get() :: any
+		local taken = chat ~= nil and (chat.pending ~= nil or chat.question ~= nil or (chat.children ~= nil and #chat.children > 0))
+		return focused:get() and not taken and not Composer.glowTaken()
+	end)
 	local listening = ui.computed(function()
 		local d = H.dictation:get() :: any
 		return (d.state == "listening" or d.state == "error") and (d.target == nil or d.target == "composer")
@@ -691,27 +732,39 @@ local function composer(): any
 			Composer.focus()
 		end
 	end)
-	return ui.column { mentionPicker(), ui.column {
-		mx = 10,
-		px = 8,
-		pt = 8,
-		pb = 8,
+	return ui.column { mentionPicker(), Strip.view(), ui.column {
+		mx = 8,
+		p = 8,
 		gap = 8,
+		relative = true,
 		rounded = T.radius.xl,
-		bg = C.field,
+		bg = C.elevated,
 		border = 1,
-		border_color = ui.tween(focused, { from = C.line_subtle, to = C.accent_line, duration = M.base, ease = M.ease.out }),
+		border_color = ui.tween(lit, { from = C.line, to = C.accent, duration = M.base, ease = M.ease.out }),
+		shadow = T.shadow.raised,
 		cursor = "text",
 		on_click = Composer.focus,
+		-- The glow of the focused field: a layer that carries the shadow, faded in and out.
+		ui.div {
+			absolute = true,
+			left = 0,
+			top = 0,
+			right = 0,
+			bottom = 0,
+			rounded = T.radius.xl,
+			bg = C.elevated,
+			shadow = T.shadow.glow,
+			pointer_events = false,
+			opacity = ui.tween(lit, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
+		},
 		ui.show(function()
 			return #queued() > 0
 		end, queueList),
-		Strip.view(),
 		contextChips(),
 		ui.show(listening, listeningStrip),
 		ui.row {
-			items = "end",
-			gap = 4,
+			items = "center",
+			gap = 10,
 			min_w = 0,
 			plusMenu(),
 			ui.textarea {
@@ -722,7 +775,7 @@ local function composer(): any
 				placeholder = function()
 					return if H.status() == "working" then "Reply, or steer the run…" else "Ask anything, or @ a tab or file"
 				end,
-				placeholder_color = C.text_faint,
+				placeholder_color = C.text_muted,
 				grow = 1,
 				min_w = 0,
 				h = function()
@@ -735,7 +788,7 @@ local function composer(): any
 					lines += breaks
 					return math.clamp(lines, 1, 8) * LINE + 8
 				end,
-				px = 2,
+				px = 0,
 				py = 4,
 				bg = C.clear,
 				border = 0,
@@ -781,29 +834,31 @@ local function composer(): any
 			},
 			micButton(listening),
 			ui.div {
-				w = 28,
-				h = 28,
+				w = size,
+				h = size,
 				shrink = 0,
 				ui.presence(function()
 					return if busy() and empty() then "stop" else "send"
 				end, function(which: string)
-					return if which == "stop" then stopButton() else sendButton()
+					return if which == "stop" then stopButton(size) else sendButton(size)
 				end, {
-					w = 28,
-					h = 28,
+					w = size,
+					h = size,
 					enter = { opacity = { 0, 1 }, scale = { 0.8, 1 }, duration = M.base, ease = M.ease.enter },
 					exit = { opacity = { 1, 0 }, scale = { 1, 0.8 }, duration = M.exit, ease = M.ease.exit },
 				}),
 			},
 		},
 	}, ui.row {
-		h = 34,
-		mx = 10,
+		h = 28,
+		mx = 12,
+		mt = 6,
 		mb = 4,
 		gap = 2,
 		min_w = 0,
 		items = "center",
 		ProjectMenu.pill(),
+		profilePill(),
 		confirmToggle(),
 		ui.div { grow = 1, min_w = 4 },
 		Loadouts.pill(),
@@ -819,28 +874,28 @@ local function takenOver(): any
 		note:set("")
 	end
 	return ui.column {
-		mx = 10,
+		mx = 8,
 		mb = 10,
-		p = 12,
-		gap = 10,
+		p = 16,
+		gap = 12,
 		rounded = T.radius.xl,
-		bg = C.warning_surface,
-		border = 1,
-		border_color = C.warning_line,
-		shadow = T.shadow.card,
+		bg = C.elevated,
+		border = 1.5,
+		border_color = C.accent,
+		shadow = T.shadow.glow,
 		role = "status",
 		ui.row {
-			gap = 10,
-			items = "center",
+			gap = 12,
+			items = "start",
 			ui.div {
-				w = 32,
-				h = 32,
+				w = 36,
+				h = 36,
 				shrink = 0,
 				rounded = T.radius.md,
-				bg = C.warning_wash,
+				bg = C.accent_wash,
 				border = 1,
-				border_color = C.warning_line,
-				color = C.warning,
+				border_color = C.accent_line,
+				color = C.accent_text,
 				items = "center",
 				justify = "center",
 				Icons.icon("hand", 16),
@@ -849,23 +904,23 @@ local function takenOver(): any
 				grow = 1,
 				min_w = 0,
 				gap = 2,
-				ui.text { "You have the browser", weight = 600, text_size = T.type.title.size - 1 },
-				ui.text { "The agent paused. Do what you need in the page, then hand it back.", color = C.text_secondary, text_size = T.type.small.size, wrap = true, line_height = 18 },
+				ui.text { "You have the browser", weight = T.type.title.weight, text_size = T.type.title.size },
+				ui.text { "The agent paused. Do what you need in the page, then hand it back.", color = C.text_muted, text_size = 13, wrap = true, line_height = 18 },
 			},
 		},
 		ui.input {
 			label = "What you did",
 			value = note,
 			placeholder = "What did you do? (optional)",
-			placeholder_color = C.text_faint,
+			placeholder_color = C.text_muted,
 			w_full = true,
-			h = 36,
-			px = 12,
+			h = T.size.field,
+			px = 14,
 			rounded = T.radius.md,
 			bg = C.inset,
 			border = 1,
 			border_color = C.line,
-			focus = { border_color = C.warning_line },
+			focus = { border_color = C.accent },
 			color = C.text,
 			caret_color = C.accent,
 			on_key = function(e: any)
@@ -876,16 +931,17 @@ local function takenOver(): any
 				return false
 			end,
 		},
-		B.button { "Hand back to the agent", tone = "primary", icon = "arrow_up", on_click = handBack },
+		B.button { "Hand back to the agent", tone = "primary", h = T.size.field, icon = "arrow_up", on_click = handBack },
 	}
 end
 
-function Composer.view(): any
+-- `size`: the send button's (32 in the panel, the default; 40 full screen).
+function Composer.view(size: number?): any
 	return ui.presence(function()
 		local chat = H.chat:get()
 		return if chat and chat.taken_over then "taken" else "compose"
 	end, function(which: string)
-		return if which == "taken" then takenOver() else composer()
+		return if which == "taken" then takenOver() else composer(size or 32)
 	end, {
 		mode = "wait",
 		enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },

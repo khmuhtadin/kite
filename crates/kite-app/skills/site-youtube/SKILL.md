@@ -17,6 +17,16 @@ description: Site knowledge for YouTube (youtube.com, youtu.be, m.youtube.com). 
 - Channel RSS (latest ~15 uploads): `https://www.youtube.com/feeds/videos.xml?channel_id=<UC...>`.
 - Fetch with the `request` tool, if available, or `eval` `fetch` from a youtube.com tab.
 
+## Data in the watch page (no clicking)
+- A watch page embeds `ytInitialPlayerResponse` (JSON). Read it with `eval` or from the page HTML via `request`:
+  - `videoDetails`: `title`, `author`, `lengthSeconds`, `viewCount`, `shortDescription` (full description), `isLiveContent`.
+  - `microformat.playerMicroformatRenderer.publishDate` (YYYY-MM-DD).
+  - `captions.playerCaptionsTracklistRenderer.captionTracks[]`: one per language; `kind: "asr"` marks auto-generated captions, no `kind` means uploader captions. Fetch a track's `baseUrl` with `&fmt=json3` for timed segments.
+- Prefer uploader captions; if they are empty or only punctuation, use the `asr` track in the same language. Pick a language with `languageCode`.
+- Captions fail for some videos (restricted, members-only, none uploaded): fall back to the "Show transcript" panel, and say if there is none.
+- Search and comments come from `youtubei/v1/search` and `youtubei/v1/next` calls; capture them with `network` and page with the `continuation` token they return.
+- Any link form works for the video id: `watch?v=`, `/shorts/`, `/live/`, `/embed/`, `youtu.be/`.
+
 ## Reading
 - Search result items are `ytd-video-renderer`; titles are `a#video-title` (title and URL in attributes). Home and channel grids use `ytd-rich-item-renderer`.
 - Description: click "...more" under the video, then `text`.

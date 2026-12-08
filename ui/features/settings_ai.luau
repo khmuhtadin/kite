@@ -11,7 +11,7 @@ local H = require("../host")
 local Names = require("./agent/names")
 local K = require("./settings_kit")
 
-local C, M = T.color, T.motion
+local C = T.color
 local P = {}
 
 -- Set by Settings: closes the dialog (opening a run's chat).
@@ -72,9 +72,9 @@ local function chip(label: string, on: () -> boolean, pick: () -> (), lead: any?
 		gap = 6,
 		rounded = T.radius.pill,
 		border = 1,
-		border_color = ui.tween(active, { from = C.line_subtle, to = C.accent_line, duration = M.fast }),
-		bg = ui.tween(active, { from = C.clear, to = C.accent_wash, duration = M.fast }),
-		color = ui.tween(active, { from = C.text_secondary, to = C.accent_text, duration = M.fast }),
+		border_color = function() return if active:get() then C.accent_line else C.line_subtle end,
+		bg = function() return if active:get() then C.accent_wash else C.clear end,
+		color = function() return if active:get() then C.accent_text else C.text_secondary end,
 		text_size = T.type.small.size,
 		weight = 500,
 		role = "radio",
@@ -101,7 +101,7 @@ local function editor(): any
 	end
 	return K.card({
 		ui.column {
-			px = 16,
+			px = 20,
 			py = 16,
 			gap = 16,
 			ui.text {
@@ -209,7 +209,7 @@ local function editor(): any
 			},
 		},
 		ui.row {
-			px = 16,
+			px = 20,
 			py = 12,
 			gap = 8,
 			justify = "end",
@@ -265,7 +265,7 @@ end
 local function automationRow(a: any): any
 	local agent = H.agent(a.agent) or { id = a.agent, name = a.agent, kind = "acp", models = {} }
 	return ui.row {
-		px = 16,
+		px = 20,
 		py = 13,
 		gap = 14,
 		items = "center",
@@ -290,11 +290,10 @@ local function automationRow(a: any): any
 					color = C.text_secondary,
 					shrink = 0,
 				},
-				if a.last_status == "running" then K.pill("Running", C.working, C.orb_working) else nil,
+				if a.last_status == "running" then K.pill("Running", C.accent_text, C.accent_wash) else nil,
 				if a.last_status == "error" then K.pill("Failed", C.danger_text, C.danger_wash) else nil,
 			},
-			ui.text { a.prompt, color = C.text_muted, text_size = T.type.small.size, truncate = true },
-			ui.text { statusLine(a), color = C.text_faint, text_size = 11.5 },
+			ui.text { a.prompt .. " · " .. statusLine(a), color = C.text_muted, text_size = 13, wrap = true, line_height = 18 },
 		},
 		if a.last_chat
 			then B.icon { icon = "board", tooltip = "Open the last run's chat", size = 15, on_click = function()
@@ -302,10 +301,10 @@ local function automationRow(a: any): any
 				P.close()
 			end }
 			else nil,
-		B.icon { icon = "play", tooltip = "Run now", size = 15, on_click = function()
+		B.button { "Run", label = "Run now", size = "sm", on_click = function()
 			H.act("run_automation_now", a.id)
 		end },
-		B.icon { icon = "pencil", tooltip = "Edit", size = 15, on_click = function()
+		B.button { "Edit", size = "sm", on_click = function()
 			edit(a)
 		end },
 		B.icon { icon = "trash", tooltip = "Delete", size = 15, on_click = function()
@@ -326,8 +325,8 @@ end
 
 local function proposalRow(a: any): any
 	return ui.column {
-		px = 16,
-		py = 14,
+		px = 20,
+		py = 16,
 		gap = 10,
 		ui.row {
 			gap = 12,
@@ -377,7 +376,7 @@ function P.automations(): any
 				title = "Waiting for you",
 				ui.column {
 					w_full = true,
-					rounded = 12,
+					rounded = T.radius.card,
 					border = 1,
 					border_color = C.warning_line,
 					bg = C.card,
@@ -418,13 +417,15 @@ local skillQuery = ui.state("skills_query", "")
 
 local function searchBox(): any
 	return ui.row {
-		h = 32,
+		h = 40,
 		px = 10,
 		gap = 8,
 		w_full = true,
 		items = "center",
 		rounded = T.radius.md,
 		bg = C.card,
+		border = 1,
+		border_color = C.line,
 		color = C.text_muted,
 		Icons.icon("search", 13),
 		ui.input {
@@ -448,7 +449,7 @@ end
 
 local function skillRow(s: { name: string, description: string, enabled: boolean, builtin: boolean }): any
 	return K.toggleRow {
-		lead = K.iconTile("book", if s.enabled then C.accent_text else nil, if s.enabled then C.accent_wash else nil),
+		lead = K.iconTile("book"),
 		title = s.name,
 		note = s.description,
 		on = function()

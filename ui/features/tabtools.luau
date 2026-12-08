@@ -24,16 +24,9 @@ local Tabtools = {}
 -- Set by the new-tab page (newtab.luau, which needs this module): give its field the keyboard.
 Tabtools.focusNewTab = function() end
 
--- Space and group colours are names; each shows as Kite's ink at that hue.
-local HUES: { [string]: number } = { blue = 245, green = 150, orange = 55, yellow = 90, red = 25, pink = 355, purple = 305 }
-Tabtools.COLORS = { "gray", "blue", "green", "yellow", "orange", "red", "pink", "purple" }
-function Tabtools.tint(name: string?, alpha: number?): string
-	local hue = HUES[name or "gray"]
-	if not hue then
-		return T.oklch(if T.dark then 0.72 else 0.55, 0.012, 60, alpha)
-	end
-	return T.oklch(if T.dark then 0.76 else 0.6, 0.12, hue, alpha)
-end
+-- Space and group colours are names (tokens.luau `group_colors`, `group_tint`).
+Tabtools.COLORS = T.group_colors
+Tabtools.tint = T.group_tint
 
 Tabtools.ICONS = { "circle", "home", "briefcase", "book", "code", "heart", "plane", "cart", "star", "bolt", "globe", "sparkle" }
 local function spaceIcon(name: string?): string
@@ -56,16 +49,45 @@ local function ago(t: number): string
 	return s // 86400 .. " d ago"
 end
 
+-- An eyebrow: caps, tracked 8%, muted.
 function Tabtools.caps(text: string, props: { [string]: any }?): any
 	local p: { [any]: any } = props or {}
 	p[1] = text
-	p.color = p.color or C.text_faint
+	p.color = p.color or C.text_muted
 	p.text_size = T.type.caps.size
 	p.weight = T.type.caps.weight
-	p.letter_spacing = 0.8
+	p.letter_spacing = T.type.caps.size * 0.08
 	return ui.text(p)
 end
 local caps = Tabtools.caps
+
+-- A status mark: a small sharp square in the status colour (a string, or a function of one).
+function Tabtools.mark(color: any): any
+	return ui.div { w = 8, h = 8, shrink = 0, bg = color }
+end
+
+-- The sidebar's padding, and what a lifted row or tile and the slot it left look like (tabs, folders, bookmarks).
+Tabtools.PAD = 12
+function Tabtools.lifted(props: { [any]: any }): { [any]: any }
+	props.items = "center"
+	props.rounded = T.radius.md
+	props.bg = C.selected
+	props.border = 1
+	props.border_color = C.line
+	props.shadow = T.shadow.raised
+	props.color = C.text
+	return props
+end
+function Tabtools.slot(props: { [any]: any }): any
+	props.absolute = true
+	props.rounded = T.radius.md
+	props.bg = C.line_subtle
+	props.border = 1
+	props.border_color = C.idle
+	props.border_dash = { 4, 4 }
+	props.pointer_events = false
+	return ui.div(props)
+end
 
 function Tabtools.commands()
 	ui.command { id = "switch_tab", title = "Next Recent Tab", menu = "Tab", key = "ctrl+tab", run = function()
@@ -85,8 +107,8 @@ function Tabtools.commands()
 	ui.command { id = "split_tabs", title = "Split View", menu = "Tab", run = function()
 		H.act("split_tabs")
 	end }
-	-- ⌘\ (Rust runs it too while a page has the keyboard): the new pane's field takes the keys.
-	ui.command { id = "split_new_tab", title = "Split with New Tab", menu = "View", key = "cmd+\\", reserved = true,
+	-- ⇧⌘\ (Rust runs it too while a page has the keyboard): the new pane's field takes the keys.
+	ui.command { id = "split_new_tab", title = "Split with New Tab", menu = "View", key = "cmd+shift+\\", reserved = true,
 		run = function()
 			H.act("split_new_tab")
 			Tabtools.focusNewTab()
@@ -116,8 +138,8 @@ local function spaceEditor(anchor: any): any
 		items = "stretch",
 		open = editOpen,
 		label = "Edit Space",
-		w = 268,
-		p = 14,
+		w = 288,
+		p = 16,
 		gap = 12,
 		placement = { side = "top", align = "start", offset = 6 },
 		anchor = anchor,
@@ -138,21 +160,20 @@ local function spaceEditor(anchor: any): any
 					return c ~= nil and spaceIcon(c.icon) == icon
 				end)
 				table.insert(icons, B.pressable {
-					w = 30,
-					h = 30,
+					w = 36,
+					h = 36,
 					justify = "center",
 					rounded = T.radius.sm,
 					label = icon,
 					bg = ui.tween(on, { from = C.clear, to = C.selected, duration = M.fast }),
 					color = function()
-						local c = currentSpace()
-						return if on:get() then Tabtools.tint(c and c.color) else C.text_muted
+						return if on:get() then C.text else C.text_muted
 					end,
 					hover = { bg = C.raised },
 					on_click = function()
 						H.act("edit_space", { id = s.id, icon = icon })
 					end,
-					Icons.icon(icon, 15),
+					Icons.icon(icon, 16),
 				})
 			end
 			local swatches = {}
@@ -164,30 +185,30 @@ local function spaceEditor(anchor: any): any
 				table.insert(swatches, B.pressable {
 					w = 24,
 					h = 24,
-					justify = "center",
-					rounded = T.radius.pill,
+					rounded = T.radius.xs,
 					label = color,
+					bg = Tabtools.tint(color),
 					border = 2,
 					border_color = ui.tween(on, { from = C.clear, to = C.text, duration = M.fast }),
 					on_click = function()
 						H.act("edit_space", { id = s.id, color = color })
 					end,
-					ui.div { w = 14, h = 14, rounded = T.radius.pill, bg = Tabtools.tint(color) },
 				})
 			end
 			return ui.column {
 				gap = 12,
-				ui.text { "Space", font = T.font.display, text_size = T.type.title.size + 2, weight = 500 },
+				ui.text { "Space", text_size = T.type.title.size + 2, weight = T.type.title.weight },
 				ui.input {
 					label = "Space name",
 					value = name,
-					h = S.field - 4,
-					px = 10,
+					h = S.field + 4,
+					px = 12,
 					rounded = T.radius.md,
 					bg = C.inset,
-					border = 1,
+					border = 1.5,
 					border_color = C.line,
 					color = C.text,
+					text_size = T.type.body.size,
 					focus = { border_color = C.accent },
 					caret_color = C.accent,
 					on_blur = save,
@@ -201,15 +222,16 @@ local function spaceEditor(anchor: any): any
 					end,
 				},
 				caps("MARK"),
-				ui.grid { cols = 6, gap = 4, table.unpack(icons) },
+				ui.grid { cols = 6, gap = 6, table.unpack(icons) },
 				caps("COLOUR"),
-				ui.row { gap = 4, table.unpack(swatches) },
+				ui.row { gap = 8, table.unpack(swatches) },
 			}
 		end,
 	}
 end
 
--- Tidy Tabs: the agent sorts the space's loose tabs into groups. While it works it carries the kite tail.
+-- Tidy Tabs: the agent sorts the space's loose tabs into groups. While it works it is an accent pill, its mark
+-- pulsing.
 local function tidyButton(): any
 	return ui.switch(function()
 		return if H.tidying:get() then "busy" else "idle"
@@ -218,36 +240,49 @@ local function tidyButton(): any
 			return B.pressable(Tip.add({
 				h = 20,
 				px = 6,
-				gap = 4,
-				rounded = T.radius.sm,
-				color = C.text_faint,
-				hover = { bg = C.raised, color = C.text_secondary },
+				gap = 6,
+				rounded = T.radius.xs,
+				color = C.text_muted,
+				hover = { bg = C.field, color = C.text },
 				role = "button",
 				label = "Tidy",
 				on_click = function()
 					H.act("tidy_tabs")
 				end,
-				Icons.icon("sparkle", 11),
+				Tabtools.mark(C.idle),
 				ui.text { "Tidy", text_size = T.type.small.size },
 			}, "Tidy tabs into groups"))
 		end,
 		busy = function()
-			return ui.row(Sh.fill({
+			local mark = ui.ref()
+			return ui.row {
 				h = 20,
-				px = 7,
-				gap = 4,
+				mr = 6,
+				px = 8,
+				gap = 6,
 				items = "center",
 				rounded = T.radius.pill,
 				bg = C.accent_wash,
 				border = 1,
-				border_color = C.accent_line,
-				color = C.accent_text,
+				border_color = C.accent,
+				color = C.text,
 				text_size = T.type.small.size,
-				weight = 500,
+				weight = 600,
 				label = "Tidying tabs",
-				Icons.icon("sparkle", 11),
+				ui.div {
+					ref = mark,
+					w = 8,
+					h = 8,
+					shrink = 0,
+					bg = C.accent,
+					on_mount = function()
+						if not M.reduced then
+							anime.animate(mark, { opacity = { 1, 0.3 }, duration = 600, loop = true, alternate = true, ease = M.ease.move })
+						end
+					end,
+				},
 				ui.text { "Tidying" },
-			}, Sh.recipe.loading, C.accent, 0.3))
+			}
 		end,
 	})
 end
@@ -257,12 +292,13 @@ end
 function Tabtools.header(narrow: () -> boolean): any
 	local over = ui.use_state(false)
 	return ui.row {
-		h = 22,
-		mx = 10,
-		gap = 2,
+		h = 20,
+		shrink = 0,
+		mx = Tabtools.PAD,
+		pr = 4,
 		items = "center",
 		justify = "end",
-		rounded = T.radius.sm,
+		rounded = T.radius.xs,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
@@ -301,8 +337,8 @@ function Tabtools.archive(anchor: any?): any
 		items = "stretch",
 		open = archiveOpen,
 		label = "Archive",
-		w = 320,
-		p = 0,
+		w = 340,
+		p = 16,
 		gap = 0,
 		placement = { side = "top", align = "start", offset = 6 },
 		anchor = anchor or B.icon { icon = "archive", tooltip = "Archive", on_click = function()
@@ -316,12 +352,14 @@ function Tabtools.archive(anchor: any?): any
 				end)
 				table.insert(hours, B.pressable {
 					press_scale = 1,
-					h = 24,
+					h = 32,
 					grow = 1,
 					justify = "center",
-					rounded = T.radius.sm,
-					text_size = T.type.small.size,
-					weight = 500,
+					rounded = 6,
+					text_size = T.type.note.size,
+					weight = function()
+						return if on:get() then 600 else 400
+					end,
 					bg = ui.tween(on, { from = C.clear, to = C.selected, duration = M.fast }),
 					color = ui.tween(on, { from = C.text_muted, to = C.text, duration = M.fast }),
 					hover = { color = C.text },
@@ -332,16 +370,15 @@ function Tabtools.archive(anchor: any?): any
 				})
 			end
 			return ui.column {
+				gap = 12,
 				ui.row {
-					px = 16,
-					pt = 14,
-					pb = 4,
+					h = 28,
 					items = "center",
-					ui.text { "Archive", grow = 1, font = T.font.display, text_size = T.type.title.size + 2, weight = 500 },
+					ui.text { "Archive", grow = 1, text_size = T.type.title.size + 2, weight = T.type.title.weight },
 					ui.show(function()
 						return #H.archive:get() > 0
 					end, function()
-						return B.button { "Clear", tone = "ghost", size = "sm", on_click = function()
+						return B.button { "Clear", tone = "ghost", size = "sm", color = C.text_muted, text_size = T.type.note.size, on_click = function()
 							H.act("clear_archive")
 						end }
 					end),
@@ -351,21 +388,19 @@ function Tabtools.archive(anchor: any?): any
 						local h = H.archive_hours:get()
 						return if h == 0 then "Tabs stay open until you close them." else "Tabs unused this long close into the archive. Pinned tabs stay."
 					end,
-					px = 16,
-					pb = 10,
 					color = C.text_muted,
-					text_size = T.type.small.size,
+					text_size = T.type.note.size,
 					wrap = true,
 				},
-				ui.row { mx = 12, p = 3, gap = 2, rounded = T.radius.md, bg = C.inset, table.unpack(hours) },
-				ui.div { h = 1, mt = 12, bg = C.line_subtle },
+				ui.row { h = 40, p = 4, rounded = T.radius.md, bg = C.inset, table.unpack(hours) },
+				ui.div { h = 1, bg = C.line },
 				ui.show(function()
 					return #H.archive:get() == 0
 				end, function()
 					return ui.column {
-						py = 22,
+						py = 12,
 						items = "center",
-						gap = 6,
+						gap = 8,
 						color = C.text_faint,
 						Icons.icon("archive", 20),
 						ui.text { "Nothing archived", color = C.text_muted, text_size = T.type.small.size },
@@ -381,31 +416,32 @@ function Tabtools.archive(anchor: any?): any
 							end
 							return list
 						end), function(a: any): any
+							-- The hover fill reaches 8 past the row's content, so the content stays on the panel's margin.
 							return B.pressable {
 								press_scale = 1,
-								mx = 6,
-								h = 46,
-								px = 10,
-								gap = 11,
+								mx = -8,
+								h = 48,
+								px = 8,
+								gap = 12,
 								rounded = T.radius.sm,
 								hover = { bg = C.raised },
 								label = "Restore " .. a.title,
 								on_click = function()
 									H.act("restore_archived", a.i - 1)
 								end,
-								ui.div { color = C.text_muted, Icons.icon("globe", 14) },
+								ui.div { color = C.text_muted, Icons.icon("globe", 16) },
 								ui.column {
 									grow = 1,
 									min_w = 0,
 									gap = 2,
-									ui.text { if a.title ~= "" then a.title else a.url, truncate = true },
+									ui.text { if a.title ~= "" then a.title else a.url, truncate = true, weight = 600 },
 									ui.text { host(a.url) .. " · " .. ago(a.closed), truncate = true, color = C.text_muted, text_size = T.type.small.size },
 								},
-								ui.div { color = C.text_faint, Icons.icon("reload", 13) },
+								ui.div { color = C.text_muted, Icons.icon("reload", 14) },
 							}
 						end, { key = function(a: any)
 							return a.url .. a.closed
-						end, py = 6 }),
+						end, gap = 12 }),
 					}
 				end),
 			}
@@ -413,7 +449,7 @@ function Tabtools.archive(anchor: any?): any
 	}
 end
 
--- The sidebar's foot: `lead` (the profile switcher), a mark per space (⌃1–9), a new space, the archive and `extra`
+-- The sidebar's foot: a mark per space (⌃1–9), a new space, the archive and `extra`
 -- (search and downloads).
 local function newSpace()
 	H.act("new_space", {})
@@ -435,19 +471,19 @@ function Tabtools.spacePicker(appItems: () -> { any }): any
 	return spaceEditor(Tabtools.archive(Menu.menu {
 		open = pickerOpen,
 		label = "Spaces",
-		w = 230,
+		-- Centred over the sidebar's centred space name: 8 in from the window's edge, as drawn.
+		w = 248,
 		placement = { side = "top", align = "center", offset = 6 },
 		anchor = B.pressable(Tip.add({
-			h = 26,
-			pl = 8,
-			pr = 6,
-			gap = 5,
+			h = 28,
+			px = 6,
+			gap = 8,
 			min_w = 0,
 			shrink = 1,
 			items = "center",
 			rounded = T.radius.sm,
-			color = C.text_secondary,
-			hover = { bg = C.raised, color = C.text },
+			color = C.text,
+			hover = { bg = C.field },
 			role = "button",
 			label = "Spaces",
 			on_click = function()
@@ -456,16 +492,10 @@ function Tabtools.spacePicker(appItems: () -> { any }): any
 			on_double_click = function()
 				editOpen:set(true)
 			end,
-			ui.div {
-				shrink = 0,
-				w = 7,
-				h = 7,
-				rounded = T.radius.pill,
-				bg = function()
-					local s = currentSpace()
-					return Tabtools.tint(s and s.color)
-				end,
-			},
+			Tabtools.mark(function()
+				local s = currentSpace()
+				return Tabtools.tint(s and s.color)
+			end),
 			ui.text {
 				function()
 					local s = currentSpace()
@@ -473,10 +503,10 @@ function Tabtools.spacePicker(appItems: () -> { any }): any
 				end,
 				min_w = 0,
 				truncate = true,
-				weight = 500,
+				weight = T.type.label.weight,
 				text_size = T.type.label.size,
 			},
-			ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_up", 11) },
+			ui.div { shrink = 0, color = C.text_muted, Icons.icon("chevron_up", 12) },
 		}, "Spaces")),
 		build = function()
 			local items = { Menu.header("SPACES") }
@@ -542,6 +572,19 @@ end)
 function Tabtools.inSplit(id: number): boolean
 	return table.find(H.split:get().tabs, id) ~= nil
 end
+-- A tab opened from a bookmark that is still there: the bookmark's row stands for it (features/bookmarks).
+local function inBookmark(id: number): boolean
+	local t = H.tab(id) :: any
+	if t == nil or t.bookmark == nil then
+		return false
+	end
+	for _, b in H.bookmarks:get() do
+		if b.id == t.bookmark then
+			return true
+		end
+	end
+	return false
+end
 local function inGrid(id: number): boolean
 	local t = H.tab(id) :: any
 	return t ~= nil and t.pinned and t.folder == nil
@@ -560,17 +603,30 @@ end
 -- Agent groups opened (group id as text → true); folded by default, so an agent's tabs don't fill the list.
 Tabtools.agentOpen = ui.state("agent_groups_open", {} :: { [string]: boolean })
 
--- How far a tab row sits in: its folders, and in an agent group one more (a subagent's tab two).
-function Tabtools.indent(id: number): number
+-- How far the rows inside `folder` sit in, in points (tracked): 12 under a tab group's header (their bar follows),
+-- 18 under a folder's (in line with its icon).
+local GROUP_IN, FOLDER_IN = 12, 18
+function Tabtools.folderInset(folder: number?): number
+	local x = 0
+	local f = if folder then H.folder(folder) else nil
+	while f do
+		x += if f.color then GROUP_IN else FOLDER_IN
+		f = if f.parent then H.folder(f.parent) else nil
+	end
+	return x
+end
+
+-- How far a tab row sits in: its folders, and in an agent group one step (a subagent's tab two).
+function Tabtools.inset(id: number): number
 	local t = H.tab(id) :: any
 	if not t then
 		return 0
 	end
 	local g = Tabtools.agentGroup(id)
 	if g then
-		return if t.agent_chat ~= g then 2 else 1
+		return if t.agent_chat ~= g then 2 * GROUP_IN else GROUP_IN
 	end
-	return Tabtools.depth(t.folder)
+	return Tabtools.folderInset(t.folder)
 end
 
 -- The tabs of agent group `g` in the list (tracked): the chat's own first, then its subagents'.
@@ -615,7 +671,7 @@ Tabtools.rows = ui.computed(function(): { any }
 	local split = Tabtools.splitTabs:get()
 	local base = {}
 	for _, key in H.rows:get() do
-		if not (type(key) == "number" and (table.find(split, key) or inGrid(key))) then
+		if not (type(key) == "number" and (table.find(split, key) or inGrid(key) or inBookmark(key))) then
 			table.insert(base, key)
 		end
 	end
@@ -733,20 +789,21 @@ Tabtools.dropFolder = ui.state("drop_folder", 0)
 Tabtools.splitSide = ui.state("split_side", "")
 -- Tabs dropped beside the page so far: the split preview is built again at each, so it doesn't ease away.
 Tabtools.splitDrops = ui.state("split_drops", 0)
--- A dragged tab's chip hides over the page: the split preview's pane already shows the tab there.
-function Tabtools.chipOpacity(): number
-	return if Tabtools.splitSide:get() ~= "" then 0 else 1
+-- A dragged tab's chip tilts a little over the page, where letting go splits it (degrees, for `rotate`). A plain
+-- value, not a tween: the drag preview is drawn outside the window's tree and has no frame clock to ease on.
+function Tabtools.chipTilt(): number
+	return if Tabtools.splitSide:get() ~= "" then 4 else 0
 end
 -- Where a tab dragged over the pinned grid would land: `before` that tile (0: last). The grid shows it there.
 Tabtools.pinPreview = ui.state("pin_preview", nil :: { tab: number, before: number }?)
 
--- The pinned grid's tabs (tracked): pinned tabs outside folders, with a tab dragged over it where it would land.
+-- The pinned grid's tabs (tracked): the space's profile's pinned tabs outside folders, with a tab dragged over it where it would land.
 Tabtools.pinned = ui.computed(function(): { number }
 	local preview = Tabtools.pinPreview:get()
 	local ids = {}
 	for _, t in H.tabs:get() do
 		local p = t :: any
-		if p.pinned and p.folder == nil and not (preview and preview.tab == t.id) then
+		if p.pinned and p.folder == nil and p.visible ~= false and not (preview and preview.tab == t.id) then
 			table.insert(ids, t.id)
 		end
 	end
@@ -819,13 +876,17 @@ function Tabtools.folderRow(id: number): any
 	local lifted = ui.computed(function()
 		return Tabtools.draggingFolder:get() == id
 	end)
+	local function inset(): number
+		local f = folder()
+		return Tabtools.PAD + Tabtools.folderInset(f and f.parent)
+	end
 	return ui.row {
-		pt = 4,
-		pl = function()
-			local f = folder()
-			return 10 + Tabtools.depth(f and f.parent) * 14
-		end,
-		pr = 10,
+		relative = true,
+		pl = inset,
+		pr = Tabtools.PAD,
+		ui.show(lifted, function()
+			return Tabtools.slot { left = inset, right = Tabtools.PAD, top = 0, bottom = 0 }
+		end),
 		B.pressable {
 		press_scale = 1,
 		opacity = ui.tween(lifted, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
@@ -840,47 +901,37 @@ function Tabtools.folderRow(id: number): any
 		end,
 		drag_preview = function()
 			local f = folder()
-			return ui.row {
-				w = H.sidebar_width:peek() - 20 - Tabtools.depth(f and f.parent) * 14,
-				h = S.row,
-				pl = 9,
-				pr = 8,
-				gap = 8,
-				items = "center",
-				rounded = T.radius.md,
-				bg = C.elevated,
-				border = 1,
-				border_color = C.line,
-				shadow = T.shadow.raised,
+			return ui.row(Tabtools.lifted {
+				w = H.sidebar_width:peek() - Tabtools.PAD - inset(),
+				h = S.tab_row,
+				px = 10,
+				gap = 10,
 				opacity = 0.92,
-				color = color() or C.text_secondary,
-				ui.div { w = 12 },
-				if f and f.color then ui.div { w = 16, items = "center", ui.div { w = 9, h = 9, rounded = 3, bg = color() } }
-					else Icons.icon("folder", 15),
-				ui.text { if f then f.name else "", grow = 1, truncate = true, text_size = T.type.label.size,
+				ui.div { w = 8 },
+				if f and f.color then ui.div { w = 10, h = 10, shrink = 0, bg = color() } else Icons.icon("folder", 16),
+				ui.text { if f then f.name else "", grow = 1, truncate = true, text_size = T.type.tab.size,
 					weight = T.type.label.weight },
-			}
+			})
 		end,
-		h = S.row,
+		h = S.tab_row,
 		grow = 1,
 		min_w = 0,
-		pl = 9,
-		pr = 8,
-		gap = 8,
+		px = 8.5,
+		gap = 10,
 		rounded = T.radius.md,
-		color = C.text_secondary,
+		-- A tab group wears a wash of its colour; a tab dragged over the row lights it in the accent (the tab goes
+		-- inside; a folded one opens as the drag rests on it).
 		bg = function()
 			if over:get() then
 				return C.accent_wash
 			end
-			return color(0.11) or C.clear
+			return color(0.12) or C.clear
 		end,
-		-- A tab dragged over it: lit, the tab goes inside (a folded one opens as the drag rests on it).
-		border = 1,
+		border = 1.5,
 		border_color = function()
 			return if over:get() then C.accent else C.clear
 		end,
-		hover = { bg = C.raised },
+		hover = { bg = C.field },
 		label = function()
 			local f = folder()
 			return if f then f.name else ""
@@ -944,7 +995,7 @@ function Tabtools.folderRow(id: number): any
 					name:set(if f then f.name else "")
 					renaming:set(id)
 				end },
-				ui.submenu { label = "Colour", open = ui.state("folder_color_sub", false), table.unpack(colors) },
+				Menu.submenu { label = "Colour", open = ui.state("folder_color_sub", false), table.unpack(colors) },
 				ui.menu_item { "New Folder Inside", on_click = function()
 					H.act("new_folder", { name = "Folder", pinned = f ~= nil and f.space == nil, parent = id })
 				end },
@@ -955,25 +1006,23 @@ function Tabtools.folderRow(id: number): any
 		end,
 		-- The chevron turns as the folder folds; its rows come and go with the list's motion.
 		ui.div {
-			w = 12,
+			w = 8,
+			shrink = 0,
 			items = "center",
-			color = C.text_faint,
+			justify = "center",
+			color = C.text_muted,
 			rotate = ui.tween(open, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
 			Icons.icon("chevron_right", 12),
 		},
-		ui.div {
-			color = function()
-				return color() or C.text_muted
-			end,
-			ui.show(function()
-				local f = folder()
-				return f ~= nil and f.color ~= nil
-			end, function()
-				return ui.div { w = 16, items = "center", ui.div { w = 9, h = 9, rounded = 3, bg = color() } }
-			end, function()
-				return Icons.icon("folder", 15)
-			end),
-		},
+		-- A tab group's mark: a square in its colour; a folder's: the folder.
+		ui.show(function()
+			local f = folder()
+			return f ~= nil and f.color ~= nil
+		end, function()
+			return ui.div { w = 10, h = 10, shrink = 0, bg = color }
+		end, function()
+			return ui.div { shrink = 0, color = C.text_muted, Icons.icon("folder", 16) }
+		end),
 		ui.show(function()
 			return renaming:get() == id
 		end, function()
@@ -981,15 +1030,15 @@ function Tabtools.folderRow(id: number): any
 				label = "Folder name",
 				value = name,
 				grow = 1,
-				h = 22,
+				h = 24,
 				px = 4,
 				rounded = T.radius.xs,
 				bg = C.inset,
-				border = 1,
+				border = 1.5,
 				border_color = C.accent,
 				color = C.text,
 				caret_color = C.accent,
-				text_size = T.type.label.size,
+				text_size = T.type.tab.size,
 				autofocus = true,
 				on_blur = commit,
 				on_key = function(e)
@@ -1004,6 +1053,7 @@ function Tabtools.folderRow(id: number): any
 				end,
 			}
 		end, function()
+			-- A group's name in its colour, semibold (white while a tab is over it); a folder's muted.
 			return ui.text {
 				function()
 					local f = folder()
@@ -1011,10 +1061,15 @@ function Tabtools.folderRow(id: number): any
 				end,
 				grow = 1,
 				truncate = true,
-				text_size = T.type.label.size,
-				weight = T.type.label.weight,
+				text_size = T.type.tab.size,
+				weight = function()
+					return if color() then T.type.label.weight else T.type.tab.weight
+				end,
 				color = function()
-					return color() or C.text_secondary
+					if over:get() then
+						return C.text
+					end
+					return color() or C.text_muted
 				end,
 			}
 		end),
@@ -1028,7 +1083,7 @@ function Tabtools.folderRow(id: number): any
 				end
 				return if n > 0 then tostring(n) else ""
 			end,
-			color = C.text_faint,
+			color = C.text_muted,
 			text_size = T.type.small.size,
 			tabular = true,
 		},
@@ -1073,10 +1128,10 @@ function Tabtools.tabMenu(id: number): { any }
 		end },
 	}
 	if #moves > 0 then
-		table.insert(items, ui.submenu { label = "Move to Space", open = ui.state("tab_menu_spaces", false), table.unpack(moves) })
+		table.insert(items, Menu.submenu { label = "Move to Space", open = ui.state("tab_menu_spaces", false), table.unpack(moves) })
 	end
 	if #folders > 0 then
-		table.insert(items, ui.submenu { label = "Move to Folder", open = ui.state("tab_menu_folders", false), table.unpack(folders) })
+		table.insert(items, Menu.submenu { label = "Move to Folder", open = ui.state("tab_menu_folders", false), table.unpack(folders) })
 	end
 	if tab.folder then
 		table.insert(items, ui.menu_item { "Remove From Folder", on_click = function()
@@ -1095,10 +1150,11 @@ end
 
 -- ── Over the page card ──────────────────────────────────────────────────────────────────────────────────────────
 
--- The peek: Rust shows its page 32 points in from the card's sides and bottom and 44 from its top; this dims the
--- rest of the card around it, frames it, and puts its bar in the top margin.
+-- The peek: Rust shows its page 20 points in from the card's sides and bottom and 74 from its top (tabs.rs
+-- PEEK_INSET); this dims the rest of the card around it, frames it, and puts its header (the title, the address,
+-- Open as Tab) in the top margin, a raised card of its own.
 local function peekFrame(): any
-	local P, TOP = 32, 44
+	local P, TOP = 20, 74
 	local function band(props: { [string]: any }): any
 		props.absolute = true
 		props.bg = C.scrim
@@ -1136,20 +1192,20 @@ local function peekFrame(): any
 				top = TOP - 1,
 				bottom = P - 1,
 				border = 1,
-				border_color = C.line_strong,
+				border_color = C.line,
 				pointer_events = false,
 			},
 			ui.row {
 				absolute = true,
 				left = P,
 				right = P,
-				top = 6,
-				h = 32,
-				pl = 12,
-				pr = 3,
-				gap = 8,
+				top = 14,
+				h = 48,
+				pl = 16,
+				pr = 10,
+				gap = 10,
 				items = "center",
-				rounded = T.radius.md,
+				rounded = T.radius.lg,
 				bg = C.elevated,
 				border = 1,
 				border_color = C.line,
@@ -1163,7 +1219,7 @@ local function peekFrame(): any
 					end,
 					shrink = 1,
 					truncate = true,
-					weight = 500,
+					weight = T.type.label.weight,
 					text_size = T.type.label.size,
 				},
 				ui.text {
@@ -1174,15 +1230,15 @@ local function peekFrame(): any
 					grow = 1,
 					truncate = true,
 					color = C.text_muted,
-					text_size = T.type.small.size,
+					text_size = T.type.note.size,
 				},
 				ui.show(function()
 					local p = H.peek:get()
 					return p ~= nil and p.loading
 				end, function()
-					return ui.div(Sh.fill({ w = 40, h = 4, rounded = 2, bg = C.raised }, Sh.recipe.loading, C.accent, 0.8))
+					return ui.div(Sh.fill({ w = 40, h = 4, rounded = 2, bg = C.field }, Sh.recipe.loading, C.accent, 0.8))
 				end),
-				B.button { "Open as Tab", size = "sm", icon = "external", h = 26, on_click = function()
+				B.button { "Open as Tab", size = "sm", icon = "external", on_click = function()
 					H.act("peek_to_tab")
 				end },
 				B.icon { icon = "close", tooltip = "Close", keys = "esc", on_click = function()
@@ -1193,8 +1249,7 @@ local function peekFrame(): any
 	end)
 end
 
--- A tab's picture for the switcher and the hover card: its last screenshot, else a dithered stand-in with its
--- title.
+-- A tab's picture for the switcher and the hover card: its last screenshot, else a stand-in with its title.
 function Tabtools.picture(id: number, props: { [string]: any }): any
 	local function src(): string?
 		local t = H.tab(id) :: any
@@ -1223,14 +1278,14 @@ function Tabtools.picture(id: number, props: { [string]: any }): any
 					local t = H.tab(id)
 					return if t then t.title else ""
 				end,
-				font = T.font.display,
 				text_size = T.type.title.size,
+				weight = T.type.title.weight,
 				color = C.text_secondary,
 				truncate = true,
 			},
-			ui.div(Sh.fill({ h = 6, w = "86%", rounded = 2, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.25)),
-			ui.div(Sh.fill({ h = 6, w = "70%", rounded = 2, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.25)),
-			ui.div(Sh.fill({ h = 6, w = "78%", rounded = 2, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.25)),
+			ui.div { h = 6, w = "86%", rounded = 2, bg = C.field },
+			ui.div { h = 6, w = "70%", rounded = 2, bg = C.field },
+			ui.div { h = 6, w = "78%", rounded = 2, bg = C.field },
 		}
 	end))
 	return ui.div(props)
@@ -1265,6 +1320,7 @@ function Tabtools.monogram(url: string, size: number): any
 	for i = 1, #name do
 		hue = (hue * 31 + string.byte(name, i)) % 360
 	end
+	local fill, ink = T.monogram(hue)
 	return ui.div {
 		w = size,
 		h = size,
@@ -1272,8 +1328,8 @@ function Tabtools.monogram(url: string, size: number): any
 		rounded = math.floor(size / 4),
 		items = "center",
 		justify = "center",
-		bg = T.oklch(if T.dark then 0.42 else 0.86, 0.07, hue),
-		color = T.oklch(if T.dark then 0.92 else 0.32, 0.05, hue),
+		bg = fill,
+		color = ink,
 		ui.text { string.upper(string.sub(name, 1, 1)), text_size = math.floor(size * 0.62), weight = 700 },
 	}
 end
@@ -1294,12 +1350,12 @@ local function switcher(): any
 	end)
 	local function card(id: number): any
 		local panes = if Tabtools.inSplit(id) then H.split:peek().tabs else { id }
-		local pictures: { any } = { gap = 3 }
+		local pictures: { any } = { gap = 4 }
 		local icons = {}
 		for _, t in panes do
-			table.insert(pictures, Tabtools.picture(t, { h = 104, grow = 1, min_w = 0, rounded = T.radius.md, border = 1,
-				border_color = C.line_subtle }))
-			table.insert(icons, Tabtools.favicon(t, 14))
+			table.insert(pictures, Tabtools.picture(t, { h = 100, grow = 1, min_w = 0, rounded = T.radius.md, bg = C.window,
+				border = 1, border_color = C.line }))
+			table.insert(icons, Tabtools.favicon(t, 12))
 		end
 		local picked = ui.computed(function()
 			local s = H.switcher:get()
@@ -1309,13 +1365,11 @@ local function switcher(): any
 			press_scale = 1,
 			direction = "column",
 			items = "stretch",
-			w = if #panes > 1 then 240 else 176,
-			p = 5,
-			gap = 7,
-			rounded = T.radius.lg,
-			bg = ui.tween(picked, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
-			border = 1,
-			border_color = ui.tween(picked, { from = C.clear, to = C.accent_line, duration = M.fast, ease = M.ease.out }),
+			w = if #panes > 1 then 300 else 220,
+			p = 6,
+			gap = 8,
+			relative = true,
+			rounded = 12,
 			hover = { bg = C.raised },
 			label = function()
 				local t = H.tab(id)
@@ -1324,12 +1378,26 @@ local function switcher(): any
 			on_click = function()
 				H.act("switcher_pick", id)
 			end,
+			-- The picked card: lit, with the accent stroke and its glow. The layer fades in and out; its shadow is
+			-- never animated.
+			ui.div {
+				absolute = true,
+				left = 0,
+				top = 0,
+				right = 0,
+				bottom = 0,
+				rounded = 12,
+				bg = C.selected,
+				border = 1.5,
+				border_color = C.accent,
+				shadow = T.shadow.glow,
+				pointer_events = false,
+				opacity = ui.tween(picked, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
+			},
 			-- A split is one card: its panes' pictures side by side, its tabs' icons and titles.
 			ui.row(pictures),
 			ui.row {
-				px = 4,
-				pb = 3,
-				gap = 7,
+				gap = 8,
 				items = "center",
 				table.unpack(icons),
 				ui.text {
@@ -1343,7 +1411,7 @@ local function switcher(): any
 					end,
 					grow = 1,
 					truncate = true,
-					text_size = T.type.small.size,
+					text_size = T.type.note.size,
 					weight = function()
 						return if picked:get() then 600 else 400
 					end,
@@ -1360,36 +1428,29 @@ local function switcher(): any
 			right = 0,
 			top = 0,
 			bottom = 0,
+			px = 20,
 			items = "center",
 			justify = "center",
 			bg = C.scrim,
 			pointer_events = true,
 			ui.column(Menu.panel {
-				p = 10,
-				gap = 10,
+				p = 20,
+				gap = 14,
 				rounded = T.radius.xl,
-				shadow = T.shadow.overlay,
-				max_w = 760,
-				caps("RECENT TABS", { px = 6, pt = 4 }),
+				shadow = T.shadow.raised,
+				max_w = 968,
+				caps("RECENT TABS"),
 				ui.each(ids, card, { key = function(id: number)
 					return id
-				end, direction = "row", flex_wrap = true, gap = 6 }),
-				ui.row {
-					px = 6,
-					pb = 2,
-					gap = 16,
-					color = C.text_faint,
-					text_size = T.type.small.size,
-					ui.text { "Release ⌃ to switch" },
-					ui.text { "⇧ goes back" },
-					ui.text { "esc cancels" },
-				},
+				end, direction = "row", flex_wrap = true, gap = 14 }),
+				ui.text { "Release ⌃ to switch  ·  ⇧ goes back  ·  esc cancels", color = C.text_muted,
+					text_size = T.type.small.size },
 			}),
 		}
 	end)
 end
 
--- A handle in each gap between split panes: a pill that lights as the pointer takes it; dragging moves it
+-- A handle in each gap between split panes: a grip that lights as the pointer takes it; dragging moves it
 -- (`set_divider`), a double click closes the split.
 local function dividers(): any
 	local width = ui.use_state(0)
@@ -1448,9 +1509,9 @@ local function dividers(): any
 			end,
 			ui.div {
 				w = 4,
-				h = ui.tween(lit, { from = 36, to = 64, duration = M.base, ease = M.ease.out }),
-				rounded = 2,
-				bg = ui.tween(lit, { from = C.line_strong, to = C.accent, duration = M.fast, ease = M.ease.out }),
+				h = 48,
+				rounded = T.radius.pill,
+				bg = ui.tween(lit, { from = C.idle, to = C.accent, duration = M.fast, ease = M.ease.out }),
 			},
 		}
 	end
@@ -1484,12 +1545,18 @@ local function dividers(): any
 	}
 end
 
--- A split's panes as separate cards: a thin frame around each, brighter on the focused pane.
-local function frames(): any
+-- The glow of a split's focused pane: a filled card with the accent glow, one per pane, laid UNDER the page card
+-- (shell.luau), so the pane covers its fill and only the glow shows around it. It fades with the pane's accent
+-- stroke; the shadow itself never animates.
+function Tabtools.splitGlow(): any
 	local width = ui.use_state(0)
 	local panes = ui.computed(function(): { number }
 		local split = H.split:get()
 		return if split.shown then split.tabs else {}
+	end)
+	-- A tab dragged over the page moves the panes (the split preview): this fades until it's done.
+	local previewing = ui.computed(function()
+		return Tabtools.splitSide:get() ~= ""
 	end)
 	return ui.div {
 		absolute = true,
@@ -1498,6 +1565,66 @@ local function frames(): any
 		top = 0,
 		bottom = 0,
 		pointer_events = false,
+		opacity = ui.tween(previewing, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
+		on_resize = function(size: any)
+			width:set(size.w)
+		end,
+		ui.each(panes, function(id: number): any
+			local function at(): number
+				return table.find(H.split:get().tabs, id) or 1
+			end
+			return ui.div {
+				absolute = true,
+				top = 0,
+				bottom = 0,
+				left = function()
+					return (Tabtools.pane(width:get(), at()))
+				end,
+				w = function()
+					local _, w = Tabtools.pane(width:get(), at())
+					return w
+				end,
+				rounded = T.radius.card,
+				bg = C.page,
+				shadow = T.shadow.glow,
+				opacity = ui.tween(ui.computed(function()
+					local t = H.tab(id)
+					return t ~= nil and t.active
+				end), { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
+			}
+		end, {
+			key = function(id: number)
+				return id
+			end,
+			absolute = true,
+			left = 0,
+			top = 0,
+			right = 0,
+			bottom = 0,
+		}),
+	}
+end
+
+-- A split's panes as separate cards: a hairline around each, and on the focused pane the accent stroke. (Its glow
+-- is `Tabtools.splitGlow`, under the page card: a shadow on a frame with no fill paints over the page inside it.)
+local function frames(): any
+	local width = ui.use_state(0)
+	local panes = ui.computed(function(): { number }
+		local split = H.split:get()
+		return if split.shown then split.tabs else {}
+	end)
+	-- A tab dragged over the page moves the panes (the split preview): this fades until it's done.
+	local previewing = ui.computed(function()
+		return Tabtools.splitSide:get() ~= ""
+	end)
+	return ui.div {
+		absolute = true,
+		left = 0,
+		right = 0,
+		top = 0,
+		bottom = 0,
+		pointer_events = false,
+		opacity = ui.tween(previewing, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
 		on_resize = function(size: any)
 			width:set(size.w)
 		end,
@@ -1518,11 +1645,22 @@ local function frames(): any
 				end,
 				rounded = T.radius.card,
 				border = 1,
-				-- The focused pane's frame: it moves as a click in another pane makes that one active.
-				border_color = ui.tween(ui.computed(function()
-					local t = H.tab(id)
-					return t ~= nil and t.active
-				end), { from = C.line_subtle, to = C.line_strong, duration = M.base, ease = M.ease.out }),
+				border_color = C.line,
+				-- The focused pane's frame: it fades over as a click in another pane makes that one active.
+				ui.div {
+					absolute = true,
+					left = -1,
+					top = -1,
+					right = -1,
+					bottom = -1,
+					rounded = T.radius.card,
+					border = 1.5,
+					border_color = C.accent,
+					opacity = ui.tween(ui.computed(function()
+						local t = H.tab(id)
+						return t ~= nil and t.active
+					end), { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
+				},
 			}
 		end, {
 			key = function(id: number)

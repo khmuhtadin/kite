@@ -21,7 +21,8 @@ local BUILT_IN = {
 	{ "Reopen closed tab", "cmd+shift+t" },
 	{ "New private tab", "cmd+shift+n" },
 	{ "Bookmark this page", "cmd+d" },
-	{ "Split with a new tab", "cmd+\\" },
+	{ "Copy the page's link without tracking", "cmd+shift+c" },
+	{ "Split with a new tab", "cmd+shift+\\" },
 	{ "Switch tabs", "ctrl+tab" },
 	{ "Switch spaces", "ctrl+1–9" },
 	{ "Zoom in / out / actual size", "cmd+= · cmd+- · cmd+0" },
@@ -43,12 +44,15 @@ local function keycap(keys: string): string
 end
 
 local function keys(text: any): any
-	return ui.text {
-		text,
-		color = C.text_secondary,
-		font = T.font.mono,
-		text_size = T.type.mono.size,
-		truncate = true,
+	return ui.row {
+		px = 8,
+		h = 24,
+		items = "center",
+		shrink = 0,
+		rounded = T.radius.xs,
+		border = 1,
+		border_color = C.line,
+		ui.text { text, color = C.text_secondary, text_size = T.type.small.size },
 	}
 end
 
@@ -58,6 +62,7 @@ function P.page(): any
 		local rows = {}
 		for _, c in g.ids do
 			table.insert(rows, K.row {
+				py = 12,
 				title = c[2],
 				control = keys(function()
 					local k = H.shortcuts:get().keys[c[1]]
@@ -69,7 +74,7 @@ function P.page(): any
 	end
 	local fixed = {}
 	for _, f in BUILT_IN do
-		table.insert(fixed, K.row { title = f[1], control = keys(keycap(f[2])) })
+		table.insert(fixed, K.row { py = 12, title = f[1], control = keys(keycap(f[2])) })
 	end
 	return K.page(
 		"Keyboard shortcuts",

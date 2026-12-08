@@ -1,6 +1,6 @@
 --!strict
 -- Computer use while it happens: a red banner over the page card ("Agent is controlling Mail", Stop), and a live
--- card — the app's window after the agent's last action, its step, Take over — in the Activity view and in the
+-- card, red-lined — the app's window after the agent's last action, its step, Take over — in the Activity view and in the
 -- open chat's panel. Stop and Take over end the chat's turn (`computer_stop`); Esc twice in any app does too.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -38,9 +38,8 @@ local function keycap(text: string): any
 		h = 18,
 		rounded = T.radius.xs,
 		border = 1,
-		border_color = C.danger_line,
-		color = C.danger_text,
-		font = T.font.mono,
+		border_color = C.danger,
+		color = C.danger,
 		text_size = 11,
 		line_height = 16,
 	}
@@ -53,28 +52,28 @@ function Computer.banner(): any
 	end, function()
 		return ui.row {
 			shrink = 0,
-			mb = 6,
-			h = 38,
-			pl = 12,
-			pr = 6,
+			mb = 8,
+			h = 46,
+			pl = 14,
+			pr = 8,
 			gap = 10,
 			items = "center",
 			rounded = T.radius.md,
 			bg = C.danger_wash,
 			border = 1,
-			border_color = C.danger_line,
+			border_color = C.danger,
 			role = "status",
 			label = function()
 				return "An agent is controlling " .. apps(active())
 			end,
-			ui.div { w = 8, h = 8, rounded = T.radius.pill, bg = C.danger, shrink = 0 },
+			ui.div { w = 8, h = 8, bg = C.danger, shrink = 0 },
 			ui.text {
 				function()
 					local list = active()
 					return (if #list > 1 then "Agents are controlling " else "Agent is controlling ") .. apps(list)
 				end,
-				weight = 600,
-				color = C.danger_text,
+				weight = T.type.label.weight,
+				color = C.danger,
 				truncate = true,
 			},
 			ui.text {
@@ -85,11 +84,10 @@ function Computer.banner(): any
 				grow = 1,
 				truncate = true,
 				color = C.text_muted,
-				font = T.font.mono,
-				text_size = 11.5,
+				text_size = 13,
 			},
-			ui.row { gap = 3, items = "center", shrink = 0, keycap("esc"), keycap("esc") },
-			B.button { "Stop", tone = "danger", size = "sm", icon = "stop", on_click = function()
+			ui.row { gap = 6, items = "center", shrink = 0, keycap("esc"), keycap("esc") },
+			B.button { "Stop", tone = "danger", size = "sm", text_size = 13, on_click = function()
 				H.act("computer_stop", {})
 			end },
 		}
@@ -116,9 +114,9 @@ local function picture(chat: number, h: number): any
 		relative = true,
 		rounded = T.radius.md,
 		overflow = "hidden",
-		bg = C.page,
+		bg = C.window,
 		border = 1,
-		border_color = C.line_subtle,
+		border_color = C.line,
 		ui.show(function()
 			local a = control(chat)
 			return a ~= nil and a.frame ~= nil
@@ -135,16 +133,16 @@ local function picture(chat: number, h: number): any
 				justify = "center",
 				direction = "column",
 				gap = 6,
-				color = C.text_muted,
-				Icons.icon("monitor", 22),
+				color = C.text,
+				Icons.icon("monitor", 20),
 				ui.text { function()
 					local a = control(chat)
 					return if a then a.app else ""
-				end, text_size = T.type.small.size, weight = 500 },
+				end, text_size = 13 },
 				ui.text {
 					if H.computer:peek().screen_recording then "Picture after the next step" else "No picture: Screen Recording is off",
-					text_size = 11.5,
-					color = C.text_faint,
+					text_size = 12,
+					color = C.text_muted,
 				},
 			}, Sh.recipe.skeleton, C.text, 0.18))
 		end),
@@ -152,7 +150,7 @@ local function picture(chat: number, h: number): any
 end
 
 local function takeOver(chat: number): any
-	return B.button { "Take over", size = "sm", icon = "hand", on_click = function()
+	return B.button { "Take over", size = "sm", text_size = 13, icon = "hand", on_click = function()
 		H.act("computer_stop", { chat = chat })
 	end }
 end
@@ -164,25 +162,26 @@ function Computer.card(chat: number): any
 	end
 	return ui.column {
 		w = 318,
-		p = 6,
+		p = 10,
 		rounded = T.radius.lg,
-		bg = C.card,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.danger_line,
-		picture(chat, 186),
+		border_color = C.danger,
+		shadow = T.shadow.raised,
+		picture(chat, 170),
 		ui.column {
-			px = 8,
-			pt = 11,
-			pb = 6,
-			gap = 7,
+			px = 4,
+			pt = 12,
+			pb = 4,
+			gap = 8,
 			ui.row {
-				gap = 8,
+				gap = 10,
 				items = "center",
-				ui.div { color = C.danger_text, Icons.icon("pointer", 14) },
+				ui.div { w = 8, h = 8, shrink = 0, bg = C.danger },
 				ui.text { function()
 					local a = it()
 					return if a then "Controlling " .. a.app else ""
-				end, grow = 1, truncate = true, weight = 500, text_size = T.type.label.size },
+				end, grow = 1, truncate = true, weight = T.type.label.weight, text_size = T.type.label.size },
 			},
 			ui.row {
 				gap = 8,
@@ -191,13 +190,13 @@ function Computer.card(chat: number): any
 				ui.text { function()
 					local a = it()
 					return if a then a.title else ""
-				end, shrink = 1, truncate = true, color = C.text_muted, text_size = T.type.small.size },
+				end, shrink = 1, truncate = true, color = C.text_muted, text_size = 13 },
 				ui.text { function()
 					local a = it()
 					return if a then a.step else ""
-				end, grow = 1, truncate = true, color = C.text_secondary, font = T.font.mono, text_size = 11.5 },
+				end, grow = 1, truncate = true, color = C.text, weight = T.type.label.weight, text_size = 13 },
 			},
-			ui.row { gap = 6, pt = 3, takeOver(chat) },
+			ui.row { gap = 6, pt = 4, takeOver(chat) },
 		},
 	}
 end
@@ -218,32 +217,33 @@ function Computer.panel(): any
 		return if chat and control(chat.id) then chat.id else nil
 	end, function(chat: number)
 		return ui.column {
-			mx = 12,
-			mb = 10,
-			p = 8,
-			gap = 8,
-			rounded = T.radius.lg,
-			bg = C.card,
+			mx = 8,
+			mb = 12,
+			p = 10,
+			gap = 10,
+			rounded = T.radius.xl,
+			bg = C.elevated,
 			border = 1,
-			border_color = C.danger_line,
-			picture(chat, 150),
+			border_color = C.danger,
+			shadow = T.shadow.raised,
+			picture(chat, 130),
 			ui.row {
-				px = 4,
-				gap = 8,
+				px = 6,
+				pb = 2,
+				gap = 12,
 				items = "center",
-				ui.div { color = C.danger_text, Icons.icon("pointer", 14) },
+				ui.div { w = 8, h = 8, shrink = 0, bg = C.danger },
 				ui.column {
 					grow = 1,
 					min_w = 0,
-					gap = 2,
 					ui.text { function()
 						local a = control(chat)
 						return if a then "Controlling " .. a.app else ""
-					end, weight = 500, truncate = true },
+					end, weight = T.type.label.weight, text_size = T.type.label.size, truncate = true },
 					ui.text { function()
 						local a = control(chat)
 						return if a then a.step else ""
-					end, color = C.text_muted, font = T.font.mono, text_size = 11.5, truncate = true },
+					end, color = C.text_muted, text_size = 13, truncate = true },
 				},
 				takeOver(chat),
 			},

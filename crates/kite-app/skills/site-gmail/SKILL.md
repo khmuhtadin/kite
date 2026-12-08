@@ -5,6 +5,13 @@ description: Site knowledge for Gmail (mail.google.com). Use when reading, searc
 
 # Gmail
 
+## Accounts first
+- Users often have several Google accounts (work, personal). Before searching, find which `/u/<N>/` index holds the address the user means.
+- Click the avatar (top right) to see every signed-in account; the order there is the `<N>` order. `memory_search` and recent tabs often hint at the right one.
+- List without a tab (unverified): GET `https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&json=standard` from an accounts.google.com tab returns each signed-in email in index order.
+- A search that comes back empty may just be the wrong account: try the other indexes before saying nothing was found.
+- Thread ids are per account: the same conversation has a different id under `/u/0/` and `/u/1/`.
+
 ## URL patterns
 - Account: `https://mail.google.com/mail/u/<N>/` where N is 0, 1, 2... in sign-in order. Check the account shown in the page before acting.
 - Search: `https://mail.google.com/mail/u/0/#search/<url-encoded query>`.
@@ -23,10 +30,23 @@ description: Site knowledge for Gmail (mail.google.com). Use when reading, searc
 - Open a thread by clicking its row ref; then `text` reads the whole conversation.
 - Long threads collapse older messages: click "Expand all" (or the collapsed count) before reading.
 - List pages hold 50 rows by default; use the "Older" button for the next page.
+- Many threads at once: Gmail's web app loads mail through internal sync calls. Capture them with `network` while opening a search, then replay with `request` and a different query or page. They are undocumented; if the shape is unclear, fall back to reading the UI.
+- Attachments: their links need the session, so download by clicking the attachment's download button in the thread, not by fetching the URL elsewhere.
+
+## Writing
+- Before starting a new email, search for an existing thread with the same people or subject; replying keeps context.
+- Match the user's voice: read 3-5 of their own messages in `#sent` to the same person or of the same kind before drafting.
+- Show the draft (from, to, cc, subject, body) in chat before it goes anywhere.
+- Reply in a thread with "Reply" or "Reply all" (use Reply all when others are on the thread; with only one other person Gmail shows just Reply).
+- The user's signature is already in the body. Put your text above it and keep it unless the user asks otherwise.
+- Just before Send, read the compose body back: never send an empty body unless the user explicitly wants that.
 
 ## Acting
 - Find buttons by aria-label in the snapshot: "Reply", "Forward", "Archive", "Delete", "Mark as read", "Labels", "Send".
 - Compose fields: "To recipients", the subject box, and "Message Body". Use `fill` for subject, `type` for body.
+- Send and Discard buttons carry `data-tooltip` values starting with "Send" and "Discard"; the attach input is `input[type=file][name=Filedata]`.
+- Setting the body's HTML with script is rejected by Gmail (Trusted Types). Click into the body and `type` instead.
+- After Send in a full-screen compose tab, Gmail closes that tab itself.
 - Keyboard shortcuts only work if the user enabled them; prefer clicking refs.
 - Drafts autosave. Prefer leaving a draft for the user over sending.
 

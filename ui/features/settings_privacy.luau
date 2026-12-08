@@ -103,7 +103,7 @@ function P.page(): any
 				K.listCard(adblockOff, function(site: string)
 					return K.row {
 						title = site,
-						control = B.button { "Block again", tone = "ghost", size = "sm", on_click = function()
+						control = B.button { "Block again", size = "sm", on_click = function()
 							H.act("toggle_adblock", site)
 						end },
 					}
@@ -121,7 +121,7 @@ function P.page(): any
 					return K.row {
 						title = s.site,
 						note = s.kinds,
-						control = B.button { "Reset", tone = "ghost", size = "sm", on_click = function()
+						control = B.button { "Reset", size = "sm", on_click = function()
 							H.act("reset_site_permission", { site = s.site })
 						end },
 					}

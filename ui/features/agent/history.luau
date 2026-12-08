@@ -62,9 +62,10 @@ local function line(c: any): any
 	end)
 	return B.pressable {
 		press_scale = 1,
-		w = 18,
+		-- Narrower than the transcript's 16 px margin, so the lines never touch the text.
+		w = 14,
 		h = 9,
-		pl = 4,
+		pl = 3,
 		items = "center",
 		role = "button",
 		label = c.title,
@@ -80,7 +81,10 @@ local function line(c: any): any
 		ui.div {
 			h = 1.5,
 			rounded = 1,
-			w = ui.tween(wide, { from = 8, to = 13, duration = M.base, ease = M.ease.out }),
+			-- Longer for the open chat and under the pointer; a width never animates.
+			w = function()
+				return if wide:get() then 10 else 6
+			end,
 			bg = ui.tween(on, { from = C.line_strong, to = C.text, duration = M.fast }),
 		},
 	}

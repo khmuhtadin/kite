@@ -41,42 +41,44 @@ pub struct Bookmark {
 }
 
 impl Store {
-    /// Add a bookmark at the end of its folder. Adding the same url to the same folder again does nothing.
-    pub fn add_bookmark(&self, url: &str, title: &str, folder: &str) -> anyhow::Result<()> {
+    /// Add a bookmark at the end of its folder in `profile`. Adding the same url to the same folder again does
+    /// nothing.
+    pub fn add_bookmark(&self, url: &str, title: &str, folder: &str, profile: &str) -> anyhow::Result<()> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position)
-             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3))",
-            params![url, title, folder, now()],
+            "INSERT OR IGNORE INTO bookmarks (url, title, folder, created_at, position, profile)
+             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks WHERE folder = ?3 AND profile = ?5), ?5)",
+            params![url, title, folder, now(), profile],
         )?;
         Ok(())
     }
 
     /// Add a bookmark at `index` in its folder (0-based; past the end: last). Already in that folder: it moves there.
-    pub fn add_bookmark_at(&mut self, url: &str, title: &str, folder: &str, index: usize) -> anyhow::Result<()> {
-        self.add_bookmark(url, title, folder)?;
+    pub fn add_bookmark_at(&mut self, url: &str, title: &str, folder: &str, profile: &str, index: usize) -> anyhow::Result<()> {
+        self.add_bookmark(url, title, folder, profile)?;
         let id: i64 = self.conn.query_row(
-            "SELECT id FROM bookmarks WHERE url = ?1 AND folder = ?2 AND profile = 'default'",
-            params![url, folder],
+            "SELECT id FROM bookmarks WHERE url = ?1 AND folder = ?2 AND profile = ?3",
+            params![url, folder, profile],
             |r| r.get(0),
         )?;
         self.move_bookmark(id, folder, index)
     }
 
-    /// The ids of the bookmarks of `url` (any folder) in the default profile, the one ⌘D adds to: an import's
-    /// bookmarks in other profiles stay.
-    pub fn bookmarks_of(&self, url: &str) -> anyhow::Result<Vec<i64>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1 AND profile = 'default'")?;
-        let rows = stmt.query_map(params![url], |r| r.get(0))?;
+    /// The ids of the bookmarks of `url` (any folder) in `profile`.
+    pub fn bookmarks_of(&self, url: &str, profile: &str) -> anyhow::Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM bookmarks WHERE url = ?1 AND profile = ?2")?;
+        let rows = stmt.query_map(params![url, profile], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Put a bookmark in `folder` at `index` (0-based; past the end: last). The same url already in that folder
-    /// is replaced by it.
+    /// Put a bookmark in `folder` at `index` (0-based; past the end: last) among its profile's. The same url
+    /// already in that folder is replaced by it.
     pub fn move_bookmark(&mut self, id: i64, folder: &str, index: usize) -> anyhow::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE OR REPLACE bookmarks SET folder = ?1 WHERE id = ?2", params![folder, id])?;
         let mut ids: Vec<i64> = {
-            let mut stmt = tx.prepare("SELECT id FROM bookmarks WHERE folder = ?1 AND id != ?2 ORDER BY position, id")?;
+            let mut stmt = tx.prepare("SELECT id FROM bookmarks WHERE folder = ?1 AND id != ?2
+                 AND profile = (SELECT profile FROM bookmarks WHERE id = ?2) ORDER BY position, id",
+            )?;
             let rows = stmt.query_map(params![folder, id], |r| r.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
@@ -88,12 +90,12 @@ impl Store {
         Ok(())
     }
 
-    /// Rename a folder, and the folders inside it ("A" to "B" makes "A/C" "B/C").
-    pub fn rename_bookmark_folder(&self, from: &str, to: &str) -> anyhow::Result<()> {
+    /// Rename a folder of `profile`, and the folders inside it ("A" to "B" makes "A/C" "B/C").
+    pub fn rename_bookmark_folder(&self, from: &str, to: &str, profile: &str) -> anyhow::Result<()> {
         self.conn.execute(
             "UPDATE OR REPLACE bookmarks SET folder = ?2 || substr(folder, length(?1) + 1)
-             WHERE folder = ?1 OR substr(folder, 1, length(?1) + 1) = ?1 || '/'",
-            params![from, to],
+             WHERE profile = ?3 AND (folder = ?1 OR substr(folder, 1, length(?1) + 1) = ?1 || '/')",
+            params![from, to, profile],
         )?;
         Ok(())
     }

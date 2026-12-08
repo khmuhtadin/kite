@@ -95,13 +95,13 @@ local function nameField(): any
 		value = draft.name,
 		placeholder = "Kite",
 		placeholder_color = C.text_faint,
-		w = 200,
-		h = 28,
+		w = 220,
+		h = 36,
 		px = 10,
 		rounded = T.radius.md,
-		bg = C.raised,
+		bg = C.elevated,
 		border = 1,
-		border_color = C.clear,
+		border_color = C.line,
 		focus = { border_color = C.accent },
 		color = C.text,
 		caret_color = C.accent,
@@ -130,15 +130,16 @@ local function instructionsCard(): any
 	end
 	return K.card({
 		ui.column {
-			px = 16,
+			px = 20,
 			pt = 14,
 			pb = 12,
 			gap = 10,
+			K.hint("Chats, subagents and automations hear these first"),
 			K.textarea {
 				label = "Instructions for every task",
 				value = draft.instructions,
 				placeholder = "Prices in rupiah. I live in Jakarta. Short answers, tables for comparisons.",
-				h = 110,
+				h = 96,
 			},
 			ui.row {
 				gap = 8,
@@ -153,7 +154,9 @@ local function instructionsCard(): any
 					"Save",
 					tone = "primary",
 					size = "sm",
-					opacity = ui.tween(dirty, { from = 0.4, to = 1, duration = M.fast }),
+					disabled = function()
+						return not dirty:get()
+					end,
 					on_click = save,
 				},
 			},
@@ -275,7 +278,6 @@ function A.assistant(): any
 		}),
 		gated(K.section {
 			title = "Instructions",
-			action = K.hint("Chats, subagents and automations hear these first"),
 			instructionsCard(),
 		}),
 		gated(K.section {

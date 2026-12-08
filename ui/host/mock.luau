@@ -13,7 +13,7 @@ return function(H: any): { [string]: any }
 	local now = os.time()
 
 	-- The app's fonts (Rust registers them when live).
-	for _, name in { "Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf" } do
+	for _, name in { "Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf" } do
 		ui.load_font("assets/fonts/" .. name)
 	end
 
@@ -34,6 +34,9 @@ return function(H: any): { [string]: any }
 		end)
 	end
 	mock.new_tab = openTab
+	mock.open_bookmark = function(a: any)
+		openTab(a.url)
+	end
 	-- Out of the split, which closes with one tab left.
 	mock.unsplit_tab = function(id: number)
 		local rest = {}
@@ -187,7 +190,7 @@ return function(H: any): { [string]: any }
 		{ id = 6, title = "Compare flight prices to Lisbon", agent = "codex", updated = now - 3600 * 3, origin = "CLI" },
 		{ id = 5, title = "Fix the flaky login test", agent = "claude-code", updated = now - 86400 },
 		{ id = 4, title = "Draft a reply to Maya about the offsite", agent = "acp:opencode", updated = now - 86400 * 2 },
-		{ id = 3, title = "Clean up ~/Downloads", agent = "claude-code", updated = now - 86400 * 6 },
+		{ id = 3, title = "Clean up ~/Downloads", agent = "acp:kimi", updated = now - 86400 * 6 },
 	})
 	H.chat:set(chats["7"])
 	H.panel:set(true)
@@ -218,6 +221,9 @@ return function(H: any): { [string]: any }
 			rows = { { label = "To", value = "maya@studio.co" }, { label = "Subject", value = "Re: Offsite in April" }, { label = "From", value = "Gmail · me@hey.com" } } },
 		pay = { id = "a-pay", category = "pay", headline = "Pay on amazon.com", rememberable = false,
 			rows = { { label = "Amount", value = "$48.20" }, { label = "Merchant", value = "Amazon.com" }, { label = "Card", value = "Visa ···· 4242" } } },
+		card = { id = "a-card", category = "pay", headline = "Pay with Card for Oracle Cloud?", rememberable = true,
+			rows = { { label = "Agent", value = "claude-code" }, { label = "Site", value = "https://www.oracle.com" },
+				{ label = "Card", value = "Visa •••• 4242" }, { label = "Expires", value = "12/26" } } },
 		signin = { id = "a-signin", category = "signin", headline = "Sign in to github.com", rememberable = true,
 			rows = { { label = "Site", value = "github.com" }, { label = "Account", value = "me@hey.com" } } },
 		click = { id = "a-click", category = "send", headline = "Send", rememberable = false, target = "Post reply",
@@ -225,7 +231,7 @@ return function(H: any): { [string]: any }
 				{ label = "Text", value = "Congrats on the launch!", key = "text" } } },
 		click_preview = { id = "a-clickp", category = "send", headline = "Click “Post reply” on x.com", rememberable = false,
 			preview = "host:preview_a-clickp", target = "button “Post reply”",
-			rows = { { label = "Site", value = "x.com/home" }, { label = "Text", value = "Congrats on the launch! The dither looks great.", key = "text" } } },
+			rows = { { label = "Site", value = "x.com/home" }, { label = "Text", value = "Congrats on the launch! The design looks great.", key = "text" } } },
 		read_outside = { id = "a-ro", category = "read_outside", headline = "Read a file outside the project", rememberable = true,
 			rows = { { label = "File", value = "~/Documents/contracts/lease-2026.pdf" } } },
 		write_config = { id = "a-wc", category = "write_config", headline = "Change your shell settings", rememberable = false,
@@ -505,6 +511,7 @@ return function(H: any): { [string]: any }
 	mock.set_permission_mode = function(v: string)
 		H.permission_mode:set(if v == "full" then "full" else "guard")
 	end
+	mock.hold_pages = function() end
 	mock.toggle_sidebar = function()
 		H.sidebar:set(not H.sidebar:peek())
 	end
@@ -2011,7 +2018,7 @@ return function(H: any): { [string]: any }
 						{ id = 2, tool = "mcp__kite__click", summary = "e77", at = now - 4 },
 					} })
 			elseif t.agent_chat == 11 then
-				table.insert(list, { tab = t.id, chat = 11, title = "Check train options Porto → Lisbon", agent = "claude-code", profile = "default",
+				table.insert(list, { tab = t.id, chat = 11, title = "Check train options Porto → Lisbon", agent = "codex", profile = "default",
 					step = "text", status = "done", frame = nil, steps = {
 						{ id = 1, tool = "open", summary = "https://www.cp.pt/", at = now - 320 },
 						{ id = 2, tool = "text", summary = "text", at = now - 300 },

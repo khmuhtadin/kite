@@ -22,8 +22,13 @@ const DAY: u64 = 24 * 3600;
 /// MEMORY.md in an agent's first prompt is cut at this many bytes.
 const PREAMBLE_MAX: usize = 2048;
 
+/// `~/Kite/memory`; with a throwaway data folder (`KITE_DATA_DIR`: tests) it is inside that folder, so a test run
+/// neither reads nor writes what the user's Kite remembers.
 pub fn dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap()).join("Kite").join("memory")
+    match std::env::var_os("KITE_DATA_DIR") {
+        Some(data) => PathBuf::from(data).join("memory"),
+        None => PathBuf::from(std::env::var("HOME").unwrap()).join("Kite").join("memory"),
+    }
 }
 
 pub fn enabled() -> bool {

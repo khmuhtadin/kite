@@ -1,14 +1,15 @@
 --!strict
--- The full-screen chat (⌘⇧F, `agent_fullscreen`): the content area becomes the conversation. Left, the projects and
--- chats; in the middle the transcript and composer at a reading width under a "project › chat" bar; right, the page
+-- The full-screen chat (⌘⇧F, `agent_fullscreen`): the content area becomes the conversation, over the Light grid.
+-- Left, the projects and chats; in the middle the transcript and composer at a reading width under a "project › chat" bar; right, the page
 -- the agent uses (the window's one web view, placed here) with a tab per agent tab of the chat and its subagents
 -- (each closes with its ×) and a Live tab showing them all live. The right pane resizes from its left edge and folds away. Esc goes back.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Tip = require("../kit/tooltip")
 local Icons = require("../kit/icons")
-local Orb = require("../kit/orb")
+local Logos = require("../kit/logos")
 local Resize = require("../kit/resize")
+local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
 local Sidebar = require("./sidebar")
 local Header = require("./agent/header")
@@ -34,7 +35,7 @@ Full.on = ui.computed(function(): boolean
 	local chat = H.chat:get()
 	return chat ~= nil and H.ai_enabled:get() and table.find(H.fullscreen:get(), chat.id) ~= nil
 end)
-Full.paneWidth = ui.persist("full_pane_width", 520)
+Full.paneWidth = ui.persist("full_pane_width", 340)
 Full.paneOpen = ui.persist("full_pane_open", true)
 -- What the right pane shows: "live" (a live picture of each agent tab) or "page" (the web view).
 Full.paneMode = ui.state("full_pane_mode", "live")
@@ -55,9 +56,9 @@ local function listRow(props: { [any]: any }): any
 	local node: { [any]: any } = {
 		press_scale = 1,
 		w_full = true,
-		h = 32,
+		h = 40,
 		px = 10,
-		gap = 9,
+		gap = 10,
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
 		role = "button",
@@ -77,20 +78,22 @@ local function running(id: number): string?
 	return nil
 end
 
--- A section's head: its icon and name, a + and a chevron that folds it.
-local function sectionHead(icon: string, name: string, open: any, add: () -> ()): any
+-- A section's head: its name as an eyebrow, a + and a chevron that folds it.
+local function sectionHead(name: string, open: any, add: () -> ()): any
 	return ui.row {
-		h = 32,
-		pl = 10,
-		pr = 4,
-		gap = 9,
-		mt = 10,
+		h = 28,
+		mt = 8,
 		items = "center",
-		color = C.text_secondary,
-		Icons.icon(icon, 14),
-		ui.text { name, grow = 1, text_size = T.type.label.size },
-		B.icon { icon = "plus", size = 13, tooltip = "New " .. string.lower(name), on_click = add },
-		B.icon { icon = "chevron_down", size = 13, tooltip = "Fold " .. string.lower(name), on_click = function()
+		ui.text {
+			string.upper(name),
+			grow = 1,
+			color = C.text_muted,
+			text_size = T.type.caps.size,
+			weight = T.type.caps.weight,
+			letter_spacing = T.type.caps.size * 0.08,
+		},
+		B.icon { icon = "plus", size = 12, tooltip = "New " .. string.lower(name), on_click = add },
+		B.icon { icon = "chevron_down", size = 12, tooltip = "Fold " .. string.lower(name), on_click = function()
 			open:set(not open:peek())
 		end },
 	}
@@ -112,17 +115,15 @@ local function projectRows(): any
 	end), function(p: any)
 		return listRow {
 			label = "Project " .. p.name,
-			bg = if p.open then C.selected else C.card,
-			border = 1,
-			border_color = C.line_subtle,
-			color = if p.open then C.text else C.text_secondary,
+			bg = if p.open then C.selected else C.clear,
+			shadow = if p.open then T.shadow.row else nil,
+			color = if p.open then C.text else C.text_muted,
 			on_click = function()
 				H.act("open_project", if p.open then nil else p.id)
 			end,
-			ui.div { color = C.text_muted, Icons.icon("folder", 14) },
-			ui.text { p.name, grow = 1, truncate = true, min_w = 0, text_size = T.type.label.size },
-			ui.text { tostring(p.count), tabular = true, color = C.text_faint, text_size = T.type.small.size },
-			ui.div { color = C.text_faint, Icons.icon("chevron_right", 12) },
+			Icons.icon("folder", 12),
+			ui.text { p.name, grow = 1, truncate = true, min_w = 0, text_size = T.type.body.size },
+			ui.text { tostring(p.count), tabular = true, color = C.text_muted, text_size = 12 },
 		}
 	end, { gap = 4 })
 end
@@ -173,6 +174,15 @@ local function title(id: number): string
 	return ""
 end
 
+local function agentOf(id: number): string?
+	for _, c in H.chats:get() do
+		if c.id == id then
+			return c.agent
+		end
+	end
+	return nil
+end
+
 local function archived(id: number): boolean
 	for _, c in H.chats:get() do
 		if c.id == id then
@@ -184,7 +194,15 @@ end
 
 local function chatRow(key: any): any
 	if type(key) == "string" then
-		return ui.text { string.sub(key, 3), px = 10, pt = 8, pb = 3, color = C.text_faint, text_size = T.type.small.size }
+		return ui.text {
+			string.upper(string.sub(key, 3)),
+			h = 28,
+			pt = 9,
+			color = C.text_muted,
+			text_size = T.type.caps.size,
+			weight = T.type.caps.weight,
+			letter_spacing = T.type.caps.size * 0.08,
+		}
 	end
 	local id = key :: number
 	local function isOpen(): boolean
@@ -196,28 +214,38 @@ local function chatRow(key: any): any
 		bg = function()
 			return if isOpen() then C.selected else C.clear
 		end,
+		shadow = function()
+			return if isOpen() then T.shadow.row else nil
+		end,
 		color = function()
-			return if isOpen() then C.text else C.text_secondary
+			return if isOpen() then C.text else C.text_muted
 		end,
 		on_click = function()
 			H.act("open_chat", id)
 		end,
+		-- Its agent's provider logo (the chat's model pill can change the agent).
 		ui.switch(function()
-			return running(id) or ""
-		end, {
-			[""] = function()
-				return ui.div { color = C.text_faint, Icons.icon("chat", 13) }
-			end,
-		}, function()
-			return Orb { status = running(id) or "idle", size = 13 }
+			return agentOf(id) or ""
+		end, {}, function()
+			return Logos.mark(agentOf(id), 16)
 		end),
 		ui.text { function()
 			return title(id)
-		end, grow = 1, truncate = true, min_w = 0, text_size = T.type.label.size },
+		end, grow = 1, truncate = true, min_w = 0, text_size = T.type.body.size, weight = function()
+			return if isOpen() then T.type.label.weight else T.type.body.weight
+		end },
+		-- Its status square, while it runs.
+		ui.show(function()
+			return running(id) ~= nil
+		end, function()
+			return ui.div { w = 8, h = 8, shrink = 0, bg = function()
+				return if running(id) == "waiting" then C.waiting else C.working
+			end }
+		end),
 		ui.show(isOpen, function()
 			return B.icon {
 				icon = "archive",
-				size = 13,
+				size = 12,
 				tooltip = if archived(id) then "Unarchive" else "Archive",
 				on_click = function()
 					H.act("archive_chat", { chat = id, archived = not archived(id) })
@@ -232,38 +260,49 @@ local function left(): any
 		w = 248,
 		shrink = 0,
 		h_full = true,
-		px = 8,
-		ui.row {
-			h = S.titlebar,
+		px = 12,
+		bg = C.window .. "99", -- the window's ink at 60% over the grid
+		border_sides = { 0, 1, 0, 0 },
+		border_color = C.line,
+		-- The sidebar hidden: the traffic lights and the way to bring it back sit here.
+		ui.show(function()
+			return not H.sidebar:get()
+		end, function()
+			return ui.row {
+				h = S.titlebar,
+				shrink = 0,
+				window_drag = true,
+				items = "center",
+				pl = Sidebar.lightsInset() - 12,
+				Sidebar.toggleButton(),
+			}
+		end, function()
+			return ui.div { h = 20, shrink = 0, window_drag = true }
+		end),
+		B.button {
+			"New chat",
+			icon = "plus",
 			shrink = 0,
-			window_drag = true,
-			items = "center",
-			pl = function()
-				return if H.sidebar:get() then 4 else Sidebar.lightsInset()
-			end,
-			ui.show(function()
-				return not H.sidebar:get()
-			end, Sidebar.toggleButton),
-		},
-		listRow {
+			w_full = true,
+			h = T.size.field,
 			label = "New chat",
-			color = C.text_secondary,
+			tooltip = Tip.card("New chat", "⌘⇧E"),
+			tooltip_delay = M.tooltip_delay,
 			on_click = function()
 				Header.newChat()
 				ui.after(50, Composer.focus)
 			end,
-			ui.div { color = C.text_muted, Icons.icon("compose", 14) },
-			ui.text { "New chat", grow = 1, text_size = T.type.label.size },
-			ui.text { "⌘⇧E", color = C.text_faint, text_size = T.type.small.size },
 		},
 		listRow {
 			label = "Automations",
-			color = C.text_secondary,
+			mt = 4,
+			shrink = 0,
+			color = C.text_muted,
 			on_click = function()
 				Header.openSettings("automations")
 			end,
-			ui.div { color = C.text_muted, Icons.icon("bolt", 14) },
-			ui.text { "Automations", grow = 1, text_size = T.type.label.size },
+			Icons.icon("bolt", 12),
+			ui.text { "Automations", grow = 1, text_size = T.type.body.size },
 		},
 		ui.scroll {
 			grow = 1,
@@ -273,13 +312,13 @@ local function left(): any
 					return #H.projects:get() > 0
 				end, function()
 					return ui.column {
-						sectionHead("folder", "Projects", Full.projectsOpen, function()
+						sectionHead("Projects", Full.projectsOpen, function()
 							Projects.creating:set(true)
 						end),
 						ui.show(Full.projectsOpen, projectRows),
 					}
 				end),
-				sectionHead("chat", "Chats", Full.chatsOpen, function()
+				sectionHead("Chats", Full.chatsOpen, function()
 					Header.newChat()
 					ui.after(50, Composer.focus)
 				end),
@@ -288,17 +327,17 @@ local function left(): any
 						key = function(k: any)
 							return k
 						end,
-						gap = 1,
+						gap = 4,
 					})
 				end),
 			},
 		},
 		listRow {
 			label = "Archived",
-			mb = 8,
+			mb = 12,
 			shrink = 0,
 			color = function()
-				return if Full.archivedOpen:get() then C.text else C.text_secondary
+				return if Full.archivedOpen:get() then C.text else C.text_muted
 			end,
 			bg = function()
 				return if Full.archivedOpen:get() then C.selected else C.clear
@@ -306,22 +345,13 @@ local function left(): any
 			on_click = function()
 				Full.archivedOpen:set(not Full.archivedOpen:peek())
 			end,
-			ui.div { color = C.text_muted, Icons.icon("archive", 14) },
-			ui.text { "Archived", grow = 1, text_size = T.type.label.size },
+			Icons.icon("archive", 12),
+			ui.text { "Archived", grow = 1, text_size = T.type.body.size },
 		},
 	}
 end
 
 -- ── Top bar: project › chat, the pane and the way out ───────────────────────────────────────────────────────────
-
-local function crumb(): string
-	local chat = H.chat:get() :: any
-	if not chat then
-		return ""
-	end
-	local p = H.project(chat.project)
-	return if p then p.name .. "  ›  " .. chat.title else chat.title
-end
 
 local function topBar(): any
 	return ui.row {
@@ -330,17 +360,41 @@ local function topBar(): any
 		shrink = 0,
 		window_drag = true,
 		items = "center",
-		gap = 2,
-		px = 8,
-		ui.text { crumb, grow = 1, truncate = true, min_w = 0, color = C.text_secondary, text_size = T.type.label.size, weight = 500 },
+		gap = 10,
+		pl = 40,
+		pr = 8,
+		ui.text {
+			function()
+				local chat = H.chat:get() :: any
+				local p = if chat then H.project(chat.project) else nil
+				return if p then p.name else "No project"
+			end,
+			shrink = 0,
+			color = C.text_muted,
+			text_size = 13,
+		},
+		ui.div { shrink = 0, color = C.text_muted, Icons.icon("chevron_right", 12) },
+		ui.text {
+			function()
+				local chat = H.chat:get()
+				return if chat then chat.title else ""
+			end,
+			grow = 1,
+			truncate = true,
+			min_w = 0,
+			color = C.text,
+			text_size = 13,
+			weight = T.type.label.weight,
+		},
 		B.icon {
 			icon = "panel",
+			size = 14,
 			tooltip = "Show or hide the page",
 			on_click = function()
 				Full.paneOpen:set(not Full.paneOpen:peek())
 			end,
 		},
-		B.icon { icon = "close", tooltip = "Leave full screen", keys = "Esc", on_click = exit },
+		B.icon { icon = "close", size = 14, tooltip = "Leave full screen", keys = "Esc", on_click = exit },
 	}
 end
 
@@ -355,7 +409,9 @@ local function middle(): any
 		topBar(),
 		ui.column {
 			w_full = true,
-			max_w = MEASURE,
+			max_w = MEASURE + 48,
+			px = 24,
+			pb = 12,
 			grow = 1,
 			min_h = 0,
 			Strip.top(),
@@ -363,7 +419,7 @@ local function middle(): any
 			Question.view(),
 			Approval.view(),
 			Control.pill(),
-			Composer.view(),
+			Composer.view(40),
 		},
 	}
 end
@@ -390,6 +446,27 @@ local paneTabs = ui.computed(function(): { number }
 	return list
 end)
 
+-- One accent glow per view: a pending approval, a question or the subagents' tray has it first; else, while the Live
+-- view shows a tab the agent works in, that preview has it, not the composer.
+local function cardHasGlow(): boolean
+	local chat = H.chat:get() :: any
+	return chat ~= nil and (chat.pending ~= nil or chat.question ~= nil or (chat.children ~= nil and #chat.children > 0))
+end
+
+Composer.glowTaken = function(): boolean
+	if cardHasGlow() or not (Full.on:get() and Full.paneOpen:get() and Full.paneMode:get() == "live") then
+		return false
+	end
+	for _, id in paneTabs:get() do
+		for _, a in H.activity:get() do
+			if a.tab == id and a.status == "working" then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Closes agent tab `id` (the agent's next call on it hears the tab is closed). The page shown goes to another agent
 -- tab, or to the Live view after the last one.
 local function closePaneTab(id: number)
@@ -409,14 +486,32 @@ local function closePaneTab(id: number)
 	end
 end
 
+-- The agent whose chat (the open one or a subagent of it) opened tab `id`.
+local function tabAgent(id: number): string?
+	local t = H.tab(id) :: any
+	local chat = H.chat:get() :: any
+	if not t or not chat then
+		return nil
+	end
+	if chat.id == t.agent_chat then
+		return chat.agent
+	end
+	for _, item in Subagents.flat() do
+		if item.c.id == t.agent_chat then
+			return item.c.agent
+		end
+	end
+	return nil
+end
+
 local function paneTab(props: { label: string, lit: () -> boolean, on_click: () -> (), on_aux_click: (() -> ())?, pr: number?, shrink: number?, on_hover: ((boolean) -> ())?, [number]: any }): any
 	local node: { [any]: any } = {
 		press_scale = 1,
 		h = 28,
 		px = 10,
 		gap = 6,
-		max_w = 190,
-		min_w = 72,
+		max_w = 150,
+		min_w = 56,
 		shrink = 0,
 		rounded = T.radius.md,
 		role = "tab",
@@ -465,17 +560,15 @@ local function tabStrip(): any
 			on_click = function()
 				Full.paneMode:set("live")
 			end,
-			Icons.icon("activity", 13),
-			ui.text { "Live", text_size = T.type.small.size, weight = 500 },
+			ui.text { "Live", text_size = 12, weight = T.type.label.weight },
 			ui.show(function()
 				return working:get() > 0
 			end, function()
 				return ui.text { function()
 					return tostring(working:get())
-				end, tabular = true, color = C.accent_text, text_size = T.type.small.size, weight = 600 }
+				end, tabular = true, color = C.text_muted, text_size = 12 }
 			end),
 		},
-		ui.div { w = 1, h = 16, mx = 4, shrink = 0, bg = C.line_subtle },
 		ui.each(paneTabs, function(id: number)
 			local t = H.tab(id)
 			local hovered = ui.use_state(false)
@@ -498,11 +591,11 @@ local function tabStrip(): any
 				on_hover = function(inside: boolean)
 					hovered:set(inside)
 				end,
-				ui.div { shrink = 0, Icons.icon("globe", 12) },
+				Logos.mark(tabAgent(id), 14),
 				ui.text { function()
 					local t = H.tab(id)
 					return if t then t.title else ""
-				end, shrink = 1, truncate = true, min_w = 0, text_size = T.type.small.size },
+				end, shrink = 1, truncate = true, min_w = 0, text_size = 12 },
 				ui.div {
 					shrink = 0,
 					opacity = ui.tween(ui.computed(function()
@@ -554,8 +647,9 @@ local function navBar(): any
 			grow = 1,
 			truncate = true,
 			min_w = 0,
-			color = C.text_secondary,
-			text_size = T.type.small.size,
+			color = C.text,
+			text_size = 13,
+			weight = T.type.label.weight,
 		},
 	}
 end
@@ -571,20 +665,30 @@ local function preview(id: number): any
 		end
 		return nil
 	end
+	local function working(): boolean
+		local a = entry()
+		return a ~= nil and a.status == "working"
+	end
+	local function lit(): boolean
+		return working() and not cardHasGlow()
+	end
 	return B.pressable {
 		press_scale = 1,
 		w_full = true,
 		gap = 0,
 		direction = "column",
-		rounded = T.radius.lg,
+		items = "stretch",
+		rounded = T.radius.md,
 		overflow = "hidden",
-		bg = C.card,
-		border = 1,
+		bg = C.selected,
+		-- The one the agent works in: the accent stroke and its glow, unless a card over the composer has the glow.
+		border = 1.5,
 		border_color = function()
-			local a = entry()
-			return if a and a.status == "working" then C.accent_line else C.line_subtle
+			return if lit() then C.accent else C.clear
 		end,
-		hover = { border_color = C.line_strong },
+		shadow = function()
+			return if lit() then T.shadow.glow else nil
+		end,
 		role = "button",
 		label = function()
 			local t = H.tab(id)
@@ -594,30 +698,9 @@ local function preview(id: number): any
 			H.act("select_tab", id)
 			Full.paneMode:set("page")
 		end,
-		ui.row {
-			h = 32,
-			px = 10,
-			gap = 8,
-			items = "center",
-			ui.div { shrink = 0, color = C.text_muted, Icons.icon("globe", 13) },
-			ui.text { function()
-				local t = H.tab(id)
-				return if t then t.title else ""
-			end, grow = 1, truncate = true, min_w = 0, text_size = T.type.small.size, weight = 500 },
-			ui.show(function()
-				local a = entry()
-				return a ~= nil and (a.status == "working" or a.status == "waiting")
-			end, function()
-				return Orb { status = function()
-					local a = entry()
-					return if a then a.status else "idle"
-				end, size = 12 }
-			end),
-		},
 		ui.div {
-			h = 190,
+			h = 152,
 			w_full = true,
-			bg = C.page,
 			overflow = "hidden",
 			ui.show(function()
 				local a = entry()
@@ -631,36 +714,65 @@ local function preview(id: number): any
 				return Tabtools.picture(id, { w_full = true, h_full = true })
 			end),
 		},
+		ui.row {
+			h = 36,
+			px = 12,
+			gap = 8,
+			items = "center",
+			Logos.mark(tabAgent(id), 14),
+			ui.text { function()
+				local t = H.tab(id)
+				return if t then t.title else ""
+			end, grow = 1, truncate = true, min_w = 0, text_size = 12, color = C.text_muted },
+			ui.show(function()
+				local a = entry()
+				return a ~= nil and (a.status == "working" or a.status == "waiting")
+			end, function()
+				return ui.div { w = 8, h = 8, shrink = 0, bg = C.accent }
+			end),
+		},
 	}
 end
 
 -- The pane's Live view: each agent tab, live (the subagents' list is the conversation's, under their step).
 local function live(): any
-	return ui.scroll {
+	return ui.column {
 		grow = 1,
-		ui.column {
-			p = 6,
-			gap = 10,
-			ui.each(paneTabs, preview, {
-				key = function(id: number)
-					return id
-				end,
-				gap = 10,
-				enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
-			}),
-			ui.show(function()
-				return #paneTabs:get() == 0
-			end, function()
-				return ui.column {
-					items = "center",
-					gap = 6,
-					py = 40,
-					color = C.text_faint,
-					Icons.icon("activity", 18),
-					ui.text { "Nothing live yet", weight = 500, color = C.text_secondary },
-					ui.text { "Pages the agent opens show here as it works.", color = C.text_muted, text_size = T.type.small.size },
-				}
-			end),
+		min_h = 0,
+		ui.text {
+			function()
+				local n = #paneTabs:get()
+				return "Live  ·  " .. n .. (if n == 1 then " tab" else " tabs")
+			end,
+			h = 34,
+			shrink = 0,
+			line_height = 34,
+			text_size = 13,
+			weight = T.type.label.weight,
+		},
+		ui.scroll {
+			grow = 1,
+			ui.column {
+				gap = 12,
+				ui.each(paneTabs, preview, {
+					key = function(id: number)
+						return id
+					end,
+					gap = 12,
+					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
+				}),
+				ui.show(function()
+					return #paneTabs:get() == 0
+				end, function()
+					return ui.column {
+						items = "center",
+						gap = 6,
+						py = 40,
+						ui.text { "Nothing live yet", weight = T.type.label.weight, color = C.text },
+						ui.text { "Pages the agent opens show here as it works.", color = C.text_muted, text_size = 13, wrap = true, align = "center" },
+					}
+				end),
+			},
 		},
 	}
 end
@@ -672,14 +784,17 @@ local function pane(page: () -> any): any
 		min_w = 260,
 		h_full = true,
 		relative = true,
-		pr = S.gap,
-		pb = S.gap,
-		Resize { value = Full.paneWidth, min = 260, max = 960, default = 520 },
+		px = 16,
+		pb = 16,
+		bg = C.window .. "CC", -- the window's ink at 80% over the grid
+		border_sides = { 0, 0, 0, 1 },
+		border_color = C.line,
+		Resize { value = Full.paneWidth, min = 260, max = 960, default = 340 },
 		tabStrip(),
 		ui.switch(Full.paneMode, {
 			live = live,
 		}, function()
-			return ui.column { grow = 1, min_h = 0, navBar(), ui.row { grow = 1, min_h = 0, page() } }
+			return ui.column { grow = 1, min_h = 0, navBar(), ui.row { grow = 1, min_h = 0, rounded = T.radius.md, overflow = "hidden", border = 1, border_color = C.line, page() } }
 		end),
 	}
 end
@@ -689,6 +804,8 @@ function Full.view(page: () -> any): any
 	return ui.column {
 		w_full = true,
 		h_full = true,
+		relative = true,
+		overflow = "hidden",
 		focusable = true,
 		focus = { outline = 0 },
 		on_mount = function()
@@ -702,6 +819,7 @@ function Full.view(page: () -> any): any
 			end
 			return false
 		end,
+		LightGrid(),
 		ui.row {
 			grow = 1,
 			min_h = 0,

@@ -33,8 +33,8 @@ end
 local function section(title: string, right: any?): any
 	return ui.row {
 		items = "center",
-		pt = 6,
-		ui.text { string.upper(title), grow = 1, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.8 },
+		pt = 4,
+		ui.text { string.upper(title), grow = 1, color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = T.type.caps.size * 0.08 },
 		right,
 	}
 end
@@ -69,19 +69,18 @@ local function chatRow(id: number): any
 			Projects.page:set(0)
 			H.act("open_chat", id)
 		end,
-		if info.parent then ui.div { color = C.text_faint, w = 22, items = "center", Icons.icon("branch", 13) } else Names.chip(a, 22, C.card),
+		Names.chip(a, 20, C.window),
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = 1,
-			ui.text { info.title, truncate = true, text_size = T.type.label.size, weight = 500 },
+			ui.text { info.title, truncate = true, text_size = 13, weight = T.type.label.weight },
 			ui.text {
 				(if a then Names.name(a) else info.agent) .. (if info.parent then "  ·  subagent" else ""),
-				text_size = 11.5,
+				text_size = 12,
 				color = C.text_muted,
 			},
 		},
-		if running then Orb { status = running, size = 14 } else ui.text { ago(info.updated), text_size = 11.5, color = C.text_faint, font = T.font.mono },
+		if running then Orb { status = running, size = 12 } else ui.text { ago(info.updated), text_size = 12, color = C.text_muted },
 	}
 end
 
@@ -102,13 +101,13 @@ local function page(id: number): any
 		table.insert(notes, ui.row {
 			gap = 10,
 			items = "start",
-			ui.div { w = 6, h = 6, mt = 8, shrink = 0, rounded = 3, bg = C.accent },
+			ui.div { w = 8, h = 8, mt = 5, shrink = 0, bg = C.accent },
 			ui.column {
 				grow = 1,
 				min_w = 0,
 				gap = 2,
-				ui.text { n.text, wrap = true, line_height = 20, text_size = T.type.label.size, selectable = true },
-				ui.text { ago(n.created) .. " ago", text_size = 11.5, color = C.text_faint },
+				ui.text { n.text, wrap = true, line_height = 18, text_size = T.type.body.size, selectable = true },
+				ui.text { ago(n.created) .. " ago", text_size = 12, color = C.text_muted },
 			},
 		})
 	end
@@ -117,15 +116,15 @@ local function page(id: number): any
 	for i = #board.posts, 1, -1 do
 		local post = board.posts[i]
 		local a = H.agent(post.agent)
-		local who = (if a then Names.name(a) else post.agent) .. " · chat " .. post.chat
+		local who = (if a then Names.name(a) else post.agent) .. "  ·  chat " .. post.chat
 		if post.to then
-			who ..= " → chat " .. post.to
+			who ..= " › chat " .. post.to
 		end
 		table.insert(posts, ui.column {
 			gap = 2,
-			ui.text { who, text_size = 11.5, weight = 500, color = C.text_muted },
-			ui.text { post.text, wrap = true, line_height = 20, text_size = T.type.label.size, selectable = true },
-			ui.text { ago(post.at) .. " ago", text_size = 11.5, color = C.text_faint },
+			ui.text { who, text_size = 12, color = C.text_muted },
+			ui.text { post.text, wrap = true, line_height = 18, text_size = T.type.body.size, selectable = true },
+			ui.text { ago(post.at) .. " ago", text_size = 12, color = C.text_muted },
 		})
 	end
 	local chats = {}
@@ -135,33 +134,34 @@ local function page(id: number): any
 	return ui.scroll {
 		grow = 1,
 		ui.column {
-			px = 18,
-			pt = 4,
+			px = 20,
+			pt = 0,
 			pb = 20,
-			gap = 14,
+			gap = 10,
 			ui.row {
-				gap = 4,
+				gap = 2,
 				items = "center",
 				ml = -8,
-				B.icon { icon = "arrow_left", size = 15, tooltip = "Back to the chat", on_click = function()
+				B.icon { icon = "back", size = 12, tooltip = "Back to the chat", on_click = function()
 					Projects.page:set(0)
 				end },
-				ui.text { "PROJECT", color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.8 },
+				ui.text { "PROJECT", color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = T.type.caps.size * 0.08 },
 			},
 			ui.column {
-				gap = 8,
-				ui.text { project.name, font = T.font.display, text_size = 26, weight = 500, wrap = true },
+				gap = 10,
+				ui.text { project.name, text_size = T.type.display.size, weight = T.type.display.weight, letter_spacing = -T.type.display.size * 0.02, line_height = 40, wrap = true },
 				ui.row {
-					gap = 6,
+					gap = 8,
 					items = "center",
 					color = C.text_muted,
-					ui.div { color = C.accent_text, Icons.icon("folder", 13) },
-					ui.text { project.folder, font = T.font.mono, text_size = T.type.mono.size, truncate = true, selectable = true },
+					Icons.icon("folder", 14),
+					ui.text { project.folder, text_size = 13, truncate = true, selectable = true },
 				},
 			},
 			ui.row {
-				gap = 6,
-				B.button { "New chat here", tone = "primary", size = "sm", icon = "compose", on_click = function()
+				gap = 8,
+				flex_wrap = "wrap",
+				B.button { "New chat here", tone = "primary", on_click = function()
 					local chat = H.chat:peek()
 					H.act("open_project", id)
 					H.act("new_chat", { agent = if chat then chat.agent else "claude-code", cwd = project.folder })
@@ -169,7 +169,7 @@ local function page(id: number): any
 				end },
 				if project.open
 					then nil
-					else B.button { "Make it the open project", tone = "ghost", size = "sm", on_click = function()
+					else B.button { "Make it the open project", tone = "secondary", on_click = function()
 						H.act("open_project", id)
 					end },
 			},
@@ -183,48 +183,48 @@ local function page(id: number): any
 				label = "Instructions",
 				value = draft,
 				placeholder = "What every chat here should know: goals, constraints, where things go.",
-				placeholder_color = C.text_faint,
+				placeholder_color = C.text_muted,
 				wrap = true,
 				w_full = true,
-				h = 72,
-				px = 12,
-				py = 9,
-				rounded = T.radius.md,
-				bg = C.inset,
+				h = 76,
+				px = 14,
+				py = 12,
+				rounded = T.radius.lg,
+				bg = C.window,
 				border = 1,
 				border_color = C.line,
 				focus = { border_color = C.accent },
 				color = C.text,
 				caret_color = C.accent,
-				line_height = 21,
+				line_height = 20,
 			},
 			section("Board"),
 			if board.project ~= id
-				then ui.text { "The board shows for the open chat's project. Open a chat here to see it.", color = C.text_muted, text_size = T.type.small.size, wrap = true }
+				then ui.text { "The board shows for the open chat's project. Open a chat here to see it.", color = C.text_muted, text_size = 13, wrap = true }
 				elseif #posts > 0 then ui.column {
 					gap = 12,
 					p = 14,
 					rounded = T.radius.lg,
-					bg = C.card,
+					bg = C.elevated,
 					border = 1,
-					border_color = C.line_subtle,
+					border_color = C.line,
 					table.unpack(posts),
 				}
-				else ui.text { "Agents post here as they work: findings, questions, messages to each other.", color = C.text_muted, text_size = T.type.small.size, wrap = true },
+				else ui.text { "Agents post here as they work: findings, questions, messages to each other.", color = C.text_muted, text_size = 13, wrap = true },
 			if #notes > 0 then section("Notes") else nil,
 			if #notes > 0
 				then ui.column {
 					gap = 12,
 					p = 14,
 					rounded = T.radius.lg,
-					bg = C.card,
+					bg = C.elevated,
 					border = 1,
-					border_color = C.line_subtle,
+					border_color = C.line,
 					table.unpack(notes),
 				}
 				else nil,
 			section("Chats  ·  " .. #project.chats),
-			if #chats > 0 then ui.column { gap = 1, mx = -10, table.unpack(chats) } else ui.text { "No chats yet.", color = C.text_muted, text_size = T.type.small.size },
+			if #chats > 0 then ui.column { gap = 1, mx = -10, table.unpack(chats) } else ui.text { "No chats yet.", color = C.text_muted, text_size = 13 },
 		},
 	}
 end
@@ -269,10 +269,13 @@ function Projects.dialog(): any
 	return Dialog {
 		open = Projects.creating,
 		title = "New project",
-		w = 440,
+		w = 480,
+		ui.div { h = 1, w_full = true, bg = C.line },
 		ui.column {
-			p = 22,
-			gap = 16,
+			pt = 20,
+			px = 24,
+			pb = 24,
+			gap = 8,
 			ui.text {
 				"A project keeps a folder, instructions and a board that go before every prompt of its chats.",
 				color = C.text_muted,
@@ -284,14 +287,13 @@ function Projects.dialog(): any
 				label = "Folder",
 				value = folder,
 				placeholder = "~/Kite/Projects/…",
-				mono = true,
 				hint = "Leave empty for ~/Kite/Projects/<name>. Agents work in this folder.",
 			},
 			ui.row {
 				justify = "end",
 				gap = 8,
-				pt = 4,
-				B.button { "Cancel", tone = "ghost", on_click = function()
+				pt = 12,
+				B.button { "Cancel", tone = "secondary", on_click = function()
 					Projects.creating:set(false)
 				end },
 				B.button { "Create project", tone = "primary", on_click = create },

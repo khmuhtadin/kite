@@ -1,5 +1,5 @@
 --!strict
--- The search palette (⇧⌘A, ⌘K, or the `open_palette` action): one field over a blurred sheet, searching open tabs
+-- The search palette (⇧⌘A, ⌘K, or the `open_palette` action): one field over the dimmed window, searching open tabs
 -- (switch), recently closed tabs (reopen), chats, bookmarks, history (Rust ranks them: `palette_search` →
 -- `kite.palette`) and Kite's own commands. Grouped sections, ↑↓ to move, ↵ to go, esc closes.
 local T = require("../kit/tokens")
@@ -10,7 +10,7 @@ local Settings = require("./settings")
 local ImportWizard = require("./import_wizard")
 local H = require("../host")
 
-local C, M = T.color, T.motion
+local C, S, M = T.color, T.size, T.motion
 local Palette = {}
 
 Palette.open = ui.state("palette_open", false)
@@ -39,7 +39,7 @@ local COMMANDS = {
 	{ "Agent activity", "", "activity", function() H.act("toggle_activity") end },
 	{ "Summarize page", "", "sparkle", function() H.act("summarize_page") end },
 	{ "Split view", "", "columns", function() H.act("split_tabs") end },
-	{ "Split with new tab", "⌘\\", "columns", function()
+	{ "Split with new tab", "⇧⌘\\", "columns", function()
 		H.act("split_new_tab")
 		Tabtools.focusNewTab()
 	end },
@@ -222,13 +222,13 @@ end
 local function row(r: Row, i: number): any
 	if r.header then
 		return ui.text {
-			r.header,
-			px = 12,
-			h = 34,
+			string.upper(r.header),
+			h = 32,
 			pt = 10,
-			color = C.text_faint,
-			text_size = T.type.small.size,
-			weight = 500,
+			color = C.text_muted,
+			text_size = T.type.caps.size,
+			weight = T.type.caps.weight,
+			letter_spacing = 0.08 * T.type.caps.size,
 		}
 	end
 	local ref = ui.ref()
@@ -240,9 +240,9 @@ local function row(r: Row, i: number): any
 	return B.pressable {
 		ref = ref,
 		press_scale = 1,
-		h = 40,
-		px = 12,
-		gap = 12,
+		h = S.row,
+		px = 10,
+		gap = 10,
 		rounded = T.radius.md,
 		role = "option",
 		label = r.title,
@@ -250,6 +250,9 @@ local function row(r: Row, i: number): any
 		-- Instant, so the highlight keeps up with held arrow keys.
 		bg = function()
 			return if selected:get() then C.selected else C.clear
+		end,
+		shadow = function()
+			return if selected:get() then T.shadow.row else false
 		end,
 		on_hover = function(inside: boolean)
 			if inside then
@@ -260,14 +263,17 @@ local function row(r: Row, i: number): any
 			run(r.key)
 		end,
 		ui.div { w = 16, h = 16, shrink = 0, items = "center", justify = "center", lead },
-		ui.text { r.title or "", truncate = true, min_w = 0, shrink = 1 },
-		ui.text { if r.detail then "· " .. r.detail else "", truncate = true, min_w = 0, grow = 1, color = C.text_faint },
+		ui.text { r.title or "", truncate = true, min_w = 0, shrink = 1, color = C.text, weight = function()
+			return if selected:get() then T.type.label.weight else T.type.body.weight
+		end },
+		-- Where it goes, so two entries with one title can be told apart.
+		ui.text { r.detail or "", truncate = true, min_w = 0, grow = 1, color = C.text_faint, text_size = T.type.small.size },
 		ui.text {
 			r.hint or "",
 			shrink = 0,
 			text_size = T.type.small.size,
 			color = function()
-				return if selected:get() then C.text_secondary else C.text_faint
+				return if selected:get() then C.text else C.text_muted
 			end,
 		},
 	}
@@ -302,17 +308,16 @@ function Palette.view(): any
 	return ui.modal {
 		open = Palette.open,
 		label = "Search",
-		placement = { y = "start", inset = { 88, 24 } },
+		placement = { y = "start", inset = { 96, 24 } },
 		autofocus = true,
-		w = 640,
-		p = 0,
+		w = 720,
+		p = 12,
 		gap = 0,
-		bg = C.glass,
-		backdrop_blur = 28,
+		bg = C.elevated,
 		rounded = T.radius.xl,
 		border = 1,
 		border_color = C.line,
-		shadow = T.shadow.overlay,
+		shadow = T.shadow.raised,
 		color = C.text,
 		text_size = T.type.body.size,
 		build = function()
@@ -325,14 +330,20 @@ function Palette.view(): any
 						anime.animate(ref, { opacity = { 0, 1 }, duration = M.overlay_enter, ease = M.ease.out })
 					end
 				end,
+				-- The field: the view's one focused thing, with the accent stroke and glow.
 				ui.row {
-					h = 56,
-					pl = 18,
-					pr = 14,
+					h = 52,
+					pl = 16,
+					pr = 12,
 					gap = 12,
 					items = "center",
+					rounded = T.radius.md,
+					bg = C.window,
+					border = 1.5,
+					border_color = C.accent,
+					shadow = T.shadow.glow,
 					color = C.text_muted,
-					Icons.icon("search", 18),
+					Icons.icon("search", 14),
 					ui.input {
 						label = "Search",
 						value = Palette.query,
@@ -345,7 +356,7 @@ function Palette.view(): any
 						bg = C.clear,
 						border = 0,
 						color = C.text,
-						text_size = 16,
+						text_size = T.type.title.size,
 						caret_color = C.accent,
 						focus = { border = 0 },
 						on_key = function(e)
@@ -362,25 +373,24 @@ function Palette.view(): any
 							return false
 						end,
 					},
-					ui.text { "⇧⌘A", px = 7, py = 2, rounded = T.radius.xs, bg = C.raised, color = C.text_muted, text_size = T.type.small.size },
+					ui.text { "⇧⌘A", px = 8, py = 4, rounded = T.radius.xs, bg = C.field, color = C.text_muted, text_size = T.type.small.size },
 				},
-				ui.div { h = 1, bg = C.line_subtle },
 				ui.show(function()
 					return #rows:get() > 0
 				end, function()
 					return ui.scroll {
-						-- As tall as its rows (a header 34, an item 40), at most 420.
+						-- As tall as its rows (a header 32, an item 36, 2 apart), at most 420.
 						h = function()
-							local h = 12
+							local h = 2
 							for _, r in rows:get() do
-								h += if r.header then 34 else 40
+								h += if r.header then 34 else S.row + 2
 							end
 							return math.min(h, 420)
 						end,
 						w_full = true,
 						ui.column {
-							p = 6,
-							gap = 0,
+							pt = 2,
+							gap = 2,
 							role = "listbox",
 							ui.each(rows, row, { key = function(r: Row)
 								return r.key
@@ -392,8 +402,9 @@ function Palette.view(): any
 						function()
 							return if Palette.query:get() == "" then "Nothing open or closed yet" else "No matches"
 						end,
-						px = 18,
-						py = 16,
+						px = 10,
+						pt = 16,
+						pb = 4,
 						color = C.text_muted,
 					}
 				end),

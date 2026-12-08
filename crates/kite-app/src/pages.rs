@@ -207,6 +207,9 @@ pub fn invoke(name: &str, arg: &Value) {
         "new_private_tab" => {
             let url = text.map(|t| crate::tabs::fix_url(&t)).unwrap_or_else(|| crate::tabs::NEW_TAB_URL.to_string());
             crate::private::open(&url);
+            if url == crate::tabs::NEW_TAB_URL {
+                crate::fullscreen::leave();
+            }
         }
         "unlock_private" => crate::private::unlock(),
         "answer_permission" => {

@@ -4,8 +4,6 @@
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
-local Orb = require("../../kit/orb")
-local Sh = require("../../kit/shaders")
 local H = require("../../host")
 local Blocks = require("./blocks")
 local Subagents = require("../subagents")
@@ -25,15 +23,14 @@ local function toolIcon(name: string?): string
 	return TOOL_ICONS[string.lower(name or "")] or "globe"
 end
 
--- The caret at the end of a reply while it streams: a kite-orange block, blinking (still under reduced motion).
+-- The caret at the end of a reply while it streams: a magenta block, blinking (still under reduced motion).
 local function caret(): any
 	local ref = ui.ref()
 	return ui.div {
 		ref = ref,
 		w = 8,
-		h = 16,
-		mt = -2,
-		rounded = 2,
+		h = 18,
+		rounded = T.radius.xs,
 		bg = C.accent,
 		on_mount = function()
 			if not M.reduced then
@@ -50,74 +47,65 @@ local function userRow(id: number): any
 	local steer = m ~= nil and m.steer == true
 	return ui.column {
 		items = "end",
-		pl = 40,
-		gap = 4,
+		pl = 48,
+		gap = 6,
 		-- Sent while the agent worked: it steered the running turn.
-		if steer
-			then ui.row {
-				gap = 5,
-				items = "center",
-				pr = 4,
-				color = C.accent_text,
-				Icons.icon("steer", 12),
-				ui.text { "steering", text_size = T.type.small.size, weight = 500 },
-			}
-			else nil,
+		if steer then ui.text { "steering", text_size = 13, weight = T.type.label.weight, color = C.text } else nil,
 		-- What went with it: the page, `@` attachments, a selection.
 		if m and m.context and #m.context > 0
 			then ui.row {
-				gap = 4,
+				gap = 6,
 				flex_wrap = "wrap",
 				justify = "end",
+				items = "center",
 				(function(): ...any
 					local chips = {}
 					for _, c in (m.context :: { any }) do
-						-- The page that went with it: a card with its title and site, as in Ask.
+						-- The page that went with it: a card with its title and site.
 						if c.kind == "tab" then
 							table.insert(chips, ui.row {
-								h = 48,
+								h = 46,
 								pl = 8,
-								pr = 14,
+								pr = 12,
 								gap = 10,
 								max_w = 280,
 								items = "center",
 								rounded = T.radius.lg,
-								bg = C.card,
+								bg = C.elevated,
 								border = 1,
-								border_color = C.line_subtle,
+								border_color = C.line,
 								ui.div {
-									w = 32,
-									h = 32,
+									w = 28,
+									h = 28,
 									shrink = 0,
 									rounded = T.radius.md,
 									items = "center",
 									justify = "center",
-									bg = C.inset,
+									bg = C.selected,
 									color = C.text_muted,
-									Icons.icon("globe", 15),
+									Icons.icon("globe", 14),
 								},
 								ui.column {
 									min_w = 0,
-									gap = 1,
-									ui.text { c.title, truncate = true, text_size = T.type.label.size, weight = 500, color = C.text },
-									if c.detail then ui.text { c.detail, truncate = true, text_size = T.type.small.size, color = C.text_muted } else nil,
+									ui.text { c.title, truncate = true, text_size = 13, weight = T.type.label.weight, color = C.text },
+									if c.detail then ui.text { c.detail, truncate = true, text_size = 12, color = C.text_muted } else nil,
 								},
 							})
 							continue
 						end
 						table.insert(chips, ui.row {
-							h = 22,
-							px = 7,
-							gap = 5,
+							h = 30,
+							px = 10,
+							gap = 6,
 							max_w = 220,
 							items = "center",
 							rounded = T.radius.pill,
-							bg = C.inset,
+							bg = C.elevated,
 							border = 1,
-							border_color = C.line_subtle,
+							border_color = C.line,
 							color = C.text_muted,
-							Icons.icon(CONTEXT_ICON[c.kind] or "globe", 11),
-							ui.text { c.title, truncate = true, min_w = 0, text_size = 11.5, color = C.text_secondary },
+							Icons.icon(CONTEXT_ICON[c.kind] or "globe", 12),
+							ui.text { c.title, truncate = true, min_w = 0, text_size = 13, color = C.text },
 						})
 					end
 					return table.unpack(chips)
@@ -125,12 +113,12 @@ local function userRow(id: number): any
 			}
 			else nil,
 		ui.column {
-			bg = if steer then C.accent_wash else C.raised,
-			border = 1,
-			border_color = if steer then C.accent_line else C.line_subtle,
+			bg = C.selected,
+			border = if steer then 1.5 else nil,
+			border_color = C.accent,
 			rounded = T.radius.lg,
 			px = 14,
-			py = 10,
+			py = if steer then 10 else 12,
 			shrink = 1,
 			selectable = true,
 			ui.text {
@@ -140,7 +128,8 @@ local function userRow(id: number): any
 				end,
 				wrap = true,
 				color = C.text,
-				line_height = 21,
+				text_size = T.type.chat.size,
+				line_height = 22,
 			},
 		},
 	}
@@ -165,7 +154,7 @@ local function assistantRow(id: number): any
 		return if m and m.blocks then #m.blocks else 0
 	end)
 	return ui.column {
-		gap = 12,
+		gap = 10,
 		ui.show(hasText, function()
 			return ui.show(hasMath, function()
 				local m = H.message(id) :: Message
@@ -178,8 +167,8 @@ local function assistantRow(id: number): any
 							local m = H.message(id)
 							return if m then m.text else ""
 						end,
-						gap = 12,
-						text_size = T.type.body.size,
+						gap = 9,
+						text_size = T.type.chat.size,
 						line_height = 22,
 						color = C.text,
 						breaks = false,
@@ -217,13 +206,13 @@ local function toolRow(id: number): any
 		gap = 4,
 		B.pressable {
 			press_scale = 1,
-			h = 34,
+			h = 26,
 			px = 6,
 			mx = -6,
 			gap = 10,
 			rounded = T.radius.md,
 			color = C.text_muted,
-			hover = { bg = C.raised, color = C.text_secondary },
+			hover = { bg = C.raised, color = C.text },
 			role = "button",
 			label = function()
 				local m = msg()
@@ -232,27 +221,13 @@ local function toolRow(id: number): any
 			on_click = function()
 				open:set(not open:peek())
 			end,
-			ui.div {
-				w = 24,
-				h = 24,
-				shrink = 0,
-				rounded = T.radius.sm,
-				items = "center",
-				justify = "center",
-				bg = C.inset,
-				border = 1,
-				border_color = C.line_subtle,
-				color = C.accent_text,
-				Icons.icon(toolIcon(if msg() then (msg() :: Message).tool else nil), 13),
-			},
+			Icons.icon(toolIcon(if msg() then (msg() :: Message).tool else nil), 12),
 			ui.text {
 				function()
 					local m = msg()
 					return if m then (Subagents.parts((m.tool or "tool") .. " " .. m.text)) else ""
 				end,
-				color = C.text_secondary,
-				weight = T.type.label.weight,
-				text_size = T.type.label.size,
+				text_size = 13,
 				shrink = 0,
 			},
 			ui.text {
@@ -262,10 +237,9 @@ local function toolRow(id: number): any
 				end,
 				grow = 1,
 				truncate = true,
-				font = T.font.mono,
-				text_size = T.type.mono.size,
+				text_size = 13,
 			},
-			ui.div { ref = chevron, Icons.icon("chevron_right", 13) },
+			ui.div { ref = chevron, Icons.icon("chevron_right", 12) },
 		},
 		ui.show(open, function()
 			local ref = ui.ref()
@@ -273,9 +247,7 @@ local function toolRow(id: number): any
 				ref = ref,
 				bg = C.inset,
 				rounded = T.radius.md,
-				border = 1,
-				border_color = C.line_subtle,
-				ml = 34,
+				ml = 22,
 				px = 12,
 				py = 10,
 				selectable = true,
@@ -304,13 +276,13 @@ local function errorRow(id: number): any
 		px = 14,
 		py = 12,
 		items = "start",
-		rounded = T.radius.lg,
-		bg = C.danger_surface,
+		rounded = T.radius.md,
+		bg = C.danger_wash,
 		border = 1,
-		border_color = C.danger_line,
-		color = C.danger_text,
+		border_color = C.danger,
+		color = C.danger,
 		role = "alert",
-		ui.div { mt = 1, Icons.icon("warning", 15) },
+		ui.div { mt = 3, Icons.icon("warning", 14) },
 		ui.text {
 			function()
 				local m = H.message(id)
@@ -318,7 +290,7 @@ local function errorRow(id: number): any
 			end,
 			grow = 1,
 			wrap = true,
-			line_height = 21,
+			line_height = 20,
 			selectable = true,
 		},
 	}
@@ -342,22 +314,20 @@ local function row(id: any): any
 	return assistantRow(id)
 end
 
--- Nothing said yet: only Kite's orb in its dithered halo, centred.
+-- Nothing said yet: three outlined squares, the middle one magenta, centred.
 local function empty(): any
-	return ui.column {
+	local function square(color: string): any
+		return ui.div { w = 40, h = 40, border = 1.5, border_color = color }
+	end
+	return ui.row {
 		grow = 1,
 		min_h = 0,
+		gap = 8,
 		items = "center",
 		justify = "center",
-		ui.div {
-			w = 88,
-			h = 88,
-			items = "center",
-			justify = "center",
-			relative = true,
-			ui.div(Sh.fill({ absolute = true, left = 0, top = 0, w = 88, h = 88, rounded = 44 }, Sh.recipe.halo, C.accent, 0.45)),
-			Orb { status = H.status, size = 38 },
-		},
+		square(C.line_strong),
+		square(C.accent),
+		square(C.line_strong),
 	}
 end
 
@@ -376,10 +346,10 @@ local function transcript(): any
 					key = function(id: any)
 						return id
 					end,
-					gap = 16,
-					px = 18,
-					pt = 10,
-					pb = 18,
+					gap = 12,
+					px = 16,
+					pt = 4,
+					pb = 16,
 					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 				}),
 			}

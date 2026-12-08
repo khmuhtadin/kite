@@ -1,8 +1,5 @@
 --!strict
--- Settings, in a large dialog laid out as Ask's Settings is: at the left "Settings", a search that narrows the list,
--- and the pages in groups (a heading's tabs inset under it behind a rule); at the right the chosen page, a title over
--- sections of grouped rows (settings_kit). Pages live in settings_*.luau. An agent can ask Kite to show a page
--- (`kite.open_settings`).
+-- Settings navigation and the scrollable page dialog.
 local T = require("../kit/tokens")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
@@ -48,8 +45,8 @@ ImportWizard.close = AI.close
 type Route = {
 	id: string,
 	label: string,
+	icon: string?, -- its icon in the list (a top-level row)
 	group: number?,
-	icon: string?,
 	build: () -> any,
 	keys: string?, -- more words the search finds it by
 	nav: string?, -- a heading's own name in the list (its first tab's page has the route's label)
@@ -59,30 +56,30 @@ type Route = {
 }
 
 local ROUTES: { Route } = {
-	{ id = "profiles", label = "Profiles", icon = "person", group = 1, build = Profiles.page, keys = "account people work personal" },
-	{ id = "general", label = "General", icon = "gear", group = 2, build = General.page, keys = "notifications import new tab search startup restore closing downloads save quit" },
-	{ id = "shortcuts", label = "Keyboard shortcuts", icon = "keyboard", group = 2, build = Shortcuts.page, keys = "keys keymap preset built in" },
-	{ id = "appearance", label = "Appearance", icon = "sun", group = 2, build = Appearance.page, keys = "theme dark light density text size dither grain sidebar full url address zoom reduce motion" },
-	{ id = "spaces", label = "Spaces", nav = "Organization", icon = "layers", group = 2, build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
+	{ id = "profiles", icon = "person", label = "Profiles", group = 1, build = Profiles.page, keys = "account people work personal" },
+	{ id = "general", icon = "gear", label = "General", group = 2, build = General.page, keys = "notifications import new tab search startup restore closing downloads save quit" },
+	{ id = "shortcuts", icon = "keyboard", label = "Keyboard shortcuts", group = 2, build = Shortcuts.page, keys = "keys keymap preset built in" },
+	{ id = "appearance", icon = "sun", label = "Appearance", group = 2, build = Appearance.page, keys = "theme dark light density text size sidebar full url address zoom reduce motion" },
+	{ id = "spaces", icon = "layers", label = "Spaces", nav = "Organization", group = 2, build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
 	{ id = "tabs", label = "Tabs", tab = true, build = Tabs.page, keys = "sleep archive tidy" },
-	{ id = "performance", label = "Performance", icon = "bolt", group = 2, build = Performance.page, keys = "memory battery sleep" },
-	{ id = "extensions", label = "Extensions", icon = "puzzle", group = 2, build = Extensions.page, keys = "add-ons chrome web store" },
-	{ id = "assistant", label = "Assistant", icon = "sparkle", group = 3, build = Assistant.assistant, keys = "ai features chat voice web search" },
-	{ id = "agents", label = "Providers", icon = "plug", group = 3, build = Agents.page, keys = "api key claude codex openai anthropic" },
-	{ id = "models", label = "Models", icon = "activity", group = 3, build = ModelsPage.page, keys = "loadouts effort reasoning" },
-	{ id = "permissions", label = "Permissions", icon = "shield", group = 3, build = Safety.permissions, keys = "full access approvals checks" },
-	{ id = "capabilities", label = "Capabilities", icon = "power", group = 3, build = Assistant.capabilities, keys = "tools" },
-	{ id = "skills", label = "Skills", icon = "book", group = 3, build = AI.skills },
-	{ id = "mcp", label = "MCP servers", icon = "code", group = 3, build = Tools.mcp, keys = "tools server" },
-	{ id = "memory", label = "Memory", icon = "brain", group = 3, build = Memory.page, keys = "awareness remember" },
-	{ id = "automations", label = "Automations", icon = "clock", group = 3, build = AI.automations, keys = "schedule" },
-	{ id = "computer", label = "Computer use", icon = "monitor", group = 3, build = ComputerPage.page, keys = "desktop apps control" },
-	{ id = "privacy", label = "Privacy", nav = "Privacy & security", icon = "lock", group = 4, build = Privacy.page, tabs = { "privacy", "private", "passwords" }, keys = "ads trackers cookies site permissions" },
+	{ id = "performance", icon = "bolt", label = "Performance", group = 2, build = Performance.page, keys = "memory battery sleep" },
+	{ id = "extensions", icon = "puzzle", label = "Extensions", group = 2, build = Extensions.page, keys = "add-ons chrome web store" },
+	{ id = "assistant", icon = "sparkle", label = "Assistant", group = 3, build = Assistant.assistant, keys = "ai features chat voice web search" },
+	{ id = "agents", icon = "plug", label = "Providers", group = 3, build = Agents.page, keys = "api key claude codex openai anthropic" },
+	{ id = "models", icon = "activity", label = "Models", group = 3, build = ModelsPage.page, keys = "loadouts effort reasoning" },
+	{ id = "permissions", icon = "shield", label = "Permissions", group = 3, build = Safety.permissions, keys = "full access approvals checks" },
+	{ id = "capabilities", icon = "power", label = "Capabilities", group = 3, build = Assistant.capabilities, keys = "tools" },
+	{ id = "skills", icon = "book", label = "Skills", group = 3, build = AI.skills },
+	{ id = "mcp", icon = "code", label = "MCP servers", group = 3, build = Tools.mcp, keys = "tools server" },
+	{ id = "memory", icon = "brain", label = "Memory", group = 3, build = Memory.page, keys = "awareness remember" },
+	{ id = "automations", icon = "clock", label = "Automations", group = 3, build = AI.automations, keys = "schedule" },
+	{ id = "computer", icon = "monitor", label = "Computer use", group = 3, build = ComputerPage.page, keys = "desktop apps control" },
+	{ id = "privacy", icon = "lock", label = "Privacy", nav = "Privacy & security", group = 4, build = Privacy.page, tabs = { "privacy", "private", "passwords" }, keys = "ads trackers cookies site permissions" },
 	{ id = "private", label = "Private browsing", tab = true, build = Private.page, keys = "incognito" },
 	{ id = "passwords", label = "Passwords", tab = true, build = Passwords.page, keys = "logins autofill" },
-	{ id = "bin", label = "Bin", icon = "trash", group = 4, build = Safety.bin, keys = "deleted restore" },
-	{ id = "developer", label = "Developer", icon = "terminal", group = 4, build = Developer.page, keys = "cli command line kite" },
-	{ id = "about", label = "About Kite", icon = "info", group = 4, build = About.page, keys = "version update" },
+	{ id = "bin", icon = "trash", label = "Bin", group = 4, build = Safety.bin, keys = "deleted restore" },
+	{ id = "developer", icon = "terminal", label = "Developer", group = 4, build = Developer.page, keys = "cli command line kite" },
+	{ id = "about", icon = "info", label = "About Kite", group = 4, build = About.page, keys = "version update" },
 	{ id = "import", label = "Import", parent = "general", build = ImportWizard.page, keys = "browser chrome arc safari bookmarks history" },
 }
 local byId: { [string]: Route } = {}
@@ -137,13 +134,13 @@ local function shown(r: Route): boolean
 	return false
 end
 
--- A dot after a row: Full Access on (red, Permissions), automations proposed (gold, Automations).
+-- A small square after a row: Full Access on (red, Permissions), automations proposed (yellow, Automations).
 local function badge(id: string): any
 	if id == "permissions" then
 		return ui.show(function()
 			return H.permission_mode:get() == "full"
 		end, function()
-			return ui.div { w = 7, h = 7, rounded = T.radius.pill, bg = C.danger }
+			return ui.div { w = 8, h = 8, bg = C.danger }
 		end)
 	elseif id == "automations" then
 		return ui.show(function()
@@ -154,7 +151,7 @@ local function badge(id: string): any
 			end
 			return false
 		end, function()
-			return ui.div { w = 7, h = 7, rounded = T.radius.pill, bg = C.warning }
+			return ui.div { w = 8, h = 8, bg = C.warning }
 		end)
 	end
 	return nil
@@ -181,10 +178,10 @@ local function navRow(r: Route): any
 	local dim = r.group == 3 and r.id ~= "assistant"
 	return B.pressable {
 		press_scale = 1,
-		h = 34,
+		h = 36,
 		px = 10,
-		gap = 12,
-		rounded = 8,
+		gap = 10,
+		rounded = T.radius.md,
 		shrink = 0,
 		focusable = true,
 		role = "tab",
@@ -197,29 +194,31 @@ local function navRow(r: Route): any
 				return if H.ai_enabled:get() then 1 else 0.45
 			end
 			else nil,
-		bg = ui.tween(filled, { from = C.clear, to = C.raised, duration = M.fast }),
+		bg = function()
+			return if filled:get() then C.selected else C.clear
+		end,
 		hover = { bg = C.card },
 		on_click = function()
 			Settings.page:set(if r.tabs then r.tabs[1] else r.id)
 		end,
-		ui.div {
-			shrink = 0,
-			opacity = ui.tween(on, { from = 0.55, to = 1, duration = M.fast }),
-			color = ui.tween(on, { from = C.text_secondary, to = C.accent_text, duration = M.fast }),
-			Icons.icon(r.icon or "dots", 15),
-		},
+		color = function() return if on:get() then C.text else C.text_muted end,
+		Icons.icon(r.icon or "gear", 16),
 		ui.text {
 			label,
 			grow = 1,
 			truncate = true,
 			text_size = T.type.body.size,
-			color = ui.tween(on, { from = C.text_secondary, to = C.text, duration = M.fast }),
+			weight = function() return if filled:get() then 600 else 400 end,
 		},
 		badge(r.id),
+		-- The chosen page's mark.
+		ui.show(filled, function()
+			return ui.div { w = 8, h = 8, shrink = 0, bg = C.accent }
+		end),
 	}
 end
 
--- A heading's tabs: smaller rows inset behind a rule.
+-- Child routes are indented under their parent.
 local function tabList(r: Route): any
 	local list: { [any]: any } = { grow = 1, gap = 2 }
 	for _, id in r.tabs or {} do
@@ -229,16 +228,17 @@ local function tabList(r: Route): any
 		end)
 		table.insert(list, B.pressable {
 			press_scale = 1,
-			h = 28,
+			h = 36,
 			px = 10,
-			rounded = 7,
+			gap = 10,
+			rounded = T.radius.md,
 			focusable = true,
 			role = "tab",
 			label = t.label,
 			hidden = function()
 				return query:get() ~= "" and not matches(t, query:get()) and not matches(r, query:get())
 			end,
-			bg = ui.tween(on, { from = C.clear, to = C.raised, duration = M.fast }),
+			bg = function() return if on:get() then C.selected else C.clear end,
 			hover = { bg = C.card },
 			on_click = function()
 				Settings.page:set(id)
@@ -248,19 +248,19 @@ local function tabList(r: Route): any
 				grow = 1,
 				truncate = true,
 				text_size = T.type.body.size,
-				color = ui.tween(on, { from = C.text_muted, to = C.text, duration = M.fast }),
+				color = function() return if on:get() then C.text else C.text_muted end,
+				weight = function() return if on:get() then 600 else 400 end,
 			},
+			ui.show(on, function()
+				return ui.div { w = 8, h = 8, shrink = 0, bg = C.accent }
+			end),
 		})
 	end
 	return ui.row {
-		pt = 2,
-		pb = 4,
-		pl = 17,
-		gap = 9,
+		pl = 26,
 		hidden = function()
 			return not shown(r)
 		end,
-		ui.div { w = 1, bg = C.line_subtle, shrink = 0 },
 		ui.column(list),
 	}
 end
@@ -269,13 +269,13 @@ local searchRef = ui.ref()
 
 local function searchBox(): any
 	return ui.row {
-		h = 30,
-		px = 9,
+		h = 36,
+		px = 10,
 		gap = 7,
 		shrink = 0,
 		items = "center",
 		rounded = 8,
-		bg = C.card,
+		bg = C.field,
 		color = C.text_muted,
 		Icons.icon("search", 13),
 		ui.input {
@@ -311,6 +311,7 @@ local function searchBox(): any
 				return nil
 			end,
 		},
+		ui.text { "/", color = C.text_muted, text_size = T.type.small.size, px = 5, rounded = T.radius.xs, border = 1, border_color = C.line },
 		ui.show(function()
 			return Settings.query:get() ~= ""
 		end, function()
@@ -351,22 +352,24 @@ local function nav(): any
 			end
 		end
 	end
-	local list: { [any]: any } = { gap = 18, pb = 20 }
+	local list: { [any]: any } = { gap = 12, pb = 24 }
 	for _, g in groups do
 		g.members = nil
 		table.insert(list, ui.column(g))
 	end
 	return ui.column {
-		w = 236,
+		w = 232,
 		shrink = 0,
 		h_full = true,
-		pl = 16,
-		pr = 8,
-		pt = 28,
+		px = 12,
+		pt = 24,
+		bg = C.window,
+		border_sides = { 0, 1, 0, 0 },
+		border_color = C.line,
 		role = "tablist",
-		ui.text { "Settings", px = 2, pb = 18, font = T.font.display, text_size = 23, weight = T.type.heading.weight, line_height = 29 },
+		ui.text { "Settings", pb = 8, font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight, line_height = 29 },
 		searchBox(),
-		ui.scroll { grow = 1, min_h = 0, mt = 14, ui.column(list) },
+		ui.scroll { grow = 1, min_h = 0, mt = 10, ui.column(list) },
 	}
 end
 
@@ -375,7 +378,7 @@ function Settings.content(): any
 		grow = 1,
 		w_full = true,
 		min_h = 0,
-		bg = C.window,
+		bg = C.elevated,
 		nav(),
 		ui.column {
 			grow = 1,
@@ -385,14 +388,15 @@ function Settings.content(): any
 				local r = byId[id]
 				local parent = if r.parent then byId[r.parent] else nil
 				return ui.scroll {
+					id = "settings-scroll",
 					grow = 1,
 					ui.column {
 						pl = 40,
-						pr = 56,
-						pt = 28,
+						pr = 40,
+						pt = 32,
 						pb = 48,
 						gap = 14,
-						max_w = 800,
+						w_full = true,
 						if parent
 							then ui.row {
 								gap = 2,
@@ -416,7 +420,9 @@ function Settings.content(): any
 			ui.div {
 				absolute = true,
 				top = 12,
-				right = 12,
+				right = 16,
+				bg = C.field,
+				rounded = T.radius.md,
 				B.icon { icon = "close", tooltip = "Close", keys = "esc", on_click = function()
 					Settings.open:set(false)
 				end },
@@ -426,8 +432,10 @@ function Settings.content(): any
 end
 
 function Settings.dialog(): any
-	-- An agent asked Kite to show a page (a provider to paste a key for: its form, filled).
-	local seen = 0
+	-- An agent asked Kite to show a page (a provider to paste a key for: its form, filled). A request already
+	-- answered stays answered when the window is built again (a change of theme or density).
+	local last = H.open_settings:peek()
+	local seen = if last then last.id else 0
 	ui.effect(function()
 		local o = H.open_settings:get()
 		if o and o.id ~= seen then

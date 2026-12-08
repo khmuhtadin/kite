@@ -187,7 +187,8 @@ impl Policy {
             return false;
         }
         let ok = match c {
-            Category::Read | Category::ShellDestructive | Category::Send | Category::Pay | Category::WriteConfig => false,
+            Category::Pay => tool_name(&a.tool) == "autofill_card",
+            Category::Read | Category::ShellDestructive | Category::Send | Category::WriteConfig => false,
             Category::ReadOutside => !paths(&a.args).iter().any(|p| sensitive(p, a.project_root.as_deref())),
             Category::KiteSettings => !KITE_PERMISSION.contains(&tool_name(&a.tool)),
             Category::Tasks | Category::Computer => true,
@@ -235,7 +236,8 @@ impl Policy {
             // Kite's own settings and outside clients' tasks are remembered for the session only.
             Scope::Session | Scope::Project if matches!(c, Category::KiteSettings | Category::Tasks | Category::Computer) => &mut self.session,
             // A saved login filled by an agent: per site, for the session only.
-            Scope::Project if tool_name(&a.tool) == "autofill" => &mut self.session,
+            // So is a new password saved by an agent, and reading text-message codes.
+            Scope::Project if matches!(tool_name(&a.tool), "autofill" | "new_password" | "sms_codes" | "autofill_card") => &mut self.session,
             Scope::Session => &mut self.session,
             Scope::Project => &mut self.rules,
         };
@@ -254,7 +256,14 @@ fn subject(a: &Action, c: Category) -> String {
     let root = a.project_root.as_deref();
     match c {
         // Its own rules: an allowed "Sign in" click never allows filling a saved login.
-        Category::Signin if tool_name(&a.tool) == "autofill" => format!("autofill {}", origin(&str_field(&a.args, &["url"]).unwrap_or_default())),
+        Category::Signin if matches!(tool_name(&a.tool), "autofill" | "new_password") => {
+            format!("{} {}", tool_name(&a.tool), origin(&str_field(&a.args, &["url"]).unwrap_or_default()))
+        }
+        Category::Signin if tool_name(&a.tool) == "sms_codes" => "sms_codes".to_string(),
+        // One card on one site: clicking the site's Pay button still asks every time.
+        Category::Pay if tool_name(&a.tool) == "autofill_card" => {
+            format!("autofill_card {} {}", origin(&str_field(&a.args, &["url"]).unwrap_or_default()), a.args["card"])
+        }
         Category::Request => request_subject(&a.args),
         // A user MCP server's tool (`mcp__<server>__<tool>`): the tool, whatever its args say.
         Category::Shell if a.tool.starts_with("mcp__") && !a.tool.starts_with("mcp__kite__") => a.tool.clone(),
@@ -363,10 +372,16 @@ pub fn classify(a: &Action) -> Category {
         // Chats started and steered from outside Kite (kite-mcp tasks.rs).
         "run_task" | "session_status" | "session_steer" | "session_queue" | "session_stop" | "session_list" => Category::Tasks,
         // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
-        "show" | "automation_propose" | "ask_user" => Category::Read,
+        "show" | "automation_propose" | "ask_user" | "ask_form" => Category::Read,
+        // Saved cards: listing them shows no number; adding one is the user typing it into Kite's own form.
+        "cards" | "card_add" => Category::Read,
+        // A saved card typed into a checkout: a payment (kite-app puts the card's name and expiry in args).
+        "autofill_card" => Category::Pay,
         "sign_in" | "signin" => Category::Signin,
         // Filling a saved login from Kite's vault (the agent never gets the values).
         "autofill" => Category::Signin,
+        // A new password typed in and saved to the vault (sign-up, reset); one-time codes from text messages.
+        "new_password" | "sms_codes" => Category::Signin,
         // Driving other Mac apps (kite-mcp computer.rs). Listing what runs is a read.
         "computer_apps" => Category::Read,
         t if t.starts_with("computer_") => Category::Computer,
@@ -937,8 +952,11 @@ pub fn describe(a: &Action) -> Card {
         Category::Send => "Send".to_string(),
         Category::Upload => "Upload files to a site".to_string(),
         Category::SubmitNewSite => "Submit a form on a site you never visited".to_string(),
+        Category::Pay if tool == "autofill_card" => format!("Pay with {}?", str_field(&a.args, &["card_name"]).unwrap_or_else(|| "a saved card".into())),
         Category::Pay => "Pay".to_string(),
         Category::Signin if tool == "autofill" => "Fill your saved login".to_string(),
+        Category::Signin if tool == "new_password" => "Make a new password and save it".to_string(),
+        Category::Signin if tool == "sms_codes" => "Read codes from your text messages".to_string(),
         Category::Signin => "Sign in".to_string(),
         Category::Browse => format!("Browser: {tool}"),
         Category::KiteSettings => match tool {
@@ -982,6 +1000,22 @@ pub fn describe(a: &Action) -> Card {
         return Card { headline, rows };
     }
     // A saved login: the site and the username, nothing the agent passed.
+    if tool == "autofill_card" {
+        let site = origin(&str_field(&a.args, &["url"]).unwrap_or_default());
+        let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), site)];
+        rows.push(("Card".to_string(), str_field(&a.args, &["card_label"]).unwrap_or_else(|| "(no such card)".into())));
+        rows.push(("Expires".to_string(), str_field(&a.args, &["card_expires"]).unwrap_or_default()));
+        return Card { headline, rows };
+    }
+    if tool == "new_password" {
+        let site = origin(&str_field(&a.args, &["url"]).unwrap_or_default());
+        let user = str_field(&a.args, &["username"]).unwrap_or_default();
+        return Card { headline, rows: vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), site), ("Username".to_string(), user)] };
+    }
+    if tool == "sms_codes" {
+        let minutes = field(&a.args, "minutes").and_then(Value::as_i64).unwrap_or(10).clamp(1, 30);
+        return Card { headline, rows: vec![("Agent".to_string(), a.agent.clone()), ("From the last".to_string(), format!("{minutes} minutes"))] };
+    }
     if tool == "autofill" {
         let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), origin(&str_field(&a.args, &["url"]).unwrap_or_default()))];
         rows.push(("Username".to_string(), a.args["username"].as_str().unwrap_or("(none saved)").to_string()));

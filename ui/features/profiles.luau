@@ -28,46 +28,34 @@ local function initial(text: string): string
 	return string.upper(string.match(text, "^[%z\1-\127\194-\244][\128-\191]*") or "")
 end
 
--- A profile's initial on a wash of its colour; an imported profile shows its browser's app icon.
+-- A profile's initial on a wash of its colour.
 function P.mark(profile: () -> string?, size: number?): any
 	local s = size or 16
 	local function color(): string?
 		local p = H.profile(profile())
 		return p and p.color
 	end
-	local function icon(): string?
-		local p = H.profile(profile()) :: any
-		return p and p.icon
-	end
-	return ui.show(function()
-		return icon() ~= nil
-	end, function()
-		return ui.image { src = function()
-			return icon() or ""
-		end, w = s, h = s, shrink = 0 }
-	end, function()
-		return ui.div {
-			w = s,
-			h = s,
-			shrink = 0,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = function()
-				return Tabtools.tint(color(), 0.2)
+	return ui.div {
+		w = s,
+		h = s,
+		shrink = 0,
+		rounded = T.radius.pill,
+		items = "center",
+		justify = "center",
+		bg = function()
+			return Tabtools.tint(color(), 0.2)
+		end,
+		ui.text {
+			function()
+				return initial(name(profile()))
 			end,
-			ui.text {
-				function()
-					return initial(name(profile()))
-				end,
-				color = function()
-					return Tabtools.tint(color())
-				end,
-				text_size = math.floor(s * 0.58 + 0.5),
-				weight = 600,
-			},
-		}
-	end)
+			color = function()
+				return Tabtools.tint(color())
+			end,
+			text_size = math.floor(s * 0.58 + 0.5),
+			weight = 700,
+		},
+	}
 end
 
 -- One menu item per profile; `current` gets the check.
@@ -78,7 +66,7 @@ function P.menuItems(pick: (string) -> (), current: string?): { any }
 			label = p.name,
 			lead = P.mark(function()
 				return p.id
-			end, 15),
+			end, 16),
 			checked = if current then current == p.id else nil,
 			on_click = function()
 				pick(p.id)
@@ -101,12 +89,12 @@ function P.picker(props: { open: any, current: () -> string, pick: (string) -> (
 				h = 26,
 				pl = 5,
 				pr = 7,
-				gap = 5,
+				gap = 6,
 				shrink = 0,
 				rounded = T.radius.pill,
-				bg = C.raised,
-				color = C.text_secondary,
-				hover = { bg = C.selected, color = C.text },
+				bg = C.field,
+				color = C.text,
+				hover = { bg = C.glass_hover },
 				role = "button",
 				label = function()
 					return "Profile: " .. name(props.current())
@@ -136,7 +124,7 @@ function P.picker(props: { open: any, current: () -> string, pick: (string) -> (
 	end)
 end
 
--- Colour dots; the current one ringed (Settings › Spaces uses them too).
+-- Colour squares; the current one ringed (Settings › Spaces uses them too).
 function P.swatches(current: () -> string, pick: (string) -> ()): any
 	local dots = {}
 	for _, color in Tabtools.COLORS do
@@ -146,18 +134,17 @@ function P.swatches(current: () -> string, pick: (string) -> ()): any
 		table.insert(dots, B.pressable {
 			w = 24,
 			h = 24,
-			justify = "center",
-			rounded = T.radius.pill,
+			rounded = T.radius.xs,
 			label = color,
+			bg = Tabtools.tint(color),
 			border = 2,
 			border_color = ui.tween(on, { from = C.clear, to = C.text, duration = M.fast }),
 			on_click = function()
 				pick(color)
 			end,
-			ui.div { w = 14, h = 14, rounded = T.radius.pill, bg = Tabtools.tint(color) },
 		})
 	end
-	return ui.row { gap = 2, items = "center", table.unpack(dots) }
+	return ui.row { gap = 8, items = "center", table.unpack(dots) }
 end
 
 local function tabCount(id: string): number

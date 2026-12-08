@@ -82,6 +82,32 @@ return function(H: any, mock: { [string]: any })
 		{ question = "Should I compare prices as well?", options = { "Yes, in rupiah", "No, nutrition only" }, allow_text = true },
 	}
 
+	local FORM = {
+		title = "Oracle Cloud billing address", kind = "address", site = "oracle.com", saved = false,
+		fields = {
+			{ key = "first_name", label = "First name", optional = false, value = "" },
+			{ key = "last_name", label = "Last name", optional = false, value = "" },
+			{ key = "street", label = "Street address", optional = false, value = "" },
+			{ key = "street2", label = "Apt, suite", optional = true, value = "" },
+			{ key = "city", label = "City", optional = false, value = "Batam" },
+			{ key = "region", label = "State or region", optional = false, value = "" },
+			{ key = "postal_code", label = "ZIP or postal code", optional = false, value = "" },
+			{ key = "country", label = "Country", optional = false, value = "Indonesia" },
+			{ key = "phone", label = "Phone", optional = true, value = "" },
+		},
+	}
+
+	local CARD_FORM = {
+		title = "Card to verify your Oracle Cloud account", kind = "card", site = "oracle.com", saved = false, private = true,
+		fields = {
+			{ key = "number", label = "Card number", optional = false, value = "", secure = false },
+			{ key = "expiry", label = "Expiry (MM/YY)", optional = false, value = "", secure = false },
+			{ key = "cvc", label = "Security code", optional = false, value = "", secure = true },
+			{ key = "holder", label = "Name on card", optional = false, value = "", secure = false },
+			{ key = "name", label = "Name for this card", optional = true, value = "", secure = false },
+		},
+	}
+
 	local function messages(upto: string): { any }
 		local msgs = {
 			{ id = 1, role = "user", text = "Use several agents to research the food of this animal",
@@ -113,9 +139,9 @@ return function(H: any, mock: { [string]: any })
 	local function children(ids: { number }): { any }
 		local ms = ui.now()
 		return {
-			{ id = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", status = "working", model = "Opus High",
+			{ id = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", status = "working", model = "Kimi",
 				started_at = ms - 38000, step = "web_read five primary sources on goat feed", tabs = { ids[1] }, children = {} },
-			{ id = 32, title = "Research the nutrition and safety of cat food", agent = "claude-code", status = "working", model = "Sonnet Medium",
+			{ id = 32, title = "Research the nutrition and safety of cat food", agent = "acp:opencode", status = "working", model = "OpenCode",
 				started_at = ms - 36000, step = "Bash python3 compare_labels.py", tabs = {}, children = {} },
 			{ id = 33, title = "Compare a few cat foods sold in Indonesia", agent = "codex", status = "done", model = "Codex High",
 				started_at = ms - 40000, ended_at = ms - 9000, step = "open https://www.royalcanin.com/id",
@@ -123,12 +149,12 @@ return function(H: any, mock: { [string]: any })
 		}
 	end
 
-	-- The gallery's scenes: "panel:working-run", "panel:question", "panel:control", "page:control-bar",
+	-- The gallery's scenes: "panel:working-run", "panel:question", "panel:form", "panel:card", "panel:control", "page:control-bar",
 	-- "fullscreen:working", "sidebar:working-pill", "pop:project-menu". Anything else: nothing.
 	function mock.working(entry: string)
 		local scenes = {
 			["panel:working-run"] = "run", ["panel:control"] = "run", ["page:control-bar"] = "run", ["fullscreen:working"] = "run",
-			["sidebar:working-pill"] = "run", ["panel:question"] = "question", ["pop:project-menu"] = "empty",
+			["sidebar:working-pill"] = "run", ["panel:question"] = "question", ["panel:form"] = "form", ["panel:card"] = "card", ["pop:project-menu"] = "empty",
 		}
 		local scene = scenes[entry]
 		if not scene then
@@ -146,7 +172,7 @@ return function(H: any, mock: { [string]: any })
 		end
 		local ids = addTabs()
 		local ms = ui.now()
-		local asking = scene == "question"
+		local asking = scene == "question" or scene == "form" or scene == "card"
 		H.chats:update(function(list)
 			for _, c in list do
 				if c.id == 30 then
@@ -154,29 +180,32 @@ return function(H: any, mock: { [string]: any })
 				end
 			end
 			table.insert(list, 1, { id = 30, title = "Research cat and goat food with several agents", agent = "claude-code", updated = now - 30 })
-			for _, id in { 31, 32, 33 } do
-				table.insert(list, { id = id, title = "subagent " .. id, agent = "claude-code", updated = now - 20, parent = 30 })
+			for id, agent in { [31] = "acp:kimi", [32] = "acp:opencode", [33] = "codex" } do
+				table.insert(list, { id = id, title = "subagent " .. id, agent = agent, updated = now - 20, parent = 30 })
 			end
 		end)
 		H.chat:set({
 			id = 30, title = "Research cat and goat food with several agents", agent = "claude-code", cwd = "~/Kite",
 			status = if asking then "waiting" else "working", pending = nil, model = "opus", effort = "high",
 			children = if asking then {} else children(ids),
-			messages = messages(scene),
+			messages = messages(if asking then "question" else scene),
 			run = { started_at = ms - (if asking then 21000 else 44000), ended_at = nil,
 				activity = if asking then "ask_user" else "web_read fermenfeed.com/produk/fermenfeed-pro/" },
-			question = if asking then { id = "q1", questions = QUESTIONS } else nil,
+			question = if scene == "form" then { id = "q2", questions = {}, form = FORM }
+				elseif scene == "card" then { id = "q3", questions = {}, form = CARD_FORM }
+				elseif asking then { id = "q1", questions = QUESTIONS }
+				else nil,
 			remember = true, personalization = true, temporary = false,
 		})
 		H.running:set(if asking
 			then { { chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", status = "waiting", pending_approval = false, question = true } }
 			else {
 				{ chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", status = "working", pending_approval = false },
-				{ chat = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", status = "working", pending_approval = false },
-				{ chat = 32, title = "Research the nutrition and safety of cat food", agent = "claude-code", status = "working", pending_approval = false },
+				{ chat = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", status = "working", pending_approval = false },
+				{ chat = 32, title = "Research the nutrition and safety of cat food", agent = "acp:opencode", status = "working", pending_approval = false },
 			})
 		H.activity:set({
-			{ tab = ids[1], chat = 31, title = "Research the nutrition and safety of goat feed", agent = "claude-code", profile = "default",
+			{ tab = ids[1], chat = 31, title = "Research the nutrition and safety of goat feed", agent = "acp:kimi", profile = "default",
 				step = "web_read five primary sources on goat feed", status = "working", frame = nil, steps = {} },
 			{ tab = ids[2], chat = 30, title = "Research cat and goat food with several agents", agent = "claude-code", profile = "default",
 				step = if asking then "ask_user" else "web_read fermenfeed.com/produk/fermenfeed-pro/", status = if asking then "waiting" else "working",

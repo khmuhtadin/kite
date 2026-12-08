@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS vault (
 );
 CREATE INDEX IF NOT EXISTS vault_origin ON vault(origin);
 CREATE TABLE IF NOT EXISTS vault_never (origin TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS vault_info (kind TEXT PRIMARY KEY, data_enc BLOB NOT NULL, updated INTEGER NOT NULL);
 ";
 
 /// Entries keep the Kite `profile` they were saved in (imports tag theirs); an older kite.db gets the column at open.
@@ -101,6 +102,26 @@ pub fn open(key: &VaultKey, origin: &str, blob: &[u8]) -> anyhow::Result<String>
         .open_in_place(nonce, Aad::from(origin.as_bytes()), &mut data)
         .map_err(|_| anyhow::anyhow!("vault entry does not open with this key"))?;
     String::from_utf8(plain.to_vec()).context("vault entry is not text")
+}
+
+/// A new random password for a sign-up or a reset: 20 characters with a lower and an upper case letter, a digit
+/// and a symbol (the symbols most sites accept).
+pub fn generate_password() -> String {
+    const CHARS: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#-_";
+    let rng = SystemRandom::new();
+    loop {
+        let mut bytes = [0u8; 20];
+        rng.fill(&mut bytes).expect("system random");
+        // 248 is a multiple of CHARS.len() (62): no bias.
+        if bytes.iter().any(|b| *b >= 248) {
+            continue;
+        }
+        let pw: String = bytes.iter().map(|b| CHARS[*b as usize % CHARS.len()] as char).collect();
+        let has = |f: fn(&char) -> bool| pw.chars().any(|c| f(&c));
+        if has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase) && has(char::is_ascii_digit) && has(|c| "!@#-_".contains(*c)) {
+            return pw;
+        }
+    }
 }
 
 /// A fresh random key (for the Keychain item, made on first use).
@@ -432,6 +453,24 @@ impl Store {
     }
 
     /// "Never for this site": no save offer on `origin` again.
+    /// Save the details the user gave in a form of `kind` ("address", "contact", ...): `data` is JSON
+    /// `{field key: value}`, sealed like a password. One per kind; a new save replaces it.
+    pub fn vault_info_save(&self, key: &VaultKey, kind: &str, data: &str) -> anyhow::Result<()> {
+        let sealed = seal(key, &format!("kite-info:{kind}"), data);
+        self.conn.execute(
+            "INSERT INTO vault_info (kind, data_enc, updated) VALUES (?1, ?2, ?3)
+             ON CONFLICT(kind) DO UPDATE SET data_enc = excluded.data_enc, updated = excluded.updated",
+            params![kind, sealed, now()],
+        )?;
+        Ok(())
+    }
+
+    /// The saved details of `kind` (JSON), if any.
+    pub fn vault_info(&self, key: &VaultKey, kind: &str) -> anyhow::Result<Option<String>> {
+        let blob: Option<Vec<u8>> = self.conn.query_row("SELECT data_enc FROM vault_info WHERE kind = ?1", [kind], |r| r.get(0)).optional()?;
+        blob.map(|b| open(key, &format!("kite-info:{kind}"), &b)).transpose()
+    }
+
     pub fn vault_never_add(&self, origin: &str) -> anyhow::Result<()> {
         self.conn.execute("INSERT OR IGNORE INTO vault_never (origin) VALUES (?1)", [origin])?;
         Ok(())
@@ -455,6 +494,28 @@ mod tests {
 
     fn key(b: u8) -> VaultKey {
         VaultKey([b; 32])
+    }
+
+    #[test]
+    fn saved_details_are_sealed_per_kind_and_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("kite.db")).unwrap();
+        let k = key(5);
+        assert_eq!(s.vault_info(&k, "address").unwrap(), None);
+        s.vault_info_save(&k, "address", r#"{"city":"Batam"}"#).unwrap();
+        s.vault_info_save(&k, "address", r#"{"city":"Medan"}"#).unwrap();
+        assert_eq!(s.vault_info(&k, "address").unwrap().as_deref(), Some(r#"{"city":"Medan"}"#));
+        assert!(s.vault_info(&key(6), "address").is_err());
+        s.conn.execute("UPDATE vault_info SET kind = 'contact'", []).unwrap();
+        assert!(s.vault_info(&k, "contact").is_err(), "sealed to its kind");
+    }
+
+    #[test]
+    fn generated_passwords_are_long_mixed_and_different() {
+        let a = generate_password();
+        assert_eq!(a.len(), 20);
+        assert!(a.chars().any(|c| c.is_ascii_uppercase()) && a.chars().any(|c| c.is_ascii_digit()) && a.chars().any(|c| "!@#-_".contains(c)));
+        assert_ne!(a, generate_password());
     }
 
     #[test]

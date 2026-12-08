@@ -1,6 +1,7 @@
 //! kite-store: one SQLite file (`kite.db`) for history, bookmarks, session, chats, memory and captures.
 
 mod bookmarks;
+pub mod cards;
 mod captures;
 mod chats;
 pub mod cookies;
@@ -9,6 +10,7 @@ pub mod import_more;
 pub mod browsers;
 mod maintenance;
 mod memory;
+pub mod messages;
 mod projects;
 mod session;
 pub mod vault;
@@ -122,6 +124,7 @@ impl Store {
         bookmarks::migrate(&conn)?;
         history::migrate(&conn)?;
         conn.execute_batch(vault::SCHEMA)?;
+        conn.execute_batch(cards::SCHEMA)?;
         vault::migrate(&conn)?;
         Ok(Store { conn })
     }

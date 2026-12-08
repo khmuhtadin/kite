@@ -207,7 +207,9 @@ export type PageDialog = { tab: number, kind: string, message: string, default: 
 --   space    number, the space the tab belongs to (a pinned tab shows in every space)
 --   pinned   boolean
 --   folder   number?, the Folder it is in
---   visible  boolean, shown in the current space (pinned, or the space's own)
+--   bookmark number?, the bookmark it was opened from (action `open_bookmark { id, url }`: that bookmark's tab in the
+--            current space is selected, or opened in the space's profile); the bookmark's row stands for it
+--   visible  boolean, shown in the current space (its own tabs, and the pinned ones of its profile)
 --   folded   boolean, a closed folder above it hides it
 --   used     number, unix seconds it was last shown (auto-archive counts from it)
 --   preview  "host:preview<id>": the page's last screenshot, for a hover card (any tab not active that was shown once)
@@ -233,7 +235,7 @@ export type Archived = { url: string, title: string, closed: number }
 --   between pane i and i+1 sits at the sum of ratios[1..i] of the (width - gaps).
 export type Split = { tabs: { number }, ratios: { number }, shown: boolean, gap: number }
 -- `kite.peek`: { id: number, url: string, title: string, loading: boolean }? a link ⇧-clicked, shown over the page
---   (the page itself is hidden meanwhile); Rust insets it 32 points from the content's edges and 44 from its top,
+--   (the page itself is hidden meanwhile); Rust insets it 20 points from the content's edges and 74 from its top,
 --   where the UI puts the peek's bar. Esc in it closes it.
 export type Peek = { id: number, url: string, title: string, loading: boolean }
 -- `kite.switcher`: { tabs: { number }, index: number }? the ⌃Tab switcher (tabs in MRU order, index 0-based is the
@@ -266,6 +268,8 @@ export type Switcher = { tabs: { number }, index: number }
 --   split_beside     arg: { tab: number, side: "left" | "right" } (a tab dropped on the page: a pane at that end of
 --                    the active tab's split, or a split of the two; not the active tab itself, at most 4 panes)
 --   split_preview    arg: boolean (a tab is dragged over the page: the pages keep their size while the card eases)
+--   hold_pages       arg: { w: number, h: number } how much wider and taller the page card is about to ease (the
+--                    sidebar folding): the pages take the larger size now and are resized once when it is done
 --   split_new_tab    no arg (⌘\: a new tab to the right of the active one, focused; in a split: closes it)
 --   set_divider      arg: { index: number, at: number } (0-based divider; at: 0..1 of the content width)
 --   open_peek        arg: string (URL)
@@ -428,7 +432,7 @@ for _, name in { "zoom_in", "zoom_out", "zoom_reset", "page_zoom_in", "page_zoom
 end
 for _, name in { "new_space", "edit_space", "delete_space", "switch_space", "space_step", "space_index", "move_to_space",
 	"pin_tab", "new_folder", "edit_folder", "delete_folder", "move_to_folder", "move_tab", "restore_archived", "clear_archive",
-	"set_archive_hours", "split_tabs", "close_split", "split_beside", "split_preview", "split_new_tab", "set_divider", "open_peek", "close_peek", "peek_to_tab",
+	"set_archive_hours", "split_tabs", "close_split", "split_beside", "split_preview", "hold_pages", "split_new_tab", "set_divider", "open_peek", "close_peek", "peek_to_tab",
 	"switch_tab", "switch_tab_back", "switcher_pick", "switcher_cancel", "tidy_tabs" } do
 	table.insert(M.actions, name)
 end
@@ -457,7 +461,7 @@ table.insert(M.actions, "take_tab")
 -- ── Profiles (sub-profiles: separate sign-ins side by side) ─────────────────────────────────────────────────────
 -- `kite.profiles`: { Profile }, "default" first (never deleted). Each profile has its own cookies and storage (a
 --   persistent CEF context); signing in inside a profile is just browsing in it. Private tabs are apart from all.
-export type Profile = { id: string, name: string, color: string, icon: string?, source: string? } -- color: a Tabtools colour name
+export type Profile = { id: string, name: string, color: string, source: string? } -- color: a Tabtools colour name
 -- `kite.tabs[]` also has `profile: string` (Profile id; popups and peeks join their tab's).
 -- `kite.chat` also has `profile: string`: the profile its agent browses in (`open`, `request`, its subagents);
 --   `kite.running[]` also has `profile: string`. Chats on different profiles run side by side.
@@ -762,7 +766,7 @@ end
 -- Actions:
 --   agent_fullscreen  arg: boolean? (nil toggles) the open chat full-screen or not; going full-screen selects the
 --                     newest tab of the chat's agent or its subagents
--- Commands: agent_fullscreen (⌘⇧F); Esc leaves full-screen.
+-- Commands: agent_fullscreen (⌘⇧F); Esc leaves full-screen, and so does opening a new tab page.
 table.insert(M.actions, "agent_fullscreen")
 table.insert(M.commands, "agent_fullscreen")
 
@@ -947,10 +951,10 @@ end
 -- - action `scan_import_sources` → `kite.import_sources`: { { browser: string, name: string, icon: string (host image key of the browser's real app icon), profiles: { { id: string, name: string, email: string?, avatar: string?, counts: { bookmarks, history, passwords, cookies, extensions, pinned, spaces, open_tabs: number }, needs: string? ("full_disk_access" | "keychain") } } } }
 -- - action `import_profiles { items: { { browser, profile, target: "new" | <kite profile id>, name: string?, kinds: { bookmarks, history, passwords, cookies, extensions, pins, spaces, open_tabs: boolean } } } }`
 -- - `kite.import_progress`: { running, current: { browser, profile, kind, done, total }?, results: { { browser, profile, kite_profile, counts, errors: { string } } } }
--- - action `cancel_import`; `kite.profiles[]` gains `icon: string?`, `source: string?`.
+-- - action `cancel_import`; `kite.profiles[]` gains `source: string?`.
 -- Engine (fx/impengine): `kite.bookmarks[]` gain `profile` (the Kite profile an import put them in; "default"
 --   otherwise); history and saved logins are tagged the same way and autofill offers the tab's profile's logins first.
---   A new profile from an import gets the source's picture (`icon`: "host:profile-<id>") and `source` ("arc · Work");
+--   A new profile from an import gets `source` ("arc · Work");
 --   importing the same source into "new" again reuses it. Favorites and pinned tabs go to the pinned grid; each
 --   source space becomes a Kite space (its new tabs open in the profile) with its pinned tabs, folders and open tabs
 --   (asleep); open tabs outside a space go to a space named after the profile. Nothing is added twice.
@@ -967,7 +971,9 @@ end
 --            the chat was loaded.
 --   question { id: string, questions: { Question } }? the agent's `ask_user` call waits on these (status "waiting");
 --            answer with answer_question. kite-mcp's `ask_user` tool (every agent has it) blocks until then and
---            returns "Q: … / A: …" lines; a skipped one reads "(skipped)".
+--            returns "Q: … / A: …" lines; a skipped one reads "(skipped)". With `form` (kite-mcp `ask_form`), the card
+--            is a form instead (`questions` is empty): answer_question with one answer per field and `save`; no
+--            answers is Cancel. Fields come pre-filled from the vault's saved details of its kind.
 --   temporary        boolean  "Temporary chat": in no chat list, not remembered, deleted once another chat opens
 --                             (or Kite quits)
 --   personalization  boolean  false: its agents start without the assistant's and memory's preamble (from the next
@@ -980,9 +986,13 @@ end
 --   are the `kite.activity` entries of those chats whose status is "working" or "waiting", unless the chat is
 --   `taken_over`. The panel's control pill, the page's control bar and the pages' glow show from it.
 export type Question = { question: string, options: { string }, allow_text: boolean }
+export type AgentForm = { title: string, kind: string, site: string, saved: boolean, private: boolean?,
+	fields: { { key: string, label: string, optional: boolean, value: string, secure: boolean? } } }
+-- private (kite-mcp `card_add`): the values go to Kite's vault, never to the agent; no save switch; secure fields
+-- are hidden as typed.
 -- Actions:
---   answer_question           arg: { id: string, answers: { string | false } } one per question, in order (false or
---                             "" skips it)
+--   answer_question           arg: { id: string, answers: { string | false }, save: boolean? } one per question (or form
+--                             field), in order (false or "" skips it); save: a form's "Save to Kite Vault"
 --   set_chat_temporary        arg: boolean (the open chat; none open: a new one)
 --   set_chat_personalization  arg: boolean (the open chat; none open: a new one)
 --   archive_chat              arg: { chat: number, archived: boolean? } (archived defaults to true)

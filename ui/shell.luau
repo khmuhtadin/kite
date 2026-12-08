@@ -10,14 +10,12 @@ local Settings = require("./features/settings")
 local ImportWizard = require("./features/import_wizard")
 local Pages = require("./features/pages")
 local Toast = require("./kit/toast")
-local Sh = require("./kit/shaders")
 local Tabtools = require("./features/tabtools")
 local Activity = require("./features/activity")
 local Computer = require("./features/computer")
 local Newtab = require("./features/newtab")
 local Palette = require("./features/palette")
 local Full = require("./features/agent_full")
-local Icons = require("./kit/icons")
 local Control = require("./features/agent/control")
 
 local C, S, M = T.color, T.size, T.motion
@@ -52,8 +50,8 @@ function Shell.commands()
 	Full.commands()
 end
 
--- The load bar along the card's top edge, Kite's kite tail: a bright head with dithered dots thinning out behind it.
--- Its width eases to the progress, and it fades once loaded.
+-- The load bar along the card's top edge: a plain accent bar. Its width eases to the progress, and it fades once
+-- loaded.
 local function progressBar()
 	local loading = ui.computed(function()
 		local t = H.active()
@@ -63,7 +61,7 @@ local function progressBar()
 		absolute = true,
 		top = 0,
 		left = 0,
-		h = 3,
+		h = 2,
 		z = 1,
 		w = function()
 			local t = H.active()
@@ -73,44 +71,47 @@ local function progressBar()
 		layout = "width",
 		layout_duration = M.medium,
 		layout_ease = M.ease.out,
+		bg = C.accent,
 		opacity = ui.tween(loading, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
-		ui.div(Sh.fill({ absolute = true, left = 0, top = 0, right = 10, bottom = 0 }, Sh.recipe.tail, C.accent)),
-		ui.div {
-			absolute = true,
-			right = 0,
-			top = 0,
-			bottom = 0,
-			w = 14,
-			rounded = 2,
-			bg = C.accent_hover,
-			shadow = { { blur = 8, color = C.accent } },
-		},
 	}
 end
 
--- Without Rust there is no page: a stand-in with the tab's title over skeleton lines (dithered), so the gallery and
--- snapshots show the card as it sits in the window. A split shows a stand-in per pane, `gap` apart.
+-- Without Rust there is no page: a stand-in with the site, the tab's title and its address over skeleton lines, so
+-- the gallery and snapshots show the card as it sits in the window. A split shows a stand-in per pane, `gap` apart.
 local function standInPage(tab: () -> any): any
 	local function line(w: string): any
-		return ui.div(Sh.fill({ h = 13, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.text, 0.3))
+		return ui.div { h = 12, w = w, rounded = T.radius.xs, bg = C.selected }
 	end
 	return ui.column {
 		grow = 1,
 		h_full = true,
 		min_w = 0,
-		p = 48,
-		pt = 56,
-		gap = 14,
+		p = 56,
+		gap = 16,
 		bg = C.page,
 		overflow = "hidden",
+		ui.text {
+			function()
+				local t = tab()
+				local host = if t then string.match(t.url, "^%a+://([^/?#]+)") else nil
+				return string.upper(host or "")
+			end,
+			color = C.text_muted,
+			text_size = T.type.caps.size,
+			weight = T.type.caps.weight,
+			letter_spacing = 0.08 * T.type.caps.size,
+			truncate = true,
+		},
 		ui.text {
 			function()
 				local t = tab()
 				return if t then t.title else ""
 			end,
 			font = T.font.display,
-			text_size = 34,
-			weight = 500,
+			text_size = T.type.display.size,
+			weight = T.type.display.weight,
+			line_height = 40,
+			letter_spacing = -0.02 * T.type.display.size,
 			truncate = true,
 		},
 		ui.text {
@@ -119,19 +120,11 @@ local function standInPage(tab: () -> any): any
 				return if t then t.url else ""
 			end,
 			color = C.text_muted,
-			font = T.font.mono,
-			text_size = T.type.mono.size,
+			text_size = T.type.note.size,
 			truncate = true,
-			mb = 18,
 		},
-		line("92%"),
-		line("84%"),
-		line("88%"),
-		line("60%"),
-		ui.div { h = 18 },
-		line("90%"),
-		line("78%"),
-		line("40%"),
+		ui.column { pt = 24, gap = 14, max_w = 464, w_full = true, line("100%"), line("100%"), line("100%"), line("52%") },
+		ui.column { pt = 24, gap = 14, max_w = 464, w_full = true, line("100%"), line("100%"), line("35%") },
 	}
 end
 
@@ -145,7 +138,7 @@ local function standIn(): any
 		end,
 	}, function()
 		local split = H.split:peek()
-		local panes: { [any]: any } = { absolute = true, left = 0, top = 0, right = 0, bottom = 0, gap = split.gap, bg = C.window }
+		local panes: { [any]: any } = { absolute = true, left = 0, top = 0, right = 0, bottom = 0, gap = split.gap }
 		for i, id in split.tabs do
 			table.insert(panes, ui.row {
 				h_full = true,
@@ -196,18 +189,22 @@ local function landing(side: string): any
 			gap = 12,
 			max_w = "86%",
 			opacity = ui.tween(lit, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
-			Tabtools.favicon(id, 28),
+			ui.div { w = 40, h = 40, rounded = T.radius.md, items = "center", justify = "center", bg = C.selected,
+				Tabtools.favicon(id, 20) },
 			ui.text { function()
 				local t = H.tab(id)
 				return if t then t.title else ""
-			end, truncate = true, text_size = T.type.body.size, weight = 500, color = C.text },
+			end, truncate = true, text_size = T.type.chat.size, weight = 600, color = C.text },
 			ui.row {
-				gap = 6,
+				h = 28,
+				px = 12,
+				gap = 8,
 				items = "center",
-				color = C.text_muted,
-				Icons.icon("columns", 13),
-				ui.text { if side == "left" then "Open on the Left" else "Open on the Right", text_size = T.type.small.size,
-					truncate = true },
+				rounded = T.radius.pill,
+				bg = C.accent,
+				color = C.on_accent,
+				ui.div { w = 8, h = 8, shrink = 0, bg = C.on_accent },
+				ui.text { if side == "left" then "Split left" else "Split right", text_size = T.type.note.size, weight = 600, truncate = true },
 			},
 		}
 	end
@@ -228,20 +225,22 @@ local function landing(side: string): any
 		layout_duration = if M.reduced then 0 else M.sidebar,
 		layout_ease = M.ease.enter,
 		overflow = "hidden",
-		ui.column(Sh.fill({
+		-- The drop zone: the accent wash inside a dashed accent stroke.
+		ui.column {
 			grow = 1,
 			min_w = 0,
 			items = "center",
 			justify = "center",
-			rounded = T.radius.md,
+			rounded = T.radius.card,
 			overflow = "hidden",
-			bg = C.inset,
-			border = 1,
-			border_color = C.line_subtle,
+			bg = C.accent_wash,
+			border = 1.5,
+			border_color = C.accent,
+			border_dash = { 8, 6 },
 			ui.switch(function()
 				return shown:get()
 			end, {}, content),
-		}, Sh.recipe.halo, C.text, 0.05)),
+		},
 	}
 end
 
@@ -273,30 +272,33 @@ end
 
 -- The page card: the load bar along its top, the web view, and what Kite draws over the page (split dividers, the
 -- peek's frame, the switcher, a page's dialog sheet, the private lock).
--- A split shows its panes as cards of their own (Tabtools.overlay frames them): the card itself goes clear.
+-- A split shows its panes as cards of their own (Tabtools.overlay frames them): the card itself goes clear, and the
+-- focused pane's glow shows from under it, around the pane.
 function Shell.page(): any
 	local split = ui.computed(function()
 		return H.split:get().shown
 	end)
-	return ui.column {
+	local card = ui.column {
 		grow = 1,
 		min_w = 0,
 		relative = true,
 		rounded = T.radius.card,
 		overflow = "hidden",
 		bg = function()
-			return if split:get() then C.window else C.page
+			return if split:get() then C.clear else C.page
 		end,
-		border = 1,
+		border = function()
+			return if Control.lit() and not split:get() then 1.5 else 1
+		end,
 		border_color = function()
-			local t = H.active()
 			if split:get() then
 				return C.clear
 			end
-			return if t and Pages.private(t.id) then C.private_line elseif Control.lit() then C.accent_line else C.line_subtle
+			return if Control.lit() then C.accent else C.line
 		end,
+		-- While an agent controls the page the frame wears only the accent stroke: the glow is the control bar's.
 		shadow = function()
-			return if Control.lit() then Control.glow() else false
+			return if split:get() then false else T.shadow.page
 		end,
 		progressBar(),
 		pageRow(),
@@ -305,6 +307,16 @@ function Shell.page(): any
 		Tabtools.overlay(),
 		Control.pageBar(),
 		Pages.overlay(),
+	}
+	return ui.column {
+		grow = 1,
+		min_w = 0,
+		relative = true,
+		-- One glow per view: while an agent controls the page it is the control bar's, not the pane's.
+		ui.show(function()
+			return not Control.lit()
+		end, Tabtools.splitGlow),
+		card,
 	}
 end
 
@@ -331,16 +343,48 @@ function Shell.root(build: () -> { any }): any
 			Toast.show(n.text, { kind = n.kind })
 		end
 	end)
+	-- The window's theme for the chosen one ("light", "dark", else the Mac's), once the build has registered them.
+	-- A change of choice applies here too: going to System can leave the build's key as it was.
+	local registered = false
+	local function useTheme(choice: string)
+		if choice == "light" or choice == "dark" then
+			ui.theme.set("kite-" .. choice)
+		else
+			ui.theme.follow_system({ dark = "kite-dark", light = "kite-light" })
+		end
+	end
+	ui.effect(function()
+		local choice = H.appearance:get().theme
+		if registered then
+			useTheme(choice)
+		end
+	end)
 	return ui.presence(appearanceKey, function(key: string)
 		local parts = string.split(key, "|")
-		T.apply {
-			kind = parts[1],
-			density = parts[2],
-			text_size = tonumber(parts[3]),
-			dither = parts[4] ~= "false",
-			grain = parts[5] ~= "false",
-			reduced = parts[6] == "true",
-		}
+		local function apply(kind: string)
+			T.apply {
+				kind = kind,
+				density = parts[2],
+				text_size = tonumber(parts[3]),
+				dither = parts[4] ~= "false",
+				grain = parts[5] ~= "false",
+				reduced = parts[6] == "true",
+			}
+		end
+		-- The window's theme too (modals and popovers draw outside the root row: their backdrop is `C.scrim`), in
+		-- both kinds so "System" can follow the Mac. The shown kind is applied last: the tokens stay its.
+		local other = if parts[1] == "light" then "dark" else "light"
+		for _, kind in { other, parts[1] } do
+			apply(kind)
+			ui.theme.register {
+				name = "kite-" .. kind,
+				type = if kind == "light" then "light" else "dark",
+				extends = "zgx-" .. kind,
+				tokens = table.clone(T.theme),
+			}
+		end
+		registered = true
+		useTheme(H.appearance:peek().theme)
 		local props: { [any]: any } = build()
 		props.w_full = true
 		props.h_full = true
@@ -349,9 +393,6 @@ function Shell.root(build: () -> { any }): any
 		props.font = T.font.sans
 		props.color = C.text
 		props.text_size = T.type.body.size
-		if T.fx.grain then
-			Sh.fill(props, Sh.recipe.grain, C.text, if T.dark then 0.05 else 0.07)
-		end
 		table.insert(props, Settings.dialog())
 		table.insert(props, ImportWizard.onboardingDialog())
 		table.insert(props, Palette.view())

@@ -63,6 +63,26 @@ pub trait Browser: Send + Sync {
     fn autofill(&self, _tab: TabId, _within: Option<&str>, _approved_url: &str) -> anyhow::Result<String> {
         bail!("this browser has no saved logins")
     }
+    /// Type a new random password into the fields `refs` of the tab's page and save it in the vault as `username`'s
+    /// login for the tab's site (a new entry, or the saved one's password replaced), after the Approver allowed
+    /// `new_password` for `approved_url`. Returns what the agent is told: never the password.
+    fn new_password(&self, _tab: TabId, _refs: &[&str], _username: &str, _approved_url: &str) -> anyhow::Result<String> {
+        bail!("this browser has no password vault")
+    }
+    /// Incoming text messages of the last `minutes` that hold a one-time code, as text for the agent.
+    fn sms_codes(&self, _minutes: i64) -> anyhow::Result<String> {
+        bail!("this browser cannot read text messages")
+    }
+    /// The saved payment cards as text for the agent: id, name, brand, last 4 digits, expiry. Never number or CVC.
+    fn cards(&self) -> anyhow::Result<String> {
+        bail!("this browser has no saved cards")
+    }
+    /// Fill saved card `card` into the checkout fields `fields` (`{number, name, expiry, exp_month, exp_year, cvc}`:
+    /// refs) of the tab's page, after the Approver allowed `autofill_card` for `approved_url`. Returns what the agent
+    /// is told: never the number or the CVC.
+    fn autofill_card(&self, _tab: TabId, _card: i64, _fields: &Value, _approved_url: &str) -> anyhow::Result<String> {
+        bail!("this browser has no saved cards")
+    }
     /// Refuse a screenshot that could show a filled-in saved password (e.g. after a "show password" click).
     fn screenshot_allowed(&self, _tab: TabId) -> anyhow::Result<()> {
         Ok(())
@@ -133,12 +153,17 @@ const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot`
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
 To sign in, use `autofill` (the user's saved login, typed in for you); never ask the user for a password. \
+When signing up or resetting a password, use `new_password` (a strong password typed in and saved to the vault for you). \
+For a one-time code sent by email, read it from the user's mail in a tab; sent by SMS, use `sms_codes`. \
+Never solve a CAPTCHA or other human check yourself: ask the user to solve it in the tab with `ask_user`, then continue. \
 `memory_search` searches what Kite remembers about the user (Markdown files: preferences, people, projects, sites, what was done on which day): \
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \
 For big tasks, run parts in parallel with `agents_start` / `agents_wait`; share findings with `board_post` / `board_read`; \
 `project_info` has the chat's project; `tabs_handoff` gives a tab you opened to the user. \
-When you cannot go on without the user's decision, ask with `ask_user` (short options) and wait for the answer.";
+When you cannot go on without the user's decision, ask with `ask_user` (short options) and wait for the answer. \
+For details only the user knows (an address, contact or company details a form needs), use `ask_form`. \
+To pay by card, use `cards` / `card_add` and `autofill_card`; never ask for a card number in chat.";
 
 thread_local! {
     /// The `?client=` of the request this thread handles (each request has its own thread).

@@ -35,7 +35,7 @@ local ENTRIES = {
 	"settings", "settings:providers", "settings:permissions", "settings:full", "settings:mcp", "settings:import",
 	"shell:hidden", "shell:peek", "shell:full", "sidebar", "kit",
 }
-for _, e in { "approval:click", "settings:checks", "settings:bin", "settings:appearance" } do
+for _, e in { "approval:click", "approval:card", "settings:checks", "settings:bin", "settings:appearance" } do
 	table.insert(ENTRIES, e)
 end
 -- Settings' Ask-style pages (features/settings.luau ROUTES) not covered elsewhere, and the nav's search.
@@ -144,7 +144,7 @@ local ImportWizard = require("./features/import_wizard")
 -- The agent at work (fx/working): the run line and its steps with subagents, the question card, the control pill
 -- over the slim subagents strip, the bar under the page it drives, the full-screen view (its agent tabs closable),
 -- the project menu and the sidebar's working pill.
-for _, e in { "panel:working-run", "panel:question", "panel:control", "page:control-bar", "fullscreen:working",
+for _, e in { "panel:working-run", "panel:question", "panel:form", "panel:card", "panel:control", "page:control-bar", "fullscreen:working",
 	"pop:project-menu", "sidebar:working-pill" } do
 	table.insert(ENTRIES, e)
 end

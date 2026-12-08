@@ -10,7 +10,7 @@ mkdir -p "$OUT"
 ENTRIES=("$@")
 if [ ${#ENTRIES[@]} -eq 0 ]; then
   ENTRIES=(shell panel panel:empty panel:streaming panel:error approval:read approval:write_in_project
-    approval:write_outside approval:shell approval:shell_destructive approval:send approval:pay approval:signin
+    approval:write_outside approval:shell approval:shell_destructive approval:send approval:pay approval:card approval:signin
     approval:browse settings settings:providers settings:permissions settings:full settings:mcp settings:import
     shell:hidden shell:peek shell:full sidebar kit
     panel:running panel:project panel:subagents panel:rich panel:takeover panel:summary panel:working panel:dictation
@@ -21,7 +21,7 @@ if [ ${#ENTRIES[@]} -eq 0 ]; then
     fullscreen fullscreen:subagents panel:subagents-live
     sidebar:resize sidebar:bookmarks pop:extensions sidebar:w160 sidebar:w180 sidebar:w200 sidebar:w210 sidebar:w240 sidebar:w264 sidebar:w320 sidebar:w480 sidebar:collapsing pop:more pop:spaces
     dnd:group dnd:pinned dnd:split dnd:split-left dnd:split3 page:splitnew sidebar:split2 sidebar:split3 sidebar:splitpinned sidebar:pinclosed
-    panel:working-run panel:question panel:control page:control-bar fullscreen:working pop:project-menu sidebar:working-pill
+    panel:working-run panel:question panel:form panel:card panel:control page:control-bar fullscreen:working pop:project-menu sidebar:working-pill
     kit:menu kit:popover kit:dialog kit:toast kit:tooltip pop:extensions-manage
     settings:profiles settings:shortcuts settings:appearance settings:spaces settings:tabs settings:performance
     settings:extensions settings:privacy settings:private settings:bin settings:developer settings:about settings:search

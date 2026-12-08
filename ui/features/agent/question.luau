@@ -6,6 +6,7 @@ local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local H = require("../../host")
+local Form = require("./form")
 
 local C, M = T.color, T.motion
 local Question = {}
@@ -95,6 +96,9 @@ end
 
 local function card(): any
 	local q = current() :: any
+	if q.form then
+		return Form.card(q)
+	end
 	-- The question shown (1-based) and the answers so far (index -> text, or false: skipped): this card's own.
 	local st = { page = ui.use_state(1), answers = ui.use_state({} :: { [number]: string | boolean }), typed = ui.use_state("") }
 	local ref = ui.ref()

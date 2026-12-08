@@ -30,6 +30,27 @@ const FOCUS_FN: &str = r#"function(which){
     return {origin: location.origin, found: true, focused: a === el, password: !!a && a.type === 'password'};
 }"#;
 
+/// Focus (and select) one field for a new password, in an isolated world: refused unless it is a password input.
+const FOCUS_NEW_FN: &str = r#"function(){
+    if (this.type !== 'password') return {origin: location.origin, password: false};
+    this.focus();
+    if (this.select) this.select();
+    return {origin: location.origin, password: true, focused: document.activeElement === this};
+}"#;
+
+/// What a card field is: its tag, its document's origin and, for a <select>, its options as [value, label].
+const FIELD_FN: &str = r#"function(){
+    const options = this.tagName === 'SELECT' ? Array.from(this.options).map(o => [o.value, o.label.trim()]) : [];
+    return {tag: this.tagName, origin: location.origin, options};
+}"#;
+
+/// Pick option `want` of a <select>, as `select` does.
+const PICK_FN: &str = r#"function(want){
+    this.value = want;
+    this.dispatchEvent(new Event('input', {bubbles: true}));
+    this.dispatchEvent(new Event('change', {bubbles: true}));
+}"#;
+
 impl Page<'_> {
     /// The login watch in the main frame's isolated world `LOGIN_WORLD` (CDP `Runtime.bindingCalled` with payload
     /// `{kind: "form", present}` or `{kind: "submit", username, password}`). Again after each load.
@@ -103,6 +124,70 @@ impl Page<'_> {
             bail!("could not focus the password field");
         }
         self.cdp.send("Input.insertText", json!({"text": password}))?;
+        Ok(())
+    }
+
+    /// Type a new password into each field of `refs` (the password and its confirmation), replacing what is there.
+    /// Refuses a field that is not a password input or a page no longer on `origin`.
+    pub fn fill_new_password(&self, origin: &str, refs: &[&str], password: &str) -> anyhow::Result<()> {
+        if refs.is_empty() {
+            bail!("pass the refs of the password fields");
+        }
+        for r in refs {
+            let id = parse_ref(r)?;
+            let context = self.login_world()?;
+            let obj = self.cdp.send("DOM.resolveNode", json!({"backendNodeId": id, "executionContextId": context}))?;
+            let object_id = obj["object"]["objectId"].as_str().context("node has no object")?;
+            let f = self.cdp.send("Runtime.callFunctionOn", json!({"objectId": object_id, "functionDeclaration": FOCUS_NEW_FN, "returnByValue": true}))?;
+            let f = &f["result"]["value"];
+            if !f["origin"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(origin)) {
+                bail!("the page is no longer on {origin}");
+            }
+            if f["password"] != true {
+                bail!("{r} is not a password field");
+            }
+            if f["focused"] != true {
+                bail!("could not focus {r}");
+            }
+            self.cdp.send("Input.insertText", json!({"text": password}))?;
+        }
+        Ok(())
+    }
+
+    /// Put a card value into field `r` of a page on `origin`, reporting nothing of it. A <select> gets the first
+    /// option whose value or label is one of `values` (any case); an input is focused, selected and typed into; any
+    /// other element (a payment provider's iframe around its own input) is clicked and typed into, so the text goes
+    /// to the field that took focus inside it.
+    pub fn fill_card_field(&self, origin: &str, r: &str, values: &[String]) -> anyhow::Result<()> {
+        let id = parse_ref(r)?;
+        let f = self.call_on(id, FIELD_FN, json!(null))?;
+        if !f["origin"].as_str().is_some_and(|o| o.eq_ignore_ascii_case(origin)) {
+            bail!("the page is no longer on {origin}");
+        }
+        let text = values.first().context("nothing to fill")?;
+        match f["tag"].as_str().unwrap_or("") {
+            "SELECT" => {
+                let options = f["options"].as_array().cloned().unwrap_or_default();
+                let pick = options.iter().find_map(|o| {
+                    let (value, label) = (o[0].as_str().unwrap_or(""), o[1].as_str().unwrap_or(""));
+                    values.iter().any(|v| v.eq_ignore_ascii_case(value) || v.eq_ignore_ascii_case(label)).then(|| value.to_string())
+                });
+                let pick = pick.with_context(|| format!("no matching option in {r}"))?;
+                self.call_on(id, PICK_FN, json!(pick))?;
+            }
+            "INPUT" | "TEXTAREA" => {
+                self.cdp.send("DOM.focus", json!({"backendNodeId": id}))?;
+                self.call_on(id, "function(){ if (this.select) this.select(); }", json!(null))?;
+                self.cdp.send("Input.insertText", json!({"text": text}))?;
+            }
+            _ => {
+                let (x, y) = self.center(id)?;
+                self.mouse("mouseMoved", x, y)?;
+                self.mouse("mousePressed", x, y)?;
+                self.mouse("mouseReleased", x, y)?;
+                self.cdp.send("Input.insertText", json!({"text": text}))?;
+            }
+        }
         Ok(())
     }
 }

@@ -9,7 +9,7 @@ pub const CAPABILITIES: &[(&str, &[&str])] = &[
         "browser",
         &[
             "tabs", "open", "navigate", "snapshot", "click", "type", "fill", "select", "press", "upload", "scroll", "hover", "wait",
-            "eval", "autofill", "text", "screenshot", "back", "forward", "close", "dialog", "tabs_handoff", "boost_save",
+            "eval", "autofill", "new_password", "sms_codes", "cards", "autofill_card", "text", "screenshot", "back", "forward", "close", "dialog", "tabs_handoff", "boost_save",
         ],
     ),
     ("web", &["request", "network", "web_read"]),

@@ -30,6 +30,16 @@ pub fn invoke(name: &str, arg: &Json) -> bool {
     true
 }
 
+/// The open chat stops being full-screen: the user opened a new tab page, which is drawn where the chat was.
+pub fn leave() {
+    let Some(chat) = agent_runner::open_id() else { return };
+    let list = chats();
+    if list.contains(&chat) {
+        prefs::set("fullscreen_chats", json!(set(&list, chat, Some(false))));
+        publish();
+    }
+}
+
 /// Chat `to` opens while `from` is open: when `from` is full-screen, `to` is too (the view stays).
 pub fn carry(from: Option<i64>, to: i64) {
     let list = chats();
@@ -56,6 +66,13 @@ pub fn set(list: &[i64], chat: i64, on: Option<bool>) -> Vec<i64> {
 
 pub fn publish() {
     agent_runner::set_shared("kite.fullscreen", json!(chats()));
+    // The Live pane pictures the agent's tabs, the active one too (activity.rs casts it while this is on).
+    crate::activity::changed();
+}
+
+/// The open chat is full-screen (main thread).
+pub fn on() -> bool {
+    agent_runner::open_id().is_some_and(|chat| chats().contains(&chat))
 }
 
 /// The right pane shows the newest tab of the chat or its subagents, when it has one.

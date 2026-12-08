@@ -1,6 +1,6 @@
 --!strict
--- The panel's header, level with the traffic lights, as in Aside and Ask: the chat's title ▾ (its status orb; a gold
--- count of approvals waiting anywhere), then new chat (⌘⇧E), full screen and close. The title opens the chat menu:
+-- The panel's header, level with the traffic lights: the chat's title › (its status mark; a magenta count of
+-- approvals waiting anywhere), then new chat (⌘⇧E), full screen and close. The title opens the chat menu:
 -- the timeline and settings, the chats running now, and every chat (resting on one shows its first
 -- lines). The agent and model are the composer's pill (loadouts).
 local T = require("../../kit/tokens")
@@ -60,7 +60,7 @@ local function runningStatus(id: number): string?
 end
 
 Header.menuOpen = ui.state("chats_open", false)
-local MENU_W = 320 -- the title menu (its padding is 6)
+local MENU_W = 330 -- the title menu (its padding is 6)
 
 local function chatRow(c: any): any
 	local a = H.agent(c.agent)
@@ -68,7 +68,7 @@ local function chatRow(c: any): any
 		press_scale = 1,
 		w_full = true,
 		min_w = 0,
-		h = 48,
+		h = 44,
 		px = 8,
 		gap = 10,
 		rounded = T.radius.md,
@@ -88,30 +88,41 @@ local function chatRow(c: any): any
 			Header.menuOpen:set(false)
 			H.act("open_chat", c.id)
 		end,
-		Names.chip(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }, 24),
+		Names.chip(a or { id = c.agent, name = c.agent, kind = "acp", models = {} }, 20),
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = 2,
-			ui.text { c.title, truncate = true, weight = 500, text_size = T.type.label.size },
-			ui.text { subtitle(c, a), color = C.text_muted, text_size = T.type.small.size - 0.5, truncate = true },
+			ui.text { c.title, truncate = true, weight = T.type.label.weight, text_size = 13 },
+			ui.text { subtitle(c, a), color = C.text_muted, text_size = 12, truncate = true },
 		},
-		if runningStatus(c.id)
-			then Orb { status = runningStatus(c.id) :: string, size = 14 }
-			else ui.text { ago(c.updated), shrink = 0, color = C.text_faint, text_size = T.type.small.size, font = T.font.mono },
+		if runningStatus(c.id) == "waiting"
+			then ui.text {
+				"Needs you",
+				shrink = 0,
+				h = 18,
+				px = 8,
+				rounded = T.radius.pill,
+				bg = C.accent,
+				color = C.on_accent,
+				text_size = 11,
+				weight = T.type.label.weight,
+				line_height = 18,
+			}
+			elseif runningStatus(c.id) then Orb { status = runningStatus(c.id) :: string, size = 12 }
+			else ui.text { ago(c.updated), shrink = 0, color = C.text_muted, text_size = 12 },
 	}
 end
 
 local function caps(text: string): any
 	return ui.text {
 		text,
-		px = 8,
-		pt = 10,
-		pb = 4,
+		px = 6,
+		pt = 8,
+		pb = 6,
 		color = C.text_muted,
 		text_size = T.type.caps.size,
 		weight = T.type.caps.weight,
-		letter_spacing = 0.6,
+		letter_spacing = T.type.caps.size * 0.08,
 	}
 end
 
@@ -164,12 +175,14 @@ local function chatMenu(): any
 				Header.openSettings()
 			end },
 		},
-		ui.div { h = 1, mx = -6, bg = C.line_subtle },
 		if #running > 0 then caps("RUNNING") else nil,
 		if #running > 0 then ui.column { gap = 1, min_w = 0, table.unpack(Running.rows(running)) } else nil,
 		caps("CHATS"),
 		if #rows == 0
 			then ui.text { "No chats yet. Start one with ⌘⇧E.", px = 8, pb = 8, color = C.text_muted, text_size = T.type.small.size }
+		-- A few chats sit in a plain column: a scroll in a popup window takes its whole max height.
+		elseif #rows <= 7
+			then ui.column { gap = 1, min_w = 0, table.unpack(rows) }
 			else ui.scroll { max_h = 340, w = MENU_W - 12, ui.column { gap = 1, min_w = 0, table.unpack(rows) } },
 	}
 end
@@ -177,10 +190,9 @@ end
 local function titleButton(): any
 	return B.pressable(Tip.add({
 		press_scale = 1,
-		h = 30,
-		pl = 6,
-		pr = 6,
-		gap = 7,
+		h = 28,
+		px = 6,
+		gap = 8,
 		min_w = 0,
 		shrink = 1,
 		rounded = T.radius.md,
@@ -190,7 +202,7 @@ local function titleButton(): any
 		on_click = function()
 			Header.menuOpen:set(not Header.menuOpen:peek())
 		end,
-		Orb { status = H.status, size = 14 },
+		Orb { status = H.status, size = 12 },
 		ui.text {
 			function()
 				local chat = H.chat:get()
@@ -199,10 +211,10 @@ local function titleButton(): any
 			shrink = 1,
 			min_w = 0,
 			truncate = true,
-			weight = 500,
-			text_size = T.type.label.size,
+			weight = T.type.label.weight,
+			text_size = 15,
 		},
-		ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_down", 12) },
+		ui.div { shrink = 0, color = C.text_muted, Icons.icon("chevron_right", 12) },
 		ui.show(function()
 			return H.pending_count:get() > 0
 		end, function()
@@ -211,16 +223,16 @@ local function titleButton(): any
 					return tostring(H.pending_count:get())
 				end,
 				shrink = 0,
-				min_w = 16,
-				h = 16,
-				px = 4,
+				min_w = 20,
+				h = 20,
+				px = 6,
 				rounded = T.radius.pill,
-				bg = C.warning,
-				color = C.on_ink,
-				text_size = 10,
+				bg = C.accent,
+				color = C.on_accent,
+				text_size = 11,
 				weight = 700,
 				align = "center",
-				line_height = 16,
+				line_height = 20,
 			}
 		end),
 	}, "Chats, projects and the timeline"))
@@ -244,9 +256,8 @@ function Header.view(): any
 		min_w = 0,
 		window_drag = true,
 		items = "center",
-		pl = 8,
-		pr = 6,
-		gap = 2,
+		pl = 10,
+		pr = 9,
 		ui.row {
 			grow = 1,
 			min_w = 0,

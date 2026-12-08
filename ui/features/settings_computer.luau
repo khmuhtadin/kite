@@ -23,12 +23,12 @@ local function permission(key: string, title: string, note: string): any
 			gap = 8,
 			items = "center",
 			ui.show(granted, function()
-				return K.pill("Allowed", C.working, C.accent_wash)
+				return K.pill("Allowed", C.done, C.done_wash)
 			end, function()
 				return ui.row {
 					gap = 8,
 					items = "center",
-					K.pill("Not allowed", C.warning, C.warning_wash),
+					K.pill("Not allowed", C.text_muted, C.raised),
 					K.action { label = "Open System Settings", on_click = function()
 						H.act("computer_permission", key)
 					end },
@@ -89,7 +89,7 @@ function S.page(): any
 			title = "Never controlled",
 			K.card({
 				ui.column {
-					px = 16,
+					px = 20,
 					py = 12,
 					gap = 4,
 					ui.text { "Agents can't use these apps, even with Full Access.", text_size = T.type.body.size },
@@ -117,13 +117,13 @@ function S.page(): any
 							value = added,
 							placeholder = "Messages",
 							placeholder_color = C.text_faint,
-							w = 200,
-							h = 28,
+							w = 220,
+							h = 36,
 							px = 10,
 							rounded = T.radius.md,
-							bg = C.raised,
+							bg = C.elevated,
 							border = 1,
-							border_color = C.clear,
+							border_color = C.line,
 							focus = { border_color = C.accent },
 							color = C.text,
 							caret_color = C.accent,

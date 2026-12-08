@@ -264,6 +264,26 @@ fn mark_login(a: &mut Action) {
     }
 }
 
+/// `autofill_card`: its card names the saved card (name, brand and last 4 digits, expiry) from the vault, whatever the
+/// agent passed. Taken out again before the tool runs.
+fn mark_card(a: &mut Action) {
+    if a.tool.strip_prefix("mcp__kite__").unwrap_or(&a.tool) != "autofill_card" {
+        return;
+    }
+    let card = a.args["card"].as_i64().and_then(|id| store_glue::with(|s| s.card(id)).flatten());
+    let Some(args) = a.args.as_object_mut() else { return };
+    for k in CARD_KEYS {
+        args.remove(*k);
+    }
+    if let Some(c) = card {
+        args.insert("card_name".into(), json!(c.name));
+        args.insert("card_label".into(), json!(c.label()));
+        args.insert("card_expires".into(), json!(c.expires()));
+    }
+}
+
+const CARD_KEYS: &[&str] = &["card_name", "card_label", "card_expires"];
+
 /// What goes back to the caller: never the username the card showed.
 fn unmark_login(tool: &str, args: Option<Value>) -> Option<Value> {
     if !LOGIN_TOOLS.contains(&tool.strip_prefix("mcp__kite__").unwrap_or(tool)) {
@@ -318,6 +338,7 @@ impl kite_mcp::Approver for KiteApprover {
         a.project_root = project_root(chat);
         mark_new_site(&mut a);
         mark_login(&mut a);
+        mark_card(&mut a);
         check(id, a)
     }
 
@@ -331,8 +352,15 @@ impl kite_mcp::Approver for KiteApprover {
         a.project_root = project_root(chat);
         mark_new_site(&mut a);
         mark_login(&mut a);
+        mark_card(&mut a);
         let tool = a.tool.clone();
-        unmark_login(&tool, check_edit(id, a, true))
+        let mut out = unmark_login(&tool, check_edit(id, a, true));
+        if let Some(o) = out.as_mut().and_then(Value::as_object_mut) {
+            for k in CARD_KEYS {
+                o.remove(*k);
+            }
+        }
+        out
     }
 
     /// Outline the target when the user wants it always, or when this action will be asked.

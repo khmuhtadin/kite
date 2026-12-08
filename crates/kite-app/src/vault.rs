@@ -79,10 +79,25 @@ fn keychain_key(service: &str) -> anyhow::Result<[u8; 32]> {
     }
 }
 
+/// A throwaway data folder (`KITE_DATA_DIR`: tests) keeps its key in a file there: a test run never asks the
+/// login Keychain (locked with the screen, it would hold the main thread).
+fn test_key(dir: &std::ffi::OsStr) -> anyhow::Result<[u8; 32]> {
+    let path = std::path::Path::new(dir).join("vault-test-key");
+    if let Ok(bytes) = std::fs::read(&path) {
+        return bytes.try_into().map_err(|_| anyhow::anyhow!("{path:?} is not a vault key"));
+    }
+    let key = vault::new_key();
+    std::fs::write(&path, key.0)?;
+    Ok(key.0)
+}
+
 fn key() -> anyhow::Result<VaultKey> {
     let mut cached = KEY.lock().unwrap();
     if cached.is_none() {
-        *cached = Some(keychain_key(SERVICE)?);
+        *cached = Some(match std::env::var_os("KITE_DATA_DIR") {
+            Some(dir) => test_key(&dir)?,
+            None => keychain_key(SERVICE)?,
+        });
     }
     Ok(VaultKey(cached.unwrap()))
 }
@@ -316,6 +331,161 @@ pub fn agent_fill(tab: TabId, within: Option<&str>, approved_url: &str) -> anyho
     Ok(format!("Filled the saved login for {origin}. Submit the form to sign in."))
 }
 
+/// kite-mcp `new_password` (already approved): a new random password typed into the fields `refs`, then saved as
+/// `username`'s login for the tab's site (its saved password replaced, when there is one). The agent is told the
+/// site and username only.
+pub fn agent_new_password(tab: TabId, refs: &[&str], username: &str, approved_url: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
+    let username = username.trim();
+    anyhow::ensure!(!username.is_empty(), "pass the account's username or email");
+    let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
+    let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
+    anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
+    let key = key()?;
+    let pw = vault::generate_password();
+    // Typed first: nothing is saved for a form that did not take it.
+    kite_automation::Page::new(&TabCdp { tab }).fill_new_password(&origin, refs, &pw)?;
+    let id = match store_glue::with(|s| s.vault_find(&origin, username)).flatten() {
+        Some(e) => store_glue::with(|s| s.vault_update(&key, e.id, &e.origin, &e.username, Some(&pw), &e.note)).map(|_| e.id),
+        None => store_glue::with(|s| s.vault_add(&key, &origin, username, &pw, "")),
+    }
+    .ok_or_else(|| anyhow::anyhow!("could not save the password in the vault; don't submit the form"))?;
+    let site = host(&origin).to_string();
+    let notice = format!("Saved a new password for {site}");
+    main_thread::run(move || {
+        filled(tab, id);
+        publish_autofill();
+        agent_runner::notice(json!({"text": notice, "kind": "success"}));
+    });
+    Ok(format!("Typed a new password into {} field(s) and saved it in the vault for {username} on {site}. Submit the form now.", refs.len()))
+}
+
+/// Cards filled into each tab (ids): their numbers and CVCs are scrubbed from what agents get of that tab.
+static FILLED_CARDS: LazyLock<Mutex<HashMap<TabId, Vec<i64>>>> = LazyLock::new(Default::default);
+
+/// `card_add`: a card the user typed into Kite's card form, saved.
+pub fn add_card(card: &kite_store::cards::NewCard) -> anyhow::Result<kite_store::cards::Card> {
+    let key = key()?;
+    store_glue::with(|s| {
+        let id = s.card_add(&key, card)?;
+        s.card(id)?.ok_or_else(|| anyhow::anyhow!("the card is gone"))
+    })
+    .ok_or_else(|| anyhow::anyhow!("could not save the card in the vault"))
+}
+
+/// `cards`: the saved cards, one per line, without numbers.
+pub fn cards_text() -> anyhow::Result<String> {
+    let cards = store_glue::with(|s| s.cards()).unwrap_or_default();
+    if cards.is_empty() {
+        return Ok("No card is saved. Ask the user to add one with card_add.".into());
+    }
+    Ok(cards.iter().map(|c| format!("- card {}: \"{}\", {}, expires {}", c.id, c.name, c.label(), c.expires())).collect::<Vec<_>>().join("\n"))
+}
+
+/// kite-mcp `autofill_card` (already approved): saved card `id` typed into the checkout fields `fields` (refs).
+pub fn agent_fill_card(tab: TabId, id: i64, fields: &Json, approved_url: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
+    let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
+    let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
+    anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
+    let card = store_glue::with(|s| s.card(id)).flatten().ok_or_else(|| anyhow::anyhow!("no card {id}; see cards"))?;
+    let key = key()?;
+    let secret = store_glue::with(|s| s.card_secret(&key, id)).ok_or_else(|| anyhow::anyhow!("could not open the saved card"))?;
+    let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let month = months[(card.exp_month as usize).clamp(1, 12) - 1];
+    let values = |field: &str| -> Vec<String> {
+        match field {
+            "number" => vec![secret.number.clone()],
+            "name" => vec![secret.holder.clone()],
+            "expiry" => vec![card.expires()],
+            "exp_month" => vec![format!("{:02}", card.exp_month), card.exp_month.to_string(), month.to_string(), month[..3].to_string()],
+            "exp_year" => vec![card.exp_year.to_string(), format!("{:02}", card.exp_year % 100)],
+            "cvc" => vec![secret.cvc.clone()],
+            _ => vec![],
+        }
+    };
+    let refs = fields.as_object().ok_or_else(|| anyhow::anyhow!("fields: give the refs of the card fields"))?;
+    anyhow::ensure!(refs.contains_key("number"), "fields: the card number field is needed");
+    // Scrubbed (and no screenshots) from the first keystroke on.
+    FILLED_CARDS.lock().unwrap().entry(tab).or_default().push(id);
+    FILLED_PAGE.lock().unwrap().insert(tab);
+    FILLED_AT.lock().unwrap().insert(tab, Instant::now());
+    let cdp = TabCdp { tab };
+    let page = kite_automation::Page::new(&cdp);
+    let mut done = Vec::new();
+    for (field, r) in refs {
+        let (Some(r), vals) = (r.as_str(), values(field)) else { continue };
+        anyhow::ensure!(!vals.is_empty(), "fields: unknown field {field}");
+        page.fill_card_field(&origin, r, &vals).map_err(|e| anyhow::anyhow!("{field}: {e:#}"))?;
+        done.push(field.as_str());
+    }
+    store_glue::with(|s| s.card_used(id));
+    Ok(format!("Filled card \"{}\" ({}) into: {}. Check the page, then click its pay button.", card.name, card.label(), done.join(", ")))
+}
+
+/// `text` with the numbers and CVCs of the cards filled into `tab` masked (a CVC only as a whole run of digits).
+fn scrub_cards(tab: TabId, text: String) -> String {
+    let ids = FILLED_CARDS.lock().unwrap().get(&tab).cloned().unwrap_or_default();
+    if ids.is_empty() {
+        return text;
+    }
+    let Ok(key) = key() else { return "(withheld: Kite could not check this page for saved cards)".into() };
+    let mut out = text;
+    for id in ids {
+        let Some(s) = store_glue::with(|st| st.card_secret(&key, id)) else { continue };
+        let grouped: Vec<String> = s.number.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect();
+        out = vault::scrub(&out, &[s.number.clone(), grouped.join(" "), grouped.join("-")]);
+        out = mask_digit_run(&out, &s.cvc);
+    }
+    out
+}
+
+/// `text` with every run of digits that is exactly `run` masked.
+fn mask_digit_run(text: &str, run: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut digits = String::new();
+    let flush = |digits: &mut String, out: &mut String| {
+        out.push_str(if digits.as_str() == run { vault::MASK } else { digits.as_str() });
+        digits.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            flush(&mut digits, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut digits, &mut out);
+    out
+}
+
+/// The details saved from an `ask_form` of `kind` (field key -> value); empty when none or the vault is shut.
+pub fn saved_info(kind: &str) -> std::collections::BTreeMap<String, String> {
+    let Ok(key) = key() else { return Default::default() };
+    store_glue::with(|s| s.vault_info(&key, kind)).flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+/// Save an `ask_form`'s values as the details of `kind`, merged over what was saved (a form without a field keeps it).
+pub fn save_info(kind: &str, values: &std::collections::BTreeMap<String, String>) -> anyhow::Result<()> {
+    let key = key()?;
+    let mut all = saved_info(kind);
+    all.extend(values.clone());
+    store_glue::with(|s| s.vault_info_save(&key, kind, &serde_json::to_string(&all)?)).ok_or_else(|| anyhow::anyhow!("could not save to the vault"))
+}
+
+/// `sms_codes`: incoming text messages of the last `minutes` with a one-time code, one per line.
+pub fn sms_codes(minutes: i64) -> anyhow::Result<String> {
+    let db = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Messages/chat.db");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let found = kite_store::messages::recent_codes(&db, now - minutes * 60)?;
+    if found.is_empty() {
+        return Ok(format!("No text message with a code in the last {minutes} minutes."));
+    }
+    let lines: Vec<String> = found.iter().map(|m| format!("- {} s ago, from {}: {}", now - m.at, m.from, m.text)).collect();
+    Ok(lines.join("\n"))
+}
+
 /// The username the agent's `autofill` would fill on `url`, for its approval card.
 pub fn username_for(url: &str) -> Option<String> {
     let origin = vault::origin_of(url)?;
@@ -342,7 +512,7 @@ pub fn filled_page(tab: TabId) -> bool {
 /// cannot be read, nothing of the page is returned.
 pub fn scrub(tab: TabId, text: String) -> String {
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
-    scrub_url(&url, text)
+    scrub_cards(tab, scrub_url(&url, text))
 }
 
 /// `scrub` for text from a page of `url` that is no tab now (awareness captures, `history_read`).
@@ -626,6 +796,11 @@ pub(crate) fn invoke(name: &str, arg: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cvc_is_masked_only_as_a_whole_run_of_digits() {
+        assert_eq!(mask_digit_run("CVC 123, total 1234 or 123.", "123"), "CVC ••••, total 1234 or ••••.");
+    }
 
     /// The Keychain item is made once and read back the same; a test service, deleted after (never the user's).
     #[test]

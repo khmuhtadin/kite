@@ -5,12 +5,11 @@
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
-local Orb = require("../../kit/orb")
 local H = require("../../host")
+local Form = require("./form")
 
 local C, M = T.color, T.motion
 local Question = {}
-
 
 local function current(): any?
 	local chat = H.chat:get() :: any
@@ -40,10 +39,10 @@ local function option(st: any, q: any, n: number, text: string): any
 	return B.pressable {
 		press_scale = 1,
 		w_full = true,
-		min_h = 30,
+		min_h = 32,
 		px = 6,
 		py = 4,
-		gap = 10,
+		gap = 12,
 		items = "center",
 		rounded = T.radius.sm,
 		role = "button",
@@ -56,19 +55,19 @@ local function option(st: any, q: any, n: number, text: string): any
 		end,
 		ui.text {
 			tostring(n),
-			w = 18,
-			h = 18,
+			w = 22,
+			h = 22,
 			shrink = 0,
 			rounded = T.radius.xs,
 			border = 1,
-			border_color = C.line,
+			border_color = C.line_strong,
 			align = "center",
-			line_height = 17,
+			line_height = 21,
 			tabular = true,
-			text_size = 10.5,
+			text_size = 11,
 			color = C.text_muted,
 		},
-		ui.text { text, grow = 1, basis = 0, min_w = 0, wrap = true, text_size = T.type.label.size, color = C.text },
+		ui.text { text, grow = 1, basis = 0, min_w = 0, wrap = true, text_size = T.type.body.size, color = C.text },
 	}
 end
 
@@ -87,7 +86,7 @@ local function pager(st: any, q: any): any
 			end, Icons.icon("back", 11) },
 		ui.text { function()
 			return st.page:get() .. "/" .. n
-		end, tabular = true, text_size = T.type.small.size },
+		end, tabular = true, text_size = 13 },
 		B.pressable { press_scale = 1, w = 18, h = 18, rounded = T.radius.xs, justify = "center", items = "center", hover = { bg = C.raised },
 			role = "button", label = "Next question", on_click = function()
 				step(1)
@@ -97,22 +96,25 @@ end
 
 local function card(): any
 	local q = current() :: any
+	if q.form then
+		return Form.card(q)
+	end
 	-- The question shown (1-based) and the answers so far (index -> text, or false: skipped): this card's own.
 	local st = { page = ui.use_state(1), answers = ui.use_state({} :: { [number]: string | boolean }), typed = ui.use_state("") }
 	local ref = ui.ref()
 	return ui.column {
 		ref = ref,
-		mx = 12,
-		mb = 8,
-		px = 12,
+		mx = 8,
+		mb = 12,
+		px = 14,
 		pt = 10,
-		pb = 10,
+		pb = 14,
 		gap = 8,
 		rounded = T.radius.xl,
-		bg = C.card,
-		border = 1,
-		border_color = C.line,
-		shadow = T.shadow.card,
+		bg = C.elevated,
+		border = 1.5,
+		border_color = C.accent,
+		shadow = T.shadow.glow,
 		role = "dialog",
 		label = "Question",
 		focusable = true,
@@ -138,11 +140,17 @@ local function card(): any
 		ui.row {
 			gap = 8,
 			items = "center",
-			Orb { status = "question", size = 14 },
-			ui.text { "Question", text_size = T.type.small.size, weight = 600, color = C.question },
+			ui.div { w = 8, h = 8, shrink = 0, bg = C.question },
+			ui.text {
+				"QUESTION",
+				text_size = T.type.caps.size,
+				weight = T.type.caps.weight,
+				letter_spacing = T.type.caps.size * 0.08,
+				color = C.text,
+			},
 			ui.div { grow = 1 },
 			if #q.questions > 1 then pager(st, q) else nil,
-			B.button { "Skip", size = "sm", tone = "ghost", on_click = function()
+			B.button { "Skip", size = "sm", tone = "ghost", text_size = 13, px = 6, on_click = function()
 				choose(st, q, false)
 			end },
 		},
@@ -163,15 +171,16 @@ local function card(): any
 						label = "Your answer",
 						value = st.typed,
 						placeholder = if #opts > 0 then "Or type a different answer…" else "Type your answer…",
-						placeholder_color = C.text_faint,
+						placeholder_color = C.text_muted,
 						w_full = true,
-						h = 34,
-						px = 10,
+						h = 36,
+						px = 12,
 						rounded = T.radius.md,
-						bg = C.field,
+						bg = C.inset,
 						border = 1,
-						border_color = C.line_subtle,
-						focus = { border_color = C.accent_line },
+						border_color = C.line,
+						focus = { border_color = C.accent },
+						text_size = 13,
 						color = C.text,
 						caret_color = C.accent,
 						on_key = function(e: any)

@@ -39,14 +39,14 @@ local function status(): any
 		return ui.column {
 			ui.div { h = 1, mx = 16, bg = C.line_subtle },
 			ui.row {
-				px = 16,
+				px = 20,
 				py = 12,
 				gap = 12,
 				items = "center",
 				ui.show(paused, function()
 					return K.pill("Paused", C.warning, C.warning_wash)
 				end, function()
-					return K.pill("Capturing", C.done, C.orb_done)
+					return K.pill("Capturing", C.done, C.done_wash)
 				end),
 				ui.text {
 					function()
@@ -87,8 +87,8 @@ end
 -- Exactly what, where and for how long.
 local function explained(): any
 	return ui.column {
-		px = 16,
-		py = 14,
+		px = 20,
+		py = 16,
 		gap = 10,
 		line("What", "The tab on screen while Kite is in front: its address, title and readable text (up to 8 KB), when it loads and once a minute. The same text is kept once."),
 		line("Never", "Private tabs, profiles you turn off below, blocked sites, addresses carrying tokens or codes, and any page while a password, card or one-time-code field is focused or filled."),
@@ -100,7 +100,7 @@ end
 local function accessibility(): any
 	local function block(denied: boolean): any
 		return ui.column {
-			px = 16,
+			px = 20,
 			pb = 14,
 			gap = 10,
 			K.callout(
@@ -185,7 +185,7 @@ function P.page(): any
 		return H.profiles:get()
 	end)
 	return ui.column {
-		gap = 32,
+		gap = 20,
 		K.card({ ui.column {
 			K.row {
 				title = "Context awareness",

@@ -8,7 +8,7 @@ description: Site knowledge for Google Docs and Google Sheets (docs.google.com/d
 ## URL patterns
 - Doc: `https://docs.google.com/document/d/<id>/edit`. Sheet: `https://docs.google.com/spreadsheets/d/<id>/edit#gid=<sheet gid>`.
 - New: `https://docs.new`, `https://sheets.new`.
-- Multi-account: add `?authuser=<N or email>` or use `/document/u/<N>/d/<id>/edit`.
+- Multi-account: add `?authuser=<N or email>` or use `/document/u/<N>/d/<id>/edit`. Keep the `/u/<N>/` from the user's link in export URLs too, or the export runs as the wrong account.
 - Read-only light view of a Doc: `/document/d/<id>/mobilebasic`.
 - Make a copy: `/document/d/<id>/copy` (also for spreadsheets).
 
@@ -23,7 +23,11 @@ description: Site knowledge for Google Docs and Google Sheets (docs.google.com/d
 ## Editing Docs
 - Click into the document body, then `type`; keys go to a hidden input, so `fill` does not work.
 - Use menus by visible label ("Insert", "Format") or keyboard shortcuts via `press` (e.g. Meta+B on macOS).
-- Find text: `press` Meta+F (Control+F elsewhere) and `type` the term.
+- Find text: `press` Meta+F (Control+F elsewhere) and `type` the term. Find and replace: Meta+Shift+H.
+- Shortcuts (macOS): headings Meta+Alt+1..6, comment Meta+Alt+M, bold/italic/underline Meta+B/I/U, undo/redo Meta+Z/Y.
+- Rich content: Docs keeps what survives a paste. For tables or formatted text, the right-click "Paste from Markdown" item (English UI) converts Markdown on the clipboard.
+- Suggesting a change rather than editing: switch the mode menu (top right, "Editing") to "Suggesting" first, then edit, then switch back.
+- After an edit, re-read with the `format=txt` export to confirm it landed (the export can lag a few seconds).
 
 ## Editing Sheets
 - Jump to a cell: click the "Name Box" (cell reference box left of the formula bar), `type` `B7`, `press` Enter.

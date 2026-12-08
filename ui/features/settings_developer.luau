@@ -23,7 +23,7 @@ local function agentRow(id: string, name: string, skills: string): any
 			return ui.row {
 				gap = 8,
 				items = "center",
-				K.pill("Connected", C.done, C.orb_done),
+				K.pill("Connected", C.done, C.done_wash),
 				B.button { "Disconnect", tone = "ghost", size = "sm", on_click = function()
 					H.act("disconnect_external", { agent = id })
 				end },
@@ -68,7 +68,7 @@ function P.page(): any
 				title = "Terminal tool and agent skill",
 				note = "Lets Claude Code, Codex and other coding agents use Kite through the kite command.",
 				control = ui.show(H.cli_installed, function()
-					return K.pill("Installed", C.done, C.orb_done)
+					return K.pill("Installed", C.done, C.done_wash)
 				end, function()
 					return K.action { label = "Install", tone = "primary", on_click = function()
 						H.act("install_cli")

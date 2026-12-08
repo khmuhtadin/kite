@@ -1,38 +1,50 @@
 --!strict
--- The agent's status orb: a dithered sphere, one look per state.
---   idle (unlit ember), working (a breathing kite-orange glow, live), waiting (gold: an approval is pending), question (blue),
---   done (green), error (red).
+-- The agent's status mark: one sharp square in the status colour (8 points in a 12 point box, 14 in a 20 point one).
+--   working (magenta, pulsing), waiting and question (magenta, still: the agent needs you), done (green), error
+--   (red), idle (faint white).
 --   Orb { status = "working", size = 16 }   -- status may be a state or a function; a change crossfades
 local T = require("./tokens")
-local S = require("./shaders")
 
 local C, M = T.color, T.motion
 
-local function looks(): { [string]: { ground: string, ink: string, recipe: S.Recipe } }
-	return {
-	idle = { ground = C.orb_ground, ink = C.text_secondary, recipe = S.recipe.orb },
-	working = { ground = C.orb_working, ink = C.accent_hover, recipe = S.recipe.working },
-	waiting = { ground = C.orb_waiting, ink = C.waiting, recipe = S.recipe.orb_live },
-	question = { ground = C.orb_question, ink = C.question, recipe = S.recipe.orb },
-	done = { ground = C.orb_done, ink = C.done, recipe = S.recipe.orb },
-	error = { ground = C.orb_error, ink = C.error, recipe = S.recipe.orb },
-	}
+local function colour(status: string): string
+	if status == "working" then
+		return C.accent
+	elseif status == "waiting" or status == "question" then
+		return C.accent
+	elseif status == "done" then
+		return C.done
+	elseif status == "error" then
+		return C.error
+	end
+	return C.idle
 end
 
-local function sphere(status: string, size: number): any
-	local all = looks()
-	local look = all[status] or all.idle
-	local recipe = table.clone(look.recipe)
-	recipe.cell = if size > 20 then 1.5 else 1
-	return ui.div(S.fill({
+local function mark(status: string, size: number): any
+	local side = math.floor(size * 0.7 + 0.5)
+	local inset = (size - side) / 2
+	local ref = ui.ref()
+	return ui.div {
 		absolute = true,
 		left = 0,
 		top = 0,
 		w = size,
 		h = size,
-		rounded = size / 2,
-		bg = look.ground,
-	}, recipe, look.ink))
+		ui.div {
+			ref = ref,
+			absolute = true,
+			left = inset,
+			top = inset,
+			w = side,
+			h = side,
+			bg = colour(status),
+			-- Working: the square dims and comes back. Opacity only; it stops when the status changes and this
+			-- mark goes.
+			on_mount = if status == "working" and not M.reduced then function()
+				anime.animate(ref, { opacity = { 1, 0.3 }, duration = 600, loop = true, alternate = true, ease = M.ease.move })
+			end else nil,
+		},
+	}
 end
 
 return function(props: { status: any, size: number? }): any
@@ -52,11 +64,11 @@ return function(props: { status: any, size: number? }): any
 			return "Agent " .. tostring(v)
 		end,
 		ui.presence(value, function(s: string)
-			return sphere(s, size)
+			return mark(s, size)
 		end, {
 			w = size,
 			h = size,
-			enter = { opacity = { 0, 1 }, scale = { 0.85, 1 }, duration = M.medium, ease = M.ease.enter },
+			enter = { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.enter },
 			exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 		}),
 	}

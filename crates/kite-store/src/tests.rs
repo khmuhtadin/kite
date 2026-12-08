@@ -71,9 +71,9 @@ fn history_delete_older_than() {
 #[test]
 fn bookmarks_add_list_remove() {
     let (_d, s) = store();
-    s.add_bookmark("https://a.com", "A", "Bar").unwrap();
-    s.add_bookmark("https://a.com", "A", "Bar").unwrap(); // duplicate ignored
-    s.add_bookmark("https://b.com", "B", "Bar/Dev").unwrap();
+    s.add_bookmark("https://a.com", "A", "Bar", "default").unwrap();
+    s.add_bookmark("https://a.com", "A", "Bar", "default").unwrap(); // duplicate ignored
+    s.add_bookmark("https://b.com", "B", "Bar/Dev", "default").unwrap();
     assert_eq!(s.list_bookmarks(None).unwrap().len(), 2);
     let bar = s.list_bookmarks(Some("Bar")).unwrap();
     assert_eq!(bar.len(), 1);
@@ -87,15 +87,15 @@ fn bookmarks_add_list_remove() {
 fn bookmarks_added_at_a_place() {
     let (_d, mut s) = store();
     let urls = |s: &Store, f: &str| s.list_bookmarks(Some(f)).unwrap().into_iter().map(|b| b.url).collect::<Vec<_>>();
-    s.add_bookmark_at("https://a.com", "A", "Bar", 0).unwrap();
-    s.add_bookmark_at("https://b.com", "B", "Bar", 9).unwrap();
-    s.add_bookmark_at("https://c.com", "C", "Bar", 1).unwrap();
+    s.add_bookmark_at("https://a.com", "A", "Bar", "default", 0).unwrap();
+    s.add_bookmark_at("https://b.com", "B", "Bar", "default", 9).unwrap();
+    s.add_bookmark_at("https://c.com", "C", "Bar", "default", 1).unwrap();
     assert_eq!(urls(&s, "Bar"), ["https://a.com", "https://c.com", "https://b.com"], "between a and b");
-    s.add_bookmark_at("https://d.com", "D", "Bar", 0).unwrap();
+    s.add_bookmark_at("https://d.com", "D", "Bar", "default", 0).unwrap();
     assert_eq!(urls(&s, "Bar")[0], "https://d.com", "first");
-    s.add_bookmark_at("https://b.com", "B", "Bar", 0).unwrap();
+    s.add_bookmark_at("https://b.com", "B", "Bar", "default", 0).unwrap();
     assert_eq!(urls(&s, "Bar"), ["https://b.com", "https://d.com", "https://a.com", "https://c.com"], "one b, moved");
-    s.add_bookmark_at("https://e.com", "E", "Bar/Dev", 0).unwrap();
+    s.add_bookmark_at("https://e.com", "E", "Bar/Dev", "default", 0).unwrap();
     assert_eq!(urls(&s, "Bar/Dev"), ["https://e.com"], "into a folder");
 }
 
@@ -103,36 +103,36 @@ fn bookmarks_added_at_a_place() {
 fn bookmarks_move_and_rename() {
     let (_d, mut s) = store();
     for u in ["https://a.com", "https://b.com", "https://c.com"] {
-        s.add_bookmark(u, u, "Bar").unwrap();
+        s.add_bookmark(u, u, "Bar", "default").unwrap();
     }
     let urls = |s: &Store, f: &str| s.list_bookmarks(Some(f)).unwrap().into_iter().map(|b| b.url).collect::<Vec<_>>();
     assert_eq!(urls(&s, "Bar"), ["https://a.com", "https://b.com", "https://c.com"], "added at the end");
-    let c = s.bookmarks_of("https://c.com").unwrap()[0];
+    let c = s.bookmarks_of("https://c.com", "default").unwrap()[0];
     s.move_bookmark(c, "Bar", 0).unwrap();
     assert_eq!(urls(&s, "Bar"), ["https://c.com", "https://a.com", "https://b.com"]);
     s.move_bookmark(c, "Bar/Dev", 9).unwrap();
     assert_eq!(urls(&s, "Bar"), ["https://a.com", "https://b.com"]);
     assert_eq!(urls(&s, "Bar/Dev"), ["https://c.com"]);
     // The same url moved into a folder that has it: one is left.
-    s.add_bookmark("https://a.com", "A", "Bar/Dev").unwrap();
+    s.add_bookmark("https://a.com", "A", "Bar/Dev", "default").unwrap();
     let a = s.list_bookmarks(Some("Bar")).unwrap()[0].id;
     s.move_bookmark(a, "Bar/Dev", 0).unwrap();
     assert_eq!(urls(&s, "Bar/Dev"), ["https://a.com", "https://c.com"]);
-    s.add_bookmark("https://d.com", "D", "Bar/Dev/Deep").unwrap();
-    s.add_bookmark("https://e.com", "E", "Bar/Devices").unwrap();
-    s.rename_bookmark_folder("Bar/Dev", "Work").unwrap();
+    s.add_bookmark("https://d.com", "D", "Bar/Dev/Deep", "default").unwrap();
+    s.add_bookmark("https://e.com", "E", "Bar/Devices", "default").unwrap();
+    s.rename_bookmark_folder("Bar/Dev", "Work", "default").unwrap();
     assert_eq!(urls(&s, "Work"), ["https://a.com", "https://c.com"]);
     assert_eq!(urls(&s, "Work/Deep"), ["https://d.com"]);
     assert_eq!(urls(&s, "Bar/Devices"), ["https://e.com"], "a folder that only starts alike stays");
-    assert!(s.bookmarks_of("https://zzz.com").unwrap().is_empty());
+    assert!(s.bookmarks_of("https://zzz.com", "default").unwrap().is_empty());
 }
 
 #[test]
 fn bookmarks_search() {
     let (_d, s) = store();
-    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Bar").unwrap();
-    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Other").unwrap();
-    s.add_bookmark("https://docs.rs", "Docs", "Bar").unwrap();
+    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Bar", "default").unwrap();
+    s.add_bookmark("https://github.com/rust-lang/rust", "Rust repo", "Other", "default").unwrap();
+    s.add_bookmark("https://docs.rs", "Docs", "Bar", "default").unwrap();
     let found = s.search_bookmarks("RUST git", 10).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].title, "Rust repo");

@@ -80,6 +80,22 @@ impl Browser for KiteBrowser {
         crate::vault::agent_fill(tab, within, approved_url)
     }
 
+    fn new_password(&self, tab: TabId, refs: &[&str], username: &str, approved_url: &str) -> anyhow::Result<String> {
+        crate::vault::agent_new_password(tab, refs, username, approved_url)
+    }
+
+    fn cards(&self) -> anyhow::Result<String> {
+        crate::vault::cards_text()
+    }
+
+    fn autofill_card(&self, tab: TabId, card: i64, fields: &serde_json::Value, approved_url: &str) -> anyhow::Result<String> {
+        crate::vault::agent_fill_card(tab, card, fields, approved_url)
+    }
+
+    fn sms_codes(&self, minutes: i64) -> anyhow::Result<String> {
+        crate::vault::sms_codes(minutes)
+    }
+
     fn screenshot_allowed(&self, tab: TabId) -> anyhow::Result<()> {
         anyhow::ensure!(!crate::vault::filled_page(tab), "no screenshots of a page Kite filled a saved login into; use snapshot");
         Ok(())

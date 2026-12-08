@@ -53,20 +53,23 @@ local mine = ui.computed(function(): { Extension }
 	return list
 end)
 
--- "Restart Kite to enable N extensions", while some wait for a restart.
+-- "Restart Kite to enable N extensions" after the accent mark, while some wait for a restart.
 local function restartNote(): any
 	return ui.show(function()
 		return H.extensions_restart:get() > 0
 	end, function()
-		return ui.text {
-			function()
-				local n = H.extensions_restart:get()
-				return "Restart Kite to enable " .. n .. (if n == 1 then " extension" else " extensions")
-			end,
-			px = 4,
-			color = C.accent_text,
-			text_size = T.type.small.size,
-			wrap = true,
+		return ui.row {
+			gap = 8,
+			items = "center",
+			Tabtools.mark(C.accent),
+			ui.text {
+				function()
+					local n = H.extensions_restart:get()
+					return "Restart Kite to enable " .. n .. (if n == 1 then " extension" else " extensions")
+				end,
+				color = C.text_muted,
+				text_size = T.type.small.size,
+			},
 		}
 	end)
 end
@@ -78,16 +81,17 @@ end
 
 -- One of the four page actions: a wide tile with its icon.
 local function action(icon: string, label: string, run: () -> ()): any
+	-- A fixed width, four across the popover: a node with a tooltip doesn't grow.
 	return B.pressable(Tip.add({
 		w = 72,
 		h = 44,
 		justify = "center",
 		rounded = T.radius.md,
-		bg = C.raised,
-		color = C.text_secondary,
-		hover = { bg = C.selected, color = C.text },
+		bg = C.field,
+		color = C.text_muted,
+		hover = { bg = C.glass_hover, color = C.text },
 		on_click = run,
-		Icons.icon(icon, 17),
+		Icons.icon(icon, 16),
 	}, label))
 end
 
@@ -138,18 +142,18 @@ local function tile(props: { [string]: any }): any
 	props.h = 44
 	props.justify = "center"
 	props.rounded = T.radius.md
-	props.bg = C.raised
-	props.color = C.text_secondary
-	props.hover = { bg = C.selected, color = C.text }
+	props.bg = C.field
+	props.color = C.text_muted
+	props.hover = { bg = C.glass_hover, color = C.text }
 	return B.pressable(props)
 end
 
+-- A section's eyebrow, and what goes at its end.
 local function sectionHead(title: string, extra: any?): any
 	return ui.row {
-		px = 4,
-		pt = 4,
+		h = 22,
 		items = "center",
-		ui.text { title, grow = 1, color = C.text_muted, text_size = T.type.label.size, weight = 500 },
+		Tabtools.caps(string.upper(title), { grow = 1 }),
 		extra,
 	}
 end
@@ -172,10 +176,11 @@ local function grid(): any
 			press_scale = 1,
 			h = 22,
 			px = 6,
+			mr = -6,
 			rounded = T.radius.xs,
 			color = C.text_muted,
-			hover = { color = C.text, bg = C.raised },
-			text_size = T.type.label.size,
+			hover = { color = C.text, bg = C.field },
+			text_size = T.type.small.size,
 			on_click = function()
 				X.view:set("manage")
 			end,
@@ -208,9 +213,11 @@ end
 local function devtools(): any
 	return B.pressable {
 		press_scale = 1,
+		-- The hover fill reaches 8 past the row's content, so the content stays on the panel's margin.
 		h = 48,
-		px = 6,
-		gap = 12,
+		mx = -8,
+		px = 8,
+		gap = 10,
 		rounded = T.radius.md,
 		hover = { bg = C.raised },
 		label = "Developer tools",
@@ -219,18 +226,18 @@ local function devtools(): any
 			H.act("open_devtools")
 		end,
 		ui.div {
-			w = 34,
-			h = 34,
-			rounded = T.radius.pill,
+			w = 28,
+			h = 28,
+			rounded = T.radius.md,
 			items = "center",
 			justify = "center",
-			bg = C.raised,
-			color = C.text_secondary,
+			bg = C.field,
+			color = C.text_muted,
 			Icons.icon("code", 16),
 		},
 		ui.column {
-			gap = 1,
-			ui.text { "Developer tools" },
+			gap = 2,
+			ui.text { "Developer tools", weight = 600 },
 			ui.text {
 				function()
 					local i = H.site_info:get()
@@ -256,7 +263,6 @@ local VALUES = { allow = "Allowed", block = "Blocked", ask = "Ask" }
 local function permissions(): any
 	return ui.show(permissionsShown, function()
 		return ui.column {
-			px = 4,
 			gap = 2,
 			ui.text {
 				function()
@@ -284,10 +290,10 @@ local function permissions(): any
 				return rows
 			end), function(p: any): any
 				return ui.row {
-					h = 32,
+					h = 36,
 					gap = 10,
 					items = "center",
-					ui.div { color = C.text_muted, Icons.icon(PERMISSION_ICONS[p.kind] or "info", 15) },
+					ui.div { color = C.text_muted, Icons.icon(PERMISSION_ICONS[p.kind] or "info", 16) },
 					ui.text { p.label, grow = 1 },
 					ui.text {
 						VALUES[p.value] or p.value,
@@ -313,16 +319,15 @@ local function siteRow(): any
 		B.pressable {
 			press_scale = 1,
 			h = 32,
-			pl = 10,
-			pr = 12,
-			gap = 7,
-			rounded = T.radius.pill,
-			bg = C.raised,
+			px = 12,
+			gap = 8,
+			rounded = T.radius.md,
+			bg = C.field,
 			color = function()
 				local i = H.site_info:get()
-				return if i and i.security == "insecure" then C.danger_text else C.text_secondary
+				return if i and i.security == "insecure" then C.danger_text else C.text
 			end,
-			hover = { bg = C.selected },
+			hover = { bg = C.glass_hover },
 			label = "Site security and permissions",
 			expanded = permissionsShown,
 			on_click = function()
@@ -345,7 +350,7 @@ local function siteRow(): any
 			ui.text { function()
 				local i = H.site_info:get()
 				return SECURITY[if i then i.security else "local"][2]
-			end, text_size = T.type.label.size, weight = 500 },
+			end, text_size = T.type.note.size, weight = 600 },
 		},
 		ui.div { grow = 1 },
 		ui.text {
@@ -353,7 +358,7 @@ local function siteRow(): any
 				local i = H.site_info:get()
 				return if i then i.host else ""
 			end,
-			color = C.text_faint,
+			color = C.text_muted,
 			text_size = T.type.small.size,
 			truncate = true,
 			max_w = 150,
@@ -367,7 +372,7 @@ local function main(): any
 		actions(),
 		grid(),
 		ui.column { gap = 2, sectionHead("This page"), devtools() },
-		ui.div { h = 1, mx = -12, bg = C.line_subtle },
+		ui.div { h = 1, bg = C.line },
 		siteRow(),
 		permissions(),
 	}
@@ -378,12 +383,12 @@ local function manageRow(e: Extension): any
 		h = 44,
 		gap = 10,
 		items = "center",
-		ui.div { opacity = if isOn(e) then 1 else 0.45, extIcon(e, 20) },
+		ui.div { opacity = if isOn(e) then 1 else 0.6, extIcon(e, 20) },
 		ui.column {
 			grow = 1,
 			min_w = 0,
 			gap = 1,
-			ui.text { e.name, truncate = true },
+			ui.text { e.name, truncate = true, weight = 600, color = if isOn(e) then C.text else C.text_muted },
 			ui.text { "Version " .. e.version, color = C.text_muted, text_size = T.type.small.size },
 		},
 		if e.options
@@ -416,22 +421,33 @@ local function manage(): any
 	return ui.column {
 		gap = 10,
 		ui.row {
+			h = 20,
 			items = "center",
-			gap = 4,
-			B.icon { icon = "arrow_left", tooltip = "Back", size = 15, on_click = function()
+			gap = 5,
+			ui.div { ml = -5, B.icon { icon = "arrow_left", tooltip = "Back", size = 16, on_click = function()
 				X.view:set("main")
-			end },
-			ui.text { "Extensions", grow = 1, font = T.font.display, text_size = T.type.title.size + 1, weight = 500 },
-			B.icon { icon = "folder", tooltip = "Show the extensions folder", size = 15, on_click = function()
-				H.act("extensions_reveal")
-			end },
+			end } },
+			ui.text { "Extensions", grow = 1, text_size = T.type.title.size, weight = T.type.title.weight },
+			B.pressable(Tip.add({
+				press_scale = 1,
+				h = 22,
+				px = 6,
+				mr = -6,
+				rounded = T.radius.xs,
+				color = C.text_muted,
+				hover = { color = C.text, bg = C.field },
+				text_size = T.type.small.size,
+				on_click = function()
+					H.act("extensions_reveal")
+				end,
+				ui.text { "Show folder" },
+			}, "Show the extensions folder")),
 		},
 		ui.show(function()
 			return #mine:get() == 0
 		end, function()
 			return ui.text {
 				"No extensions yet. Import the ones another browser has, or put an unpacked extension's folder in the extensions folder.",
-				px = 4,
 				color = C.text_muted,
 				text_size = T.type.small.size,
 				wrap = true,
@@ -441,14 +457,15 @@ local function manage(): any
 				max_h = 260,
 				ui.each(mine, manageRow, { key = function(e: Extension)
 					return e.id .. tostring(isOn(e))
-				end, px = 4 }),
+				end, gap = 10 }),
 			}
 		end),
+		restartNote(),
 		ui.show(function()
 			return #sources:get() > 0
 		end, function()
 			return ui.column {
-				gap = 6,
+				gap = 4,
 				sectionHead("Import from"),
 				ui.each(sources, function(b: any): any
 					return B.button { b.name, size = "sm", on_click = function()
@@ -456,14 +473,17 @@ local function manage(): any
 					end }
 				end, { key = function(b: any)
 					return b.id
-				end, direction = "row", gap = 6, flex_wrap = true, px = 4 }),
+				end, direction = "row", gap = 6, flex_wrap = true }),
 			}
 		end),
-		restartNote(),
+		ui.div { h = 1, bg = C.line },
+		B.button { "Chrome Web Store", icon = "plus", on_click = function()
+			close()
+			H.act("new_tab", STORE)
+		end },
 		ui.text {
 			"Extensions are per profile: these are this tab's profile's. New ones load when Kite starts. Kite shows an extension's popup over the page.",
-			px = 4,
-			color = C.text_faint,
+			color = C.text_muted,
 			text_size = T.type.small.size,
 			wrap = true,
 		},
@@ -485,8 +505,8 @@ function X.button(anchor: any?): any
 		items = "stretch",
 		open = X.open,
 		label = "Page and extensions",
-		w = 336,
-		p = 12,
+		w = 340,
+		p = 16,
 		gap = 0,
 		placement = { side = "bottom", align = "start", offset = 8 },
 		anchor = anchor or B.icon { icon = "sliders", tooltip = "Page and extensions", size = 15, on_click = X.toggle },

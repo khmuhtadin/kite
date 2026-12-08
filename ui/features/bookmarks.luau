@@ -13,6 +13,7 @@ local contract = require("../host/contract")
 type Bookmark = contract.Bookmark
 
 local C, S, M = T.color, T.size, T.motion
+local PAD = Tabtools.PAD
 local Bookmarks = {}
 
 Bookmarks.TOP = "Bookmarks Bar"
@@ -73,6 +74,11 @@ local function folderList(): { string }
 	return list
 end
 
+-- The bookmark being dragged (its id), and where it would land: just before bookmark `key`'s row, or after it. The
+-- rows make room for it as it moves, as the tab list does.
+local dragging = ui.state("bookmark_dragging", nil :: number?)
+local preview = ui.state("bookmark_preview", nil :: { id: number, key: number, after: boolean }?)
+
 -- The section's rows (tracked): "b<id>" a bookmark, "f<folder>" a folder's header.
 local rows = ui.computed(function(): { string }
 	local list = {}
@@ -93,8 +99,43 @@ local rows = ui.computed(function(): { string }
 			end
 		end
 	end
+	local at = preview:get()
+	if at then
+		local from = table.find(list, "b" .. at.id)
+		local to = table.find(list, "b" .. at.key)
+		if from and to then
+			table.remove(list, from)
+			to = table.find(list, "b" .. at.key) :: number
+			table.insert(list, if at.after then to + 1 else to, "b" .. at.id)
+		end
+	end
 	return list
 end)
+
+-- Bookmark `src` dragged over bookmark row `key` (`y` the pointer's height in it, 0 to 1): past the row's middle it
+-- takes that row's place (Tabtools.dragOverRow's rule, so the row under the pointer is then the dragged one's).
+local function dragOverRow(src: number, key: number, y: number)
+	if src == key then
+		return
+	end
+	local list = rows:peek()
+	local from, to = table.find(list, "b" .. src), table.find(list, "b" .. key)
+	local after = from ~= nil and to ~= nil and from < to
+	if from ~= nil and to ~= nil and (if after then y < 0.5 else y > 0.5) then
+		return
+	end
+	local cur = preview:peek()
+	if not cur or cur.key ~= key or cur.after ~= after then
+		preview:set({ id = src, key = key, after = after })
+	end
+end
+
+-- The drag is over something else of the section (a folder, the header): the rows go back.
+local function leaveRows()
+	if preview:peek() ~= nil then
+		preview:set(nil)
+	end
+end
 
 -- A bookmark's place in its folder (0-based), not counting `moving` (the one dragged there).
 local function indexIn(b: Bookmark, moving: number?): number
@@ -119,6 +160,16 @@ function Bookmarks.go(url: string)
 		end
 	end
 	H.act("new_tab", url)
+end
+
+-- Let go over the rows: the bookmark goes where they showed it.
+local function dropInRows()
+	local at = preview:peek()
+	preview:set(nil)
+	local target = if at then find(at.key) else nil
+	if at and target then
+		H.act("move_bookmark", { id = at.id, folder = target.folder, index = indexIn(target, at.id) + (if at.after then 1 else 0) })
+	end
 end
 
 -- What a drop on a bookmark row or folder does: a bookmark moves there, a tab is bookmarked there.
@@ -182,30 +233,67 @@ local function bookmarkRow(id: number): any
 	if not first then
 		return ui.div {}
 	end
-	return B.pressable {
+	-- Dragged: its place stays open in the list (the chip follows the pointer).
+	local lifted = ui.computed(function()
+		return dragging:get() == id
+	end)
+	-- The tab opened from this bookmark in the current space (0: none): this row stands for it, lit while it is the
+	-- active tab, and closes it.
+	local tabId = ui.computed(function(): number
+		for _, t in H.tabs:get() do
+			local p = t :: any
+			if p.bookmark == id and p.visible ~= false then
+				return t.id
+			end
+		end
+		return 0
+	end)
+	local active = ui.computed(function()
+		local t = H.tab(tabId:get())
+		return t ~= nil and t.active
+	end)
+	local hovered = ui.use_state(false)
+	-- In a plain box: a row with a tooltip on it doesn't slide as the list reorders. Its slot shows while it is
+	-- dragged.
+	return ui.div { relative = true, px = PAD, ui.show(lifted, function()
+		return Tabtools.slot { left = PAD, right = PAD, top = 0, bottom = 0 }
+	end), B.pressable {
 		press_scale = 1,
-		h = S.tab_row - 2, -- a little under a tab row
+		opacity = ui.tween(lifted, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
+		h = S.tab_row,
 		w = function()
-			return sidebarWidth() - 20
+			return sidebarWidth() - 2 * PAD
 		end,
-		mx = 10,
+		-- In a folder: in line with the folder's icon.
 		pl = function()
 			local cur = b()
-			return if cur and not isTop(cur.folder) then 34 else 10
+			return if cur and not isTop(cur.folder) then 28 else 10
 		end,
 		pr = 10,
 		gap = 10,
 		relative = true,
 		rounded = T.radius.md,
-		color = C.text_secondary,
-		hover = { bg = C.raised, color = C.text },
+		color = function()
+			return if tabId:get() ~= 0 then C.text else C.text_muted
+		end,
+		bg = function()
+			return if active:get() then C.selected else C.clear
+		end,
+		shadow = function()
+			return if active:get() then T.shadow.row else false
+		end,
+		hover = { bg = C.field, color = C.text },
 		label = first.title,
 		tooltip = first.url,
 		tooltip_delay = 900,
+		on_hover = function(inside: boolean)
+			hovered:set(inside)
+		end,
+		-- The page opens in this row, not as a tab of the list below.
 		on_click = function()
 			local cur = b()
 			if cur then
-				Bookmarks.go(cur.url)
+				H.act("open_bookmark", { id = id, url = cur.url })
 			end
 		end,
 		on_aux_click = function()
@@ -215,39 +303,46 @@ local function bookmarkRow(id: number): any
 			end
 		end,
 		on_drag = function()
+			dragging:set(id)
 			return { bookmark = id }
 		end,
+		on_drag_end = function()
+			dragging:set(nil)
+			leaveRows()
+		end,
 		drag_preview = function()
-			return ui.row {
-				h = 30,
+			return ui.row(Tabtools.lifted {
+				h = S.tab_row,
 				px = 10,
-				gap = 8,
-				items = "center",
-				rounded = T.radius.md,
-				bg = C.elevated,
-				border = 1,
-				border_color = C.accent_line,
-				shadow = T.shadow.raised,
+				gap = 10,
 				max_w = 220,
-				Icons.icon("bookmark", 13),
-				ui.text { first.title, truncate = true, text_size = T.type.label.size },
-			}
+				Icons.icon("bookmark", 14),
+				ui.text { first.title, truncate = true, text_size = T.type.tab.size, weight = T.type.label.weight },
+			})
 		end,
-		drop_when = function(p: any)
-			return droppable(p) and p.bookmark ~= id
-		end,
-		on_drag_over = function()
+		-- A bookmark (itself too: the row under the pointer is the dragged one's once the others made room) moves
+		-- the rows; a tab shows a line above the row it would be bookmarked before.
+		drop_when = droppable,
+		on_drag_over = function(p: any, e: any)
 			Tabtools.leaveList()
-			dropping:set(true)
+			if p.bookmark then
+				dragOverRow(p.bookmark, id, e.local_y / e.h)
+			else
+				dropping:set(true)
+			end
 		end,
 		on_drag_leave = function()
 			dropping:set(false)
 		end,
 		on_drop = function(p: any)
 			dropping:set(false)
+			if p.bookmark then
+				dropInRows()
+				return
+			end
 			local cur = b()
 			if cur then
-				dropInto(p, cur.folder, indexIn(cur, p.bookmark))
+				dropInto(p, cur.folder, indexIn(cur, nil))
 			end
 		end,
 		context_menu = function()
@@ -263,7 +358,7 @@ local function bookmarkRow(id: number): any
 					ui.clipboard.write(cur.url)
 					Toast.show("Link copied", { kind = "success" })
 				end },
-				ui.submenu { label = "Move to Folder", open = ui.state("bookmark_move_menu", false), table.unpack(moveMenu(cur)) },
+				Menu.submenu { label = "Move to Folder", open = ui.state("bookmark_move_menu", false), table.unpack(moveMenu(cur)) },
 				ui.menu_item { "Remove Bookmark", on_click = function()
 					H.act("remove_bookmark", cur.id)
 				end },
@@ -285,7 +380,7 @@ local function bookmarkRow(id: number): any
 				return ui.image { src = function()
 					local cur = b()
 					return if cur then cur.icon or "" else ""
-				end, w = S.icon, h = S.icon, rounded = 3 }
+				end, w = S.icon, h = S.icon, rounded = T.radius.xs }
 			end, function()
 				local cur = b()
 				return Tabtools.monogram(if cur then cur.url else "", S.icon)
@@ -300,8 +395,18 @@ local function bookmarkRow(id: number): any
 			min_w = 0,
 			truncate = true,
 			text_size = T.type.tab.size,
+			weight = function()
+				return if active:get() then T.type.label.weight else T.type.tab.weight
+			end,
 		},
-	}
+		ui.show(function()
+			return tabId:get() ~= 0 and (hovered:get() or active:get())
+		end, function()
+			return B.icon { icon = "close", size = 12, tooltip = "Close Tab", on_click = function()
+				H.act("close_tab", tabId:peek())
+			end }
+		end),
+	} }
 end
 
 local function folderRow(folder: string): any
@@ -322,21 +427,21 @@ local function folderRow(folder: string): any
 	end
 	return B.pressable {
 		press_scale = 1,
-		h = S.tab_row - 2, -- a little under a tab row
-		mx = 10,
-		pl = 9,
-		pr = 10,
-		gap = 8,
+		h = S.tab_row,
+		mx = PAD,
+		px = 8.5,
+		gap = 10,
 		rounded = T.radius.md,
-		color = C.text_secondary,
+		color = C.text_muted,
+		-- A bookmark or a tab dragged over it: lit in the accent (it goes inside).
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
-		border = 1,
+		border = 1.5,
 		border_color = function()
 			return if over:get() then C.accent else C.clear
 		end,
-		hover = { bg = C.raised, color = C.text },
+		hover = { bg = C.field, color = C.text },
 		label = Bookmarks.label(folder),
 		expanded = open,
 		on_click = toggle,
@@ -347,6 +452,7 @@ local function folderRow(folder: string): any
 		drop_when = droppable,
 		on_drag_over = function()
 			Tabtools.leaveList()
+			leaveRows()
 			over:set(true)
 		end,
 		on_drag_leave = function()
@@ -376,13 +482,15 @@ local function folderRow(folder: string): any
 			}
 		end,
 		ui.div {
-			w = 12,
+			w = 8,
+			shrink = 0,
 			items = "center",
-			color = C.text_faint,
+			justify = "center",
+			color = C.text_muted,
 			rotate = ui.tween(open, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
 			Icons.icon("chevron_right", 12),
 		},
-		ui.div { color = C.text_muted, Icons.icon("folder", 15) },
+		ui.div { shrink = 0, color = C.text_muted, Icons.icon("folder", 16) },
 		ui.show(function()
 			return renaming:get() == folder
 		end, function()
@@ -390,15 +498,15 @@ local function folderRow(folder: string): any
 				label = "Folder name",
 				value = name,
 				grow = 1,
-				h = 22,
+				h = 24,
 				px = 4,
 				rounded = T.radius.xs,
 				bg = C.inset,
-				border = 1,
+				border = 1.5,
 				border_color = C.accent,
 				color = C.text,
 				caret_color = C.accent,
-				text_size = T.type.label.size,
+				text_size = T.type.tab.size,
 				autofocus = true,
 				on_blur = commit,
 				on_key = function(e)
@@ -425,33 +533,32 @@ local function folderRow(folder: string): any
 				end
 				return tostring(n)
 			end,
-			color = C.text_faint,
+			color = C.text_muted,
 			text_size = T.type.small.size,
 			tabular = true,
 		},
 	}
 end
 
--- The section's header: its name folds it; a tab dropped on it is bookmarked at the top level.
+-- The section's header, an eyebrow with the count: its name folds it; a tab dropped on it is bookmarked at the top
+-- level.
 local function header(): any
 	local over = ui.use_state(false)
 	return B.pressable {
 		press_scale = 1,
-		h = 26,
-		mx = 10,
-		pl = 9,
-		pr = 8,
-		gap = 4,
-		rounded = T.radius.sm,
+		h = 24,
+		mx = PAD,
+		px = 8.5,
+		rounded = T.radius.xs,
 		color = C.text_muted,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
 		end,
-		border = 1,
+		border = 1.5,
 		border_color = function()
 			return if over:get() then C.accent else C.clear
 		end,
-		hover = { color = C.text_secondary },
+		hover = { bg = C.field },
 		label = "Bookmarks",
 		expanded = Bookmarks.shown,
 		on_click = function()
@@ -460,6 +567,7 @@ local function header(): any
 		drop_when = droppable,
 		on_drag_over = function()
 			Tabtools.leaveList()
+			leaveRows()
 			over:set(true)
 		end,
 		on_drag_leave = function()
@@ -470,17 +578,12 @@ local function header(): any
 			dropInto(p, Bookmarks.TOP, nil)
 			Bookmarks.shown:set(true)
 		end,
-		ui.text { "Bookmarks", text_size = T.type.small.size, weight = 500 },
-		ui.div {
-			rotate = ui.tween(Bookmarks.shown, { from = -90, to = 0, duration = M.base, ease = M.ease.out }),
-			Icons.icon("chevron_down", 10),
-		},
+		Tabtools.caps("BOOKMARKS"),
 		ui.div { grow = 1 },
 		ui.text {
 			function()
 				return tostring(#H.bookmarks:get())
 			end,
-			color = C.text_faint,
 			text_size = T.type.small.size,
 			tabular = true,
 		},
@@ -498,7 +601,7 @@ local function divider(limits: () -> (number, number), shown: () -> number): any
 	end)
 	return ui.div {
 		h = 7,
-		mx = 10,
+		mx = PAD,
 		mt = -2,
 		mb = -3,
 		justify = "center",
@@ -545,7 +648,7 @@ end
 -- two rows and at most 60% of the sidebar (`height`, the sidebar's).
 function Bookmarks.section(width: () -> number, height: () -> number): any
 	sidebarWidth = width
-	local pitch = S.tab_row - 1
+	local pitch = S.tab_row
 	local function limits(): (number, number)
 		local lo = 2 * pitch
 		return lo, math.max(lo, math.floor(height() * 0.6))
@@ -567,7 +670,6 @@ function Bookmarks.section(width: () -> number, height: () -> number): any
 		return #H.bookmarks:get() > 0
 	end, function()
 		return ui.column {
-			gap = 2,
 			header(),
 			ui.show(Bookmarks.shown, function()
 				return ui.column {
@@ -582,8 +684,7 @@ function Bookmarks.section(width: () -> number, height: () -> number): any
 							key = function(k: string)
 								return k
 							end,
-							gap = 1,
-							animate = if M.reduced then nil else { spring = T.spring() },
+							animate = if M.reduced then nil else { spring = T.reorderSpring() },
 							enter = { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter },
 							exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 						}),

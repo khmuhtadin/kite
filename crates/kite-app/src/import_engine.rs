@@ -407,10 +407,9 @@ fn target(item: &Item, b: &'static Browser, found: &Found) -> anyhow::Result<Str
     }
     let name = item.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| found.profile.name.clone());
     let color = found.profile.color.clone().unwrap_or_else(|| "blue".into());
-    let png = found.profile.avatar.as_ref().and_then(|p| std::fs::read(p).ok()).unwrap_or_else(|| icon_cache(b));
     let (tx, rx) = mpsc::channel();
     main_thread::run(move || {
-        crate::profiles::create_imported(&name, &color, &source, Some(png), move |id| {
+        crate::profiles::create_imported(&name, &color, &source, move |id| {
             let _ = tx.send(id);
         })
     });

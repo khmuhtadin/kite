@@ -1,5 +1,5 @@
 --!strict
--- The composer's project pill ("No project ▾") and its menu, as in Ask: No project, the projects with their chat
+-- The composer's project pill ("No project") and its menu: No project, the projects with their chat
 -- counts, New project; then this chat's switches (Temporary chat, Memory, Personalization) and where it runs
 -- (Device: this computer; Guard: Settings › Permissions).
 --   ProjectMenu.pill()          the pill with its popover
@@ -46,41 +46,40 @@ local function pick(id: number?)
 	close()
 end
 
--- A row: an icon, a label, something at the right; `on` gets the bar at the left (as the loadouts' rows).
+-- A row: an icon, a label, something at the right; `on` is the selected fill and a bolder label.
 local function row(props: { icon: string, label: string, right: any?, on: boolean?, on_click: (() -> ())? }): any
 	return B.pressable {
 		press_scale = 1,
 		w_full = true,
-		h = 32,
+		h = 38,
 		px = 10,
 		gap = 10,
 		min_w = 0,
-		relative = true,
 		rounded = T.radius.md,
 		role = if props.on_click then "button" else nil,
 		label = props.label,
+		bg = if props.on then C.selected else nil,
 		hover = { bg = C.raised },
 		focus = { bg = C.raised },
 		focusable = props.on_click ~= nil,
 		on_click = props.on_click,
-		if props.on then ui.div { absolute = true, left = 0, top = 8, w = 2.5, h = 16, rounded = 2, bg = C.text } else nil,
-		ui.div { shrink = 0, color = C.text_muted, Icons.icon(props.icon, 15) },
-		ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, color = C.text },
+		ui.div { shrink = 0, color = if props.on then C.text else C.text_muted, Icons.icon(props.icon, 14) },
+		ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.body.size, weight = if props.on then T.type.label.weight else nil, color = C.text },
 		ui.div { grow = 1 },
 		props.right,
 	}
 end
 
 local function count(n: number): any
-	return ui.text { tostring(n), tabular = true, text_size = T.type.small.size, color = C.text_faint }
+	return ui.text { tostring(n), tabular = true, text_size = 13, color = C.text_muted }
 end
 
 local function link(text: string): any
 	return ui.row {
-		gap = 4,
+		gap = 6,
 		items = "center",
-		color = C.text_faint,
-		ui.text { text, text_size = T.type.small.size, color = C.text_muted },
+		color = C.text_muted,
+		ui.text { text, text_size = 13, color = C.text_muted },
 		Icons.icon("chevron_right", 12),
 	}
 end
@@ -90,7 +89,7 @@ local function switch(label: string, on: () -> boolean, set: (boolean) -> ()): a
 end
 
 local function sep(): any
-	return ui.div { h = 1, mx = 6, my = 5, bg = C.line_subtle }
+	return ui.div { h = 1, my = 4, bg = C.line }
 end
 
 local function menu(): any
@@ -136,44 +135,42 @@ local function menu(): any
 		close()
 		ProjectMenu.openSettings("permissions")
 	end })
-	return ui.column { w = 254, gap = 0, table.unpack(rows) }
+	return ui.column { w = 238, gap = 0, table.unpack(rows) }
 end
 
 function ProjectMenu.pill(): any
 	return Popover {
 		open = ProjectMenu.open,
 		label = "Project",
-		w = 264,
-		p = 5,
+		w = 252,
+		p = 6,
 		placement = { side = "top", align = "start", offset = 8 },
 		anchor = B.pressable {
 			press_scale = 1,
 			h = 28,
-			pl = 7,
-			pr = 6,
-			gap = 5,
+			px = 6,
+			gap = 8,
 			min_w = 0,
 			shrink = 1,
 			rounded = T.radius.md,
 			color = C.text_muted,
-			hover = { bg = C.raised, color = C.text_secondary },
+			hover = { bg = C.raised, color = C.text },
 			role = "button",
 			label = "Project",
 			on_click = function()
 				ProjectMenu.open:set(not ProjectMenu.open:peek())
 			end,
-			Icons.icon(if current() then "folder" else "circle", 13),
+			Icons.icon(if current() then "folder" else "circle", 12),
 			ui.text {
 				function()
 					local p = current()
 					return if p then p.name else "No project"
 				end,
-				text_size = T.type.small.size,
+				text_size = 13,
 				truncate = true,
 				min_w = 0,
 				max_w = 110,
 			},
-			Icons.icon("chevron_down", 11),
 		},
 		ui.switch(function()
 			return tostring(ProjectMenu.open:get())

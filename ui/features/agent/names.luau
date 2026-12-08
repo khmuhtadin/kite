@@ -1,7 +1,7 @@
 --!strict
 -- How an agent reads in the interface: a display name ("Claude Code", "Kimi"), a short version ("2.1.337") out of
 -- what `--version` printed, and a chip with the agent's logo (kit/logos; a letter in its own tint when Kite has no
--- logo for it), with its sign-in dot. `Names.model` makes a model id readable ("opus" → "Opus").
+-- logo for it), with its sign-in square. `Names.model` makes a model id readable ("opus" → "Opus").
 --   Names.name(agent)  Names.version(agent)  Names.chip(agent, size?, ground?)   ground: the colour around it
 local T = require("../../kit/tokens")
 local Logos = require("../../kit/logos")
@@ -29,6 +29,7 @@ local HUES: { [string]: number } = {
 	["acp:kimi"] = 230,
 	["acp:gemini"] = 255,
 }
+local ACCENT_HUE = 7 -- #CC0059's hue
 
 function Names.name(a: AgentInfo?): string
 	if not a then
@@ -53,7 +54,7 @@ end
 
 function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 	local s = size or 26
-	local hue = if a then HUES[a.id] or 52 else 52
+	local hue = if a then HUES[a.id] or ACCENT_HUE else ACCENT_HUE
 	local signedIn = a ~= nil and a.signed_in ~= false
 	local name = Names.name(a)
 	local logo = if a then Logos.path(a.id) else nil
@@ -78,12 +79,12 @@ function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 			rounded = math.floor(s * 0.3),
 			items = "center",
 			justify = "center",
-			bg = T.oklch(0.30, 0.06, hue),
+			bg = (T.monogram(hue)),
 			border = 1,
-			border_color = T.oklch(0.40, 0.08, hue),
+			border_color = C.line_subtle,
 			ui.text {
 				string.upper(string.sub(name, 1, 1)),
-				color = T.oklch(0.90, 0.09, hue),
+				color = select(2, T.monogram(hue)),
 				font = T.font.display,
 				text_size = math.floor(s * 0.58),
 				weight = 600,
@@ -96,7 +97,6 @@ function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 			bottom = -2,
 			w = 9,
 			h = 9,
-			rounded = T.radius.pill,
 			border = 2,
 			border_color = ground or C.elevated,
 			bg = if signedIn then C.done else C.text_faint,

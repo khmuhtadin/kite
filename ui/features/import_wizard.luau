@@ -3,7 +3,8 @@
 -- (each becomes its own Kite profile or merges into one, with what to bring), review, then the import's progress and
 -- what came over. Settings › Import shows it; so do the first-run welcome and the palette.
 --   W.page()        Settings › Import
---   W.welcome()     the first-run step: a welcome line over the wizard (W.onboarding() is its dialog)
+--   W.welcome()     the first-run step: a welcome over the browsers found, then the wizard (W.onboardingDialog() is
+--                   its dialog; W.welcomeScreen() puts it over the Light grid)
 --   W.reset()       back to the first step, scanning again
 --   W.close         set by whoever shows the wizard: closes it ("Open profile")
 local T = require("../kit/tokens")
@@ -13,6 +14,7 @@ local Menu = require("../kit/menu")
 local Field = require("../kit/field")
 local Toggle = require("../kit/toggle")
 local Dialog = require("../kit/dialog")
+local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
 local K = require("./settings_kit")
 local Profiles = require("./profiles")
@@ -167,9 +169,22 @@ function W.reset()
 end
 
 -- ── Pieces ──────────────────────────────────────────────────────────────────────────────────────────────────────
+local function sourceCard(rows: { any }): any
+	local children: { [any]: any } = {
+		w_full = true, rounded = T.radius.card, bg = C.elevated,
+		border = 1, border_color = C.line, shadow = T.shadow.raised, overflow = "hidden",
+	}
+	for i, row in rows do
+		if i > 1 then table.insert(children, ui.div { h = 1, bg = C.line }) end
+		table.insert(children, row)
+	end
+	return ui.column(children)
+end
+
 local STEPS = { { "browsers", "Browsers" }, { "profiles", "Profiles" }, { "review", "Review" }, { "import", "Import" } }
 
-local function stepper(): any
+-- `compact` (Settings › Import): the steps closer, without the lines between them.
+local function stepper(compact: boolean?): any
 	local items = {}
 	for i, st in STEPS do
 		local function index(): number
@@ -183,50 +198,44 @@ local function stepper(): any
 		local current = ui.computed(function()
 			return index() == i
 		end)
-		if i > 1 then
-			table.insert(items, ui.div { w = 18, h = 1, bg = C.line })
+		if i > 1 and not compact then
+			table.insert(items, ui.div { w = 32, h = 1, bg = C.track })
 		end
 		table.insert(items, ui.row {
-			gap = 7,
+			gap = 8,
 			items = "center",
 			ui.div {
-				w = 18,
-				h = 18,
-				rounded = T.radius.pill,
+				w = 24,
+				h = 24,
+				rounded = T.radius.xs,
 				items = "center",
 				justify = "center",
 				border = 1,
 				border_color = function()
-					return if index() >= i then C.accent_line else C.line
+					return if index() >= i then C.accent else C.line_strong
 				end,
-				bg = ui.tween(current, { from = C.clear, to = C.accent_wash, duration = M.base }),
+				bg = function() return if current:get() then C.accent else C.clear end,
 				color = function()
-					return if index() >= i then C.accent_text else C.text_faint
+					return if index() == i then C.on_accent elseif index() > i then C.accent_text else C.text_muted
 				end,
-				ui.show(function()
-					return index() > i
-				end, function()
-					return Icons.icon("check", 11)
-				end, function()
-					return ui.text { tostring(i), text_size = 10.5, weight = 600 }
-				end),
+				ui.text { tostring(i), text_size = 13, weight = 600 },
 			},
 			ui.text {
 				st[2],
-				text_size = T.type.small.size,
-				weight = 500,
-				color = ui.tween(current, { from = C.text_muted, to = C.text, duration = M.base }),
+				text_size = T.type.body.size,
+				weight = 600,
+				color = function() return if current:get() then C.text else C.text_muted end,
 			},
 		})
 	end
-	return ui.row { gap = 10, items = "center", table.unpack(items) }
+	return ui.row { gap = if compact then 12 else 14, items = "center", table.unpack(items) }
 end
 
-local function heading(title: any, note: any): any
+local function heading(title: any, note: any, compact: boolean?): any
 	return ui.column {
-		gap = 6,
-		ui.text { title, font = T.font.display, text_size = T.type.heading.size + 3, weight = T.type.heading.weight },
-		ui.text { note, color = C.text_muted, wrap = true, line_height = 21, max_w = 520 },
+		gap = if compact then 12 else 20,
+		ui.text { title, font = T.font.display, text_size = if compact then T.type.heading.size else 56, weight = 700, letter_spacing = if compact then -0.48 else -1.12, wrap = true, line_height = if compact then 32 else 64 },
+		ui.text { note, color = C.text_muted, text_size = if compact then 14 else 16, wrap = true, line_height = if compact then 20 else 24, max_w = 640 },
 	}
 end
 
@@ -247,12 +256,10 @@ local function next(label: string, ready: () -> boolean, go: () -> ()): any
 	return B.button {
 		label,
 		tone = "primary",
-		opacity = ui.tween(ui.computed(ready), { from = 0.4, to = 1, duration = M.fast }),
-		on_click = function()
-			if ready() then
-				go()
-			end
+		disabled = function()
+			return not ready()
 		end,
+		on_click = go,
 	}
 end
 
@@ -265,8 +272,8 @@ local function checkbox(on: () -> boolean, toggle: () -> (), label: string): any
 		justify = "center",
 		rounded = T.radius.xs + 1,
 		border = 1,
-		border_color = ui.tween(value, { from = C.line_strong, to = C.accent, duration = M.fast }),
-		bg = ui.tween(value, { from = C.clear, to = C.accent, duration = M.fast }),
+		border_color = function() return if value:get() then C.accent else C.line_strong end,
+		bg = function() return if value:get() then C.accent else C.clear end,
 		color = C.on_accent,
 		role = "checkbox",
 		label = label,
@@ -302,8 +309,8 @@ local function fullDiskNote(): any
 		py = 12,
 		gap = 12,
 		items = "start",
-		rounded = T.radius.md,
-		bg = C.warning_wash,
+		rounded = T.radius.card,
+		bg = C.warning_surface,
 		border = 1,
 		border_color = C.warning_line,
 		ui.div { mt = 2, color = C.warning, Icons.icon("lock", 16) },
@@ -334,22 +341,23 @@ local function fullDiskNote(): any
 end
 
 -- ── 1. Browsers ─────────────────────────────────────────────────────────────────────────────────────────────────
-local function browserCard(s: any): any
+local function browserCard(s: any, compact: boolean?, welcome: boolean?): any
 	local chosen = ui.computed(function()
 		return W.chosen:get()[s.browser] == true
 	end)
 	local fda = #s.profiles > 0 and locked(s.profiles[1])
 	return B.pressable {
 		direction = "column",
-		w = 136,
-		py = 18,
-		gap = 4,
-		relative = true,
+		w = if welcome then 204 elseif compact then 160 else 200,
+		px = if welcome then 20 else 0,
+		py = if welcome then 20 else 24,
+		gap = if welcome then 8 else 4,
+		items = if welcome then "start" else "center",
 		rounded = T.radius.card,
-		border = 1,
-		border_color = ui.tween(chosen, { from = C.line_subtle, to = C.accent_line, duration = M.fast }),
-		bg = ui.tween(chosen, { from = C.card, to = C.accent_wash, duration = M.fast }),
-		hover = { border_color = C.line },
+		border = function() return if chosen:get() then 1.5 else 1 end,
+		border_color = function() return if chosen:get() then C.accent else C.line end,
+		bg = function() return if chosen:get() then C.accent_wash else C.elevated end,
+		shadow = T.shadow.raised,
 		role = "checkbox",
 		label = s.name,
 		checked = chosen,
@@ -360,42 +368,27 @@ local function browserCard(s: any): any
 				c[s.browser] = not c[s.browser] or nil
 			end)
 		end,
-		ui.div { pb = 8, logo(s.icon, 48) },
-		ui.text { s.name, weight = 500, text_size = T.type.label.size + 0.5 },
+		ui.div { pb = if welcome then 0 else 8, logo(s.icon, if welcome then 16 elseif compact then 44 else 48) },
+		ui.text { s.name, weight = 600, text_size = if welcome then 20 else T.type.label.size + 0.5 },
 		ui.text {
 			if fda then "Needs disk access" elseif #s.profiles == 1 then "1 profile" else #s.profiles .. " profiles",
 			color = if fda then C.warning else C.text_muted,
-			text_size = T.type.small.size,
-		},
-		ui.div {
-			absolute = true,
-			top = 9,
-			right = 9,
-			w = 18,
-			h = 18,
-			rounded = T.radius.pill,
-			items = "center",
-			justify = "center",
-			bg = C.accent,
-			color = C.on_accent,
-			opacity = ui.tween(chosen, { from = 0, to = 1, duration = M.fast }),
-			scale = ui.tween(chosen, { from = 0.6, to = 1, duration = M.base, ease = M.ease.out }),
-			Icons.icon("check", 12),
+			text_size = if welcome then T.type.body.size else T.type.small.size,
 		},
 	}
 end
 
-local function browsersStep(): any
+local function browsersStep(compact: boolean?): any
 	return ui.column {
-		gap = 22,
-		heading("Bring your browser over", "Kite found these browsers on this Mac. Pick the ones to import; they're only read, never changed."),
+		gap = 20,
+		heading("Bring your browser over", "Kite found these browsers on this Mac. Pick the ones to import; they're only read, never changed.", compact),
 		ui.show(function()
 			return #H.import_sources:get() > 0
 		end, function()
 			return ui.row {
-				gap = 12,
+				gap = 16,
 				flex_wrap = "wrap",
-				ui.each(H.import_sources, browserCard, { key = function(s: any)
+				ui.each(H.import_sources, function(s: any) return browserCard(s, compact) end, { key = function(s: any)
 					return s.browser
 				end }),
 			}
@@ -434,13 +427,14 @@ local function targetSelect(s: any, p: any, k: Pick): any
 		label = "Import into",
 		w = 260,
 		anchor = B.pressable {
-			h = T.size.field,
+			w = 200,
+			h = T.size.input,
 			pl = 11,
 			pr = 9,
 			gap = 7,
 			shrink = 0,
 			rounded = T.radius.md,
-			bg = C.inset,
+			bg = C.field,
 			border = 1,
 			border_color = C.line_subtle,
 			hover = { border_color = C.line },
@@ -468,8 +462,8 @@ local function targetSelect(s: any, p: any, k: Pick): any
 					local kp = H.profile(t)
 					return "Merge into " .. (if kp then kp.name else t)
 				end,
+				grow = 1,
 				truncate = true,
-				max_w = 190,
 			},
 			ui.div { color = C.text_muted, Icons.icon("chevron_down", 12) },
 		},
@@ -532,10 +526,11 @@ local function profileRow(s: any, p: any): any
 			note = "Needs Full Disk Access first",
 		}
 	end
+	-- A row of its source's card (sourceCard draws the card and the lines between rows).
 	return ui.column {
 		ui.row {
-			px = 16,
-			py = 14,
+			px = 20,
+			py = 16,
 			gap = 12,
 			items = "center",
 			checkbox(function()
@@ -574,7 +569,7 @@ local function profileRow(s: any, p: any): any
 				pb = 14,
 				gap = 10,
 				ui.row {
-					gap = 10,
+					gap = 16,
 					items = "end",
 					ui.column {
 						gap = 7,
@@ -636,11 +631,11 @@ local function browserSection(s: any): any
 	return ui.column {
 		gap = 10,
 		ui.row { pl = 2, gap = 9, items = "center", logo(s.icon, 22), ui.text { s.name, weight = 600 } },
-		K.card(rows),
+		sourceCard(rows),
 	}
 end
 
-local function profilesStep(): any
+local function profilesStep(compact: boolean?): any
 	local sections = {}
 	for _, s in H.import_sources:peek() do
 		if W.chosen:peek()[s.browser] then
@@ -648,8 +643,8 @@ local function profilesStep(): any
 		end
 	end
 	return ui.column {
-		gap = 22,
-		heading("Choose profiles", "Each profile becomes its own Kite profile, with its sign-ins apart from the others. Or merge one into a profile you have."),
+		gap = 20,
+		heading("Choose profiles", "Each profile becomes its own Kite profile, with its sign-ins apart from the others. Or merge one into a profile you have.", compact),
 		ui.column { gap = 20, table.unpack(sections) },
 		footer(function()
 			W.step:set("browsers")
@@ -682,19 +677,19 @@ local function reviewRow(it: any): any
 	}
 end
 
-local function reviewStep(): any
+local function reviewStep(compact: boolean?): any
 	local rows = {}
 	for _, it in selected() do
 		table.insert(rows, reviewRow(it))
 	end
 	return ui.column {
-		gap = 22,
+		gap = 20,
 		heading("Ready to import", function()
 			local n = #selected()
 			return if n == 1 then "One profile comes over. You can keep using Kite while it does."
 				else n .. " profiles come over. You can keep using Kite while they do."
-		end),
-		K.card(rows),
+		end, compact),
+		sourceCard(rows),
 		ui.show(function()
 			for _, it in selected() do
 				local c = it.p.counts
@@ -755,8 +750,8 @@ local function progressRow(item: any): any
 		return if c and c.total > 0 then c.done / c.total else 0
 	end
 	return ui.row {
-		px = 16,
-		py = 14,
+		px = 20,
+		py = 16,
 		gap = 14,
 		items = "center",
 		logo(s and s.icon, 32),
@@ -785,36 +780,32 @@ local function progressRow(item: any): any
 					tabular = true,
 				},
 			},
-			ui.div {
-				h = 4,
-				w_full = true,
-				rounded = T.radius.pill,
-				bg = C.inset,
-				overflow = "hidden",
-				ui.div {
-					h_full = true,
-					rounded = T.radius.pill,
-					bg = function()
-						return if result(item) then C.done else C.accent
-					end,
-					w = function()
-						return string.format("%.2f%%", fraction() * 100)
-					end,
-				},
+			ui.row {
+				gap = 4,
+				(function()
+					local squares = {}
+					for i = 1, 50 do
+						table.insert(squares, ui.div {
+							w = 8, h = 8, shrink = 0,
+							bg = function() return if fraction() >= i / 50 then C.accent else C.track end,
+						})
+					end
+					return table.unpack(squares)
+				end)(),
 			},
 		},
 	}
 end
 
-local function progressStep(): any
+local function progressStep(compact: boolean?): any
 	local rows = {}
 	for _, item in sent:peek() do
 		table.insert(rows, progressRow(item))
 	end
 	return ui.column {
-		gap = 22,
-		heading("Importing…", "Keep using Kite; this runs in the background. Each profile is ready as soon as its row is done."),
-		K.card(rows),
+		gap = 20,
+		heading("Importing…", "Keep using Kite; this runs in the background. Each profile is ready as soon as its row is done.", compact),
+		sourceCard(rows),
 		footer(nil, B.button { "Cancel import", tone = "ghost", on_click = function()
 			H.act("cancel_import")
 		end }),
@@ -825,45 +816,20 @@ end
 local function doneRow(r: any): any
 	local s = source(r.browser)
 	local kp = H.profile(r.kite_profile)
-	local errors = {}
-	for _, e in r.errors do
-		table.insert(errors, ui.row {
-			gap = 8,
-			items = "start",
-			ui.div { mt = 2, color = C.warning, Icons.icon("warning", 13) },
-			ui.text { e, grow = 1, color = C.text_secondary, text_size = T.type.small.size, wrap = true, line_height = 18 },
-		})
+	local note = summary(function(kd: any): number?
+		return r.counts[kd.count]
+	end)
+	if (r.counts.cookies or 0) > 0 then
+		note ..= ". Sign-ins are ready in tabs of this profile"
 	end
-	return ui.row {
-		px = 16,
-		py = 14,
-		gap = 14,
-		items = "start",
-		logo(s and s.icon, 32),
-		ui.column {
-			grow = 1,
-			min_w = 0,
-			gap = 5,
-			ui.text { if kp then kp.name else profileName(r.browser, r.profile), weight = 500, text_size = T.type.label.size + 0.5 },
-			ui.text {
-				summary(function(kd: any): number?
-					return r.counts[kd.count]
-				end),
-				color = C.text_muted,
-				text_size = T.type.small.size,
-				wrap = true,
-				line_height = 18,
-			},
-			if (r.counts.cookies or 0) > 0 then ui.row {
-				gap = 6,
-				items = "center",
-				color = C.done,
-				Icons.icon("key", 12),
-				ui.text { "Sign-ins are ready in tabs of this profile", text_size = T.type.small.size },
-			} else nil,
-			if #errors > 0 then ui.column { pt = 4, gap = 6, table.unpack(errors) } else nil,
-		},
-		B.button { "Open profile", size = "sm", on_click = function()
+	for _, error in r.errors do
+		note ..= ". " .. error
+	end
+	return K.row {
+		lead = logo(s and s.icon, 32),
+		title = if kp then kp.name else profileName(r.browser, r.profile),
+		note = note,
+		control = B.button { "Open profile", size = "sm", on_click = function()
 			H.act("new_tab_in_profile", r.kite_profile)
 			W.onboarding:set(false)
 			W.close()
@@ -871,7 +837,7 @@ local function doneRow(r: any): any
 	}
 end
 
-local function doneStep(): any
+local function doneStep(compact: boolean?): any
 	local results = H.import_progress:peek().results
 	local stopped = #results < #sent:peek()
 	local rows = {}
@@ -879,20 +845,21 @@ local function doneStep(): any
 		table.insert(rows, doneRow(r))
 	end
 	return ui.column {
-		gap = 22,
+		gap = 20,
 		heading(
 			if stopped then "Import stopped" else "Your browsers are in Kite",
 			if stopped then "These profiles came over before it stopped. Import again for the rest."
-				else "Bookmarks, pins and spaces now look like Kite's own, and sites stay signed in."
+				else "Bookmarks, pins and spaces now look like Kite's own, and sites stay signed in.",
+			compact
 		),
-		if #rows > 0 then K.card(rows) else K.emptyNote("Nothing came over", "The import stopped before the first profile was done."),
+		if #rows > 0 then sourceCard(rows) else K.emptyNote("Nothing came over", "The import stopped before the first profile was done."),
 		ui.show(function()
 			return H.extensions_restart:get() > 0
 		end, function()
 			return ui.row {
 				gap = 8,
 				items = "center",
-				color = C.accent_text,
+				color = C.warning,
 				Icons.icon("info", 13),
 				ui.text { function()
 					local n = H.extensions_restart:get()
@@ -938,15 +905,15 @@ end
 
 local BUILD = { browsers = browsersStep, profiles = profilesStep, review = reviewStep, progress = progressStep, done = doneStep }
 
-function W.view(): any
+function W.view(compact: boolean?): any
 	return ui.column {
-		gap = 24,
+		gap = if compact then 20 else 32,
 		on_mount = function()
 			H.act("scan_import_sources")
 		end,
-		stepper(),
+		stepper(compact),
 		ui.presence(screen, function(id: string)
-			return BUILD[id]()
+			return BUILD[id](compact)
 		end, {
 			mode = "wait",
 			enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
@@ -957,23 +924,100 @@ end
 
 -- Settings › Import: a sub-page of General, the wizard under its title.
 function W.page(): any
-	return K.page("Import", nil, W.view())
+	return K.page("Import", nil, W.view(true))
 end
 
--- The first-run step: a welcome over the wizard, and a way to start fresh.
+-- The first-run step: a welcome (eyebrow, headline, the browsers found, Continue or start fresh); past the first step,
+-- the wizard itself. Its container puts the Light grid behind it.
 function W.welcome(): any
+	local function ready(): boolean
+		for _, s in H.import_sources:get() do
+			if W.chosen:get()[s.browser] then
+				return true
+			end
+		end
+		return false
+	end
 	return ui.column {
-		gap = 26,
-		ui.row {
-			gap = 10,
-			items = "center",
-			ui.div { color = C.accent, Icons.icon("kite", 20) },
-			ui.text { "Welcome to Kite", grow = 1, color = C.text_secondary, weight = 500 },
-			B.button { "Start fresh", tone = "ghost", size = "sm", on_click = function()
-				W.onboarding:set(false)
-			end },
-		},
-		W.view(),
+		w_full = true,
+		on_mount = function()
+			H.act("scan_import_sources")
+		end,
+		ui.show(function()
+			return W.step:get() == "browsers"
+		end, function()
+			return ui.column {
+				gap = 28,
+				ui.text {
+					"WELCOME TO KITE",
+					color = C.text_muted,
+					text_size = 12,
+					weight = T.type.caps.weight,
+					letter_spacing = 12 * 0.08,
+				},
+				ui.text {
+					"A light browser with an agent that can work on your files.",
+					max_w = 880,
+					wrap = true,
+					font = T.font.display,
+					text_size = T.type.hero.size,
+					weight = T.type.hero.weight,
+					line_height = 76,
+					letter_spacing = T.type.hero.size * -0.02,
+				},
+				ui.text {
+					"Bring your tabs, bookmarks and logins from your old browser. Pick one to start.",
+					max_w = 560,
+					wrap = true,
+					color = C.text_muted,
+					text_size = 18,
+					line_height = 24,
+				},
+				ui.row {
+					gap = 16,
+					flex_wrap = "wrap",
+					ui.each(H.import_sources, function(s: any) return browserCard(s, true, true) end, { key = function(s: any)
+						return s.browser
+					end }),
+				},
+				ui.show(function()
+					for _, s in H.import_sources:get() do
+						if W.chosen:get()[s.browser] and #s.profiles > 0 and locked(s.profiles[1]) then
+							return true
+						end
+					end
+					return false
+				end, function()
+					return appear { fullDiskNote() }
+				end),
+				ui.row {
+					pt = 12,
+					gap = 20,
+					items = "center",
+					next("Continue", ready, function()
+						W.step:set("profiles")
+					end),
+					B.button { "Start fresh", tone = "ghost", on_click = function()
+						W.onboarding:set(false)
+					end },
+				},
+			}
+		end, function()
+			return W.view()
+		end),
+	}
+end
+
+-- The welcome over the Light grid: the onboarding dialog's body and the gallery's.
+function W.welcomeScreen(): any
+	return ui.column {
+		grow = 1,
+		w_full = true,
+		relative = true,
+		overflow = "hidden",
+		bg = C.window,
+		LightGrid(),
+		ui.scroll { grow = 1, ui.column { pl = 80, pr = 80, pt = 56, pb = 40, W.welcome() } },
 	}
 end
 
@@ -990,9 +1034,9 @@ function W.onboardingDialog(): any
 		open = W.onboarding,
 		title = "Welcome to Kite",
 		bare = true,
-		w = 720,
-		h = 660,
-		ui.scroll { grow = 1, ui.column { px = 32, pt = 26, pb = 32, W.welcome() } },
+		w = 1040,
+		h = 720,
+		W.welcomeScreen(),
 	}
 end
 

@@ -3,7 +3,7 @@
 -- button and its list, a page's JS dialogs as Kite sheets, and the private-tab lock.
 --   Pages.commands()   zoom (the whole app; ⌥ the page alone) and the private tab (menu bar + shortcuts)
 --   Pages.chips()      the chips at the omnibox's right end: zoom (≠ 100%), Boosts, the shield with its count
---   Pages.downloads()  the downloads button (a ring while any runs) and its popover
+--   Pages.downloads()  the downloads button and its popover
 --   Pages.overlay()    over the page card: the dialog sheet, a site's permission prompt, the lock and the zoom's percent
 --   Pages.private(id)  whether a tab is private (tracked)
 local T = require("../kit/tokens")
@@ -12,9 +12,11 @@ local Icons = require("../kit/icons")
 local Popover = require("../kit/popover")
 local Toggle = require("../kit/toggle")
 local Tip = require("../kit/tooltip")
-local Sh = require("../kit/shaders")
+local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
 local Passwords = require("./passwords")
+local Toast = require("../kit/toast")
+local clean = require("./cleanurl")
 
 local C, S, M = T.color, T.size, T.motion
 local Pages = {}
@@ -41,6 +43,15 @@ function Pages.commands()
 	ui.command { id = "new_private_tab", title = "New Private Tab", menu = "File", key = "cmd+shift+n", run = function()
 		H.act("new_private_tab")
 	end }
+	-- ⇧⌘C (Rust runs it too while a page has the keyboard): the page's link without its tracking parameters.
+	ui.command { id = "copy_clean_link", title = "Copy Clean Link", menu = "Edit", key = "cmd+shift+c", reserved = true,
+		run = function()
+			local t = H.active()
+			if t and string.match(t.url, "^https?://") then
+				ui.clipboard.write(clean(t.url))
+				Toast.show("Clean link copied", { kind = "success" })
+			end
+		end }
 	-- ⌘+/⌘−/⌘0 zoom the whole app: the window here, the pages in Rust (zoom.rs).
 	ui.window.zoomable:set(false)
 	ui.effect(function()
@@ -143,10 +154,10 @@ local function shield(): any
 		items = "stretch",
 		open = shieldOpen,
 		label = "Ad blocking",
-		w = 292,
+		w = 320,
 		p = 16,
-		gap = 12,
-		placement = { side = "bottom", align = "end", offset = 8 },
+		gap = 14,
+		placement = { side = "right", align = "start", offset = 16 },
 		anchor = chip {
 			label = "Ad blocking",
 			color = function()
@@ -181,16 +192,15 @@ local function shield(): any
 					ui.div {
 						w = 40,
 						h = 40,
+						shrink = 0,
 						rounded = T.radius.md,
 						items = "center",
 						justify = "center",
-						bg = function()
-							return if blockingOff() then C.raised else C.accent_wash
-						end,
+						bg = C.selected,
 						color = function()
 							return if blockingOff() then C.text_muted else C.accent_text
 						end,
-						Icons.icon("shield", 20),
+						Icons.icon("shield", 16),
 					},
 					ui.column {
 						grow = 1,
@@ -201,32 +211,28 @@ local function shield(): any
 								return if blockingOff() then "Off for this site" else thousands(blockedHere()) .. " blocked"
 							end,
 							font = T.font.display,
-							text_size = T.type.title.size + 3,
-							weight = 500,
+							text_size = T.type.title.size,
+							weight = T.type.title.weight,
 						},
 						ui.text {
 							function()
 								return if blockingOff() then "Ads and trackers load here." else "Ads and trackers on this page"
 							end,
 							color = C.text_muted,
-							text_size = T.type.small.size,
+							text_size = T.type.note.size,
 						},
 					},
 				},
+				ui.div { h = 1, bg = C.line },
 				ui.row {
-					p = 12,
 					gap = 10,
 					items = "center",
-					rounded = T.radius.md,
-					bg = C.card,
-					border = 1,
-					border_color = C.line_subtle,
 					ui.column {
 						grow = 1,
 						min_w = 0,
 						gap = 2,
-						ui.text { "Block on this site", weight = 500 },
-						ui.text { activeSite, truncate = true, color = C.text_muted, text_size = T.type.small.size, font = T.font.mono },
+						ui.text { "Block on this site", weight = T.type.label.weight },
+						ui.text { activeSite, truncate = true, color = C.text_muted, text_size = T.type.small.size },
 					},
 					Toggle {
 						label = "Block ads on this site",
@@ -245,10 +251,10 @@ local function shield(): any
 							return thousands(H.adblock:get().rules) .. " rules"
 						end,
 						grow = 1,
-						color = C.text_faint,
+						color = C.text_muted,
 						text_size = T.type.small.size,
 					},
-					B.button { "Boost this site", tone = "ghost", size = "sm", icon = "bolt", on_click = function()
+					B.button { "Boost this site", size = "sm", icon = "bolt", on_click = function()
 						shieldOpen:set(false)
 						ui.after(M.overlay_exit + 20, function()
 							boostOpen:set(true)
@@ -274,14 +280,15 @@ end
 local function codeField(label: string, value: any, placeholder: string): any
 	return ui.column {
 		gap = 6,
-		ui.text { label, color = C.text_secondary, text_size = T.type.small.size, weight = 500 },
+		ui.text { string.upper(label), color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight,
+			letter_spacing = 0.08 * T.type.caps.size },
 		ui.textarea {
 			label = label,
 			value = value,
 			placeholder = placeholder,
-			placeholder_color = C.text_faint,
-			h = 92,
-			p = 10,
+			placeholder_color = C.text_muted,
+			h = 72,
+			p = 12,
 			rounded = T.radius.md,
 			bg = C.inset,
 			border = 1,
@@ -289,7 +296,7 @@ local function codeField(label: string, value: any, placeholder: string): any
 			color = C.text,
 			caret_color = C.accent,
 			font = T.font.mono,
-			text_size = T.type.mono.size,
+			text_size = T.type.small.size,
 			focus = { border_color = C.accent },
 		},
 	}
@@ -300,10 +307,10 @@ local function boosts(): any
 		items = "stretch",
 		open = boostOpen,
 		label = "Boost",
-		w = 340,
+		w = 360,
 		p = 16,
-		gap = 12,
-		placement = { side = "bottom", align = "end", offset = 8 },
+		gap = 14,
+		placement = { side = "right", align = "start", offset = 16 },
 		anchor = chip(Tip.add({
 			color = function()
 				local b = boostFor(activeSite())
@@ -331,18 +338,17 @@ local function boosts(): any
 				return list
 			end)
 			return ui.column {
-				gap = 12,
+				gap = 14,
 				ui.row {
 					gap = 10,
 					items = "center",
-					ui.div { color = C.accent_text, Icons.icon("bolt", 18) },
-					ui.column {
-						grow = 1,
-						min_w = 0,
-						gap = 1,
-						ui.text { "Boost", font = T.font.display, text_size = T.type.title.size + 3, weight = 500 },
-						ui.text { host, truncate = true, color = C.text_muted, text_size = T.type.small.size, font = T.font.mono },
-					},
+					ui.div { color = C.accent_text, Icons.icon("bolt", 16) },
+					ui.text { "Boost", grow = 1, font = T.font.display, text_size = 19, weight = 700 },
+					ui.show(function()
+						return boostFor(host) ~= nil
+					end, function()
+						return ui.text { "Boost on", color = C.text_muted, text_size = T.type.note.size }
+					end),
 					ui.show(function()
 						return boostFor(host) ~= nil
 					end, function()
@@ -358,6 +364,8 @@ local function boosts(): any
 						}
 					end),
 				},
+				ui.text { "Custom CSS and JavaScript that run on " .. host .. ".", wrap = true, color = C.text_muted, text_size = T.type.note.size,
+					line_height = 18 },
 				codeField("CSS", css, "body { font-size: 17px }"),
 				codeField("JavaScript", js, "document.querySelector('.banner')?.remove()"),
 				ui.row {
@@ -381,8 +389,9 @@ local function boosts(): any
 				end, function()
 					return ui.column {
 						gap = 2,
-						ui.div { h = 1, mb = 8, bg = C.line_subtle },
-						ui.text { "OTHER SITES", color = C.text_faint, text_size = T.type.caps.size, weight = T.type.caps.weight, letter_spacing = 0.8, pb = 4 },
+						ui.div { h = 1, mb = 8, bg = C.line },
+						ui.text { "OTHER SITES", color = C.text_muted, text_size = T.type.caps.size, weight = T.type.caps.weight,
+							letter_spacing = 0.08 * T.type.caps.size, pb = 4 },
 						ui.each(others, function(o: any)
 							return ui.row {
 								h = 34,
@@ -439,20 +448,19 @@ end
 -- The private chip, at the omnibox's left end in place of the search glass.
 function Pages.privateChip(): any
 	return ui.row {
-		h = 22,
-		pl = 5,
-		pr = 7,
-		gap = 4,
+		h = 23,
+		px = 8,
+		gap = 6,
 		shrink = 0,
 		items = "center",
 		rounded = T.radius.sm,
-		bg = C.private_wash,
+		bg = C.field,
 		border = 1,
-		border_color = C.private_line,
-		color = C.private,
+		border_color = C.line_strong,
+		color = C.text,
 		text_size = T.type.small.size,
 		weight = 600,
-		Icons.icon("lock", 12),
+		Icons.icon("lock", 11),
 		ui.text { "Private" },
 	}
 end
@@ -463,23 +471,10 @@ local function mb(bytes: number): string
 	if bytes >= 1e9 then
 		return string.format("%.1f GB", bytes / 1e9)
 	end
+	if bytes < 1e6 then
+		return string.format("%d KB", math.ceil(bytes / 1e3))
+	end
 	return string.format("%.1f MB", bytes / 1e6)
-end
-
--- A progress ring, `p` 0..1, in the text colour (its track at a quarter).
-local function ring(p: number, size: number): any
-	local arc = math.floor(math.clamp(p, 0, 1) * 100 + 0.5)
-	return ui.svg {
-		w = size,
-		h = size,
-		tint = "currentColor",
-		shrink = 0,
-		code = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round">'
-			.. '<circle cx="12" cy="12" r="9.5" stroke-opacity="0.22"/>'
-			.. '<circle cx="12" cy="12" r="9.5" pathLength="100" stroke-dasharray="'
-			.. arc
-			.. ' 100" transform="rotate(-90 12 12)"/></svg>',
-	}
 end
 
 local function download(id: number): any
@@ -491,19 +486,8 @@ local function download(id: number): any
 	return nil
 end
 
--- All running downloads together, 0..1, or nil when none runs.
-local function running(): number?
-	local got, total, any = 0, 0, false
-	for _, d in H.downloads:get() do
-		if d.state == "progress" then
-			any = true
-			got += d.received
-			total += if d.total > 0 then d.total else d.received * 2
-		end
-	end
-	return if any then (if total > 0 then got / total else 0) else nil
-end
-
+-- A download's row: its file tile, name and size, and what can be done with it. A running one is lit, with its
+-- progress along the foot.
 local function downloadRow(d0: any): any
 	local id = d0.id
 	local function d(): any
@@ -512,13 +496,16 @@ local function downloadRow(d0: any): any
 	local done = ui.computed(function()
 		return d().state == "done"
 	end)
+	local going = ui.computed(function()
+		return d().state == "progress"
+	end)
 	return B.pressable {
 		press_scale = 1,
-		h = 50,
-		mx = 6,
-		px = 10,
-		gap = 11,
+		p = 10,
 		rounded = T.radius.sm,
+		bg = function()
+			return if going:get() then C.selected else C.clear
+		end,
 		hover = { bg = C.raised },
 		label = d0.name,
 		on_click = function()
@@ -526,71 +513,92 @@ local function downloadRow(d0: any): any
 				H.act("open_download", id)
 			end
 		end,
-		ui.div {
-			w = 28,
-			h = 28,
-			shrink = 0,
-			items = "center",
-			justify = "center",
-			rounded = T.radius.sm,
-			bg = C.inset,
-			color = function()
-				local s = d().state
-				return if s == "progress" then C.accent_text elseif s == "done" then C.text_secondary else C.text_faint
-			end,
-			ui.presence(function()
-				local x = d()
-				if x.state == "progress" then
-					return "p" .. math.floor((if x.total > 0 then x.received / x.total else 0) * 40)
-				end
-				return x.state
-			end, function(key: string)
-				local x = d()
-				if x.state == "progress" then
-					return ring(if x.total > 0 then x.received / x.total else 0.1, 20)
-				elseif x.state == "done" then
-					return Icons.icon("file", 15)
-				end
-				return Icons.icon("warning", 14)
-			end, { w = 20, h = 20, items = "center", justify = "center" }),
-		},
 		ui.column {
 			grow = 1,
 			min_w = 0,
-			gap = 2,
-			ui.text { d0.name, truncate = true, weight = 500 },
-			ui.text {
-				function()
-					local x = d()
-					if x.state == "progress" then
-						return mb(x.received) .. (if x.total > 0 then " of " .. mb(x.total) else "")
-					elseif x.state == "done" then
-						return mb(x.total > 0 and x.total or x.received)
-					end
-					return if x.state == "canceled" then "Canceled" else "Failed"
+			gap = 8,
+			ui.row {
+				h = function()
+					return if going:get() then 32 else 28
 				end,
-				truncate = true,
-				tabular = true,
-				color = C.text_muted,
-				text_size = T.type.small.size,
+				gap = 10,
+				items = "center",
+				ui.div {
+					w = 28,
+					h = 28,
+					shrink = 0,
+					items = "center",
+					justify = "center",
+					rounded = T.radius.sm,
+					bg = C.field,
+					color = C.text_secondary,
+					ui.switch(function()
+						local s = d().state
+						return if s == "progress" or s == "done" then "file" else "warning"
+					end, {
+						file = function()
+							return Icons.icon("file", 14)
+						end,
+					}, function()
+						return Icons.icon("warning", 14)
+					end),
+				},
+				ui.column {
+					grow = 1,
+					min_w = 0,
+					gap = 2,
+					ui.text { d0.name, truncate = true, weight = T.type.label.weight },
+					ui.text {
+						function()
+							local x = d()
+							if x.state == "progress" then
+								return mb(x.received) .. (if x.total > 0 then " of " .. mb(x.total) else "")
+							elseif x.state == "done" then
+								return mb(x.total > 0 and x.total or x.received) .. " · Done"
+							end
+							return if x.state == "canceled" then "Canceled" else "Failed"
+						end,
+						truncate = true,
+						tabular = true,
+						color = C.text_muted,
+						text_size = T.type.small.size,
+					},
+				},
+				ui.switch(function()
+					return d().state
+				end, {
+					progress = function()
+						return B.icon { icon = "close", tooltip = "Cancel", size = 14, on_click = function()
+							H.act("cancel_download", id)
+						end }
+					end,
+					done = function()
+						return B.icon { icon = "reveal", tooltip = "Show in Finder", size = 14, on_click = function()
+							H.act("reveal_download", id)
+						end }
+					end,
+				}, function()
+					return ui.div {}
+				end),
 			},
+			ui.show(going, function()
+				return ui.div {
+					h = 4,
+					rounded = T.radius.pill,
+					overflow = "hidden",
+					bg = C.field,
+					ui.div {
+						h = 4,
+						rounded = T.radius.pill,
+						bg = C.accent,
+						w = function()
+							local x = d()
+							return string.format("%.1f%%", (if x.total > 0 then x.received / x.total else 0.1) * 100)
+						end,
+					},
+				}
+			end),
 		},
-		ui.switch(function()
-			return d().state
-		end, {
-			progress = function()
-				return B.icon { icon = "close", tooltip = "Cancel", size = 14, on_click = function()
-					H.act("cancel_download", id)
-				end }
-			end,
-			done = function()
-				return B.icon { icon = "reveal", tooltip = "Show in Finder", size = 14, on_click = function()
-					H.act("reveal_download", id)
-				end }
-			end,
-		}, function()
-			return ui.div {}
-		end),
 	}
 end
 
@@ -603,49 +611,28 @@ function Pages.downloads(anchor: any?): any
 		open = downloadsOpen,
 		label = "Downloads",
 		w = 320,
-		p = 0,
+		p = 16,
 		gap = 0,
-		placement = { side = "top", align = "end", offset = 6 },
+		placement = { side = "top", align = "start", offset = 6 },
 		anchor = anchor or B.pressable(Tip.add({
 			w = S.icon_button,
 			h = S.icon_button,
 			justify = "center",
 			rounded = T.radius.sm,
-			relative = true,
-			color = function()
-				return if running() then C.accent_text else C.text_secondary
-			end,
+			color = C.text_secondary,
 			hover = { bg = C.raised },
 			on_click = function()
 				downloadsOpen:set(not downloadsOpen:peek())
 			end,
-			ui.presence(function()
-				local p = running()
-				return if p then "p" .. math.floor(p * 40) else "idle"
-			end, function(key: string)
-				local p = running()
-				if p then
-					return ui.div {
-						relative = true,
-						w = 22,
-						h = 22,
-						items = "center",
-						justify = "center",
-						ring(p, 22),
-						ui.div { absolute = true, left = 5, top = 5, Icons.icon("download", 12) },
-					}
-				end
-				return Icons.icon("download", 16)
-			end, { w = 22, h = 22, items = "center", justify = "center" }),
+			Icons.icon("download", 18),
 		}, "Downloads")),
 		build = function()
 			return ui.column {
+				gap = 8,
 				ui.row {
-					px = 16,
-					pt = 14,
-					pb = 8,
+					h = 28,
 					items = "center",
-					ui.text { "Downloads", grow = 1, font = T.font.display, text_size = T.type.title.size + 2, weight = 500 },
+					ui.text { "Downloads", grow = 1, text_size = T.type.title.size + 2, weight = T.type.title.weight },
 					ui.show(function()
 						for _, d in H.downloads:get() do
 							if d.state ~= "progress" then
@@ -654,7 +641,7 @@ function Pages.downloads(anchor: any?): any
 						end
 						return false
 					end, function()
-						return B.button { "Clear", tone = "ghost", size = "sm", on_click = function()
+						return B.button { "Clear", tone = "ghost", size = "sm", color = C.text_muted, text_size = T.type.note.size, on_click = function()
 							H.act("clear_downloads")
 						end }
 					end),
@@ -681,7 +668,7 @@ function Pages.downloads(anchor: any?): any
 						return list
 					end), downloadRow, { key = function(d: any)
 						return d.id
-					end, pb = 6 }) }
+					end, gap = 8 }) }
 				end),
 			}
 		end,
@@ -864,26 +851,27 @@ local function permission(): any
 		for _, kind in q.kinds do
 			local p = PERMISSION[kind] or { kind, "info" }
 			table.insert(lines, ui.row {
-				gap = 8,
+				gap = 10,
 				items = "center",
-				color = C.text_secondary,
-				Icons.icon(p[2], 14),
-				ui.text { p[1] },
+				ui.div { color = C.text_muted, Icons.icon(p[2], 12) },
+				ui.text { p[1], color = C.text },
 			})
 		end
 		return ui.column {
 			ref = card,
 			absolute = true,
-			top = 12,
-			left = 12,
-			w = 336,
-			p = 16,
-			gap = 14,
+			top = 18,
+			left = 20,
+			w = 430,
+			max_w = "90%",
+			p = 20,
+			gap = 12,
 			bg = C.elevated,
 			rounded = T.radius.xl,
 			border = 1,
 			border_color = C.line,
-			shadow = T.shadow.overlay,
+			-- It asks the user something: the view's one glow.
+			shadow = T.shadow.glow,
 			pointer_events = true,
 			role = "dialog",
 			label = (function()
@@ -905,15 +893,14 @@ local function permission(): any
 				end
 				return false
 			end,
-			ui.column {
-				gap = 10,
-				ui.text { q.site .. " wants to", weight = 600, wrap = true, line_height = 20 },
-				ui.column { gap = 6, table.unpack(lines) },
-			},
+			ui.text { q.site .. " wants to", font = T.font.display, text_size = T.type.title.size, weight = T.type.title.weight,
+				wrap = true, line_height = 20 },
+			ui.column { gap = 12, table.unpack(lines) },
 			ui.row {
-				gap = 6,
+				gap = 8,
 				items = "center",
-				B.button { "Allow this time", tone = "ghost", size = "sm", on_click = function()
+				B.button { "Allow this time", tone = "ghost", size = "sm", px = 10, color = C.text_muted,
+					weight = T.type.body.weight, on_click = function()
 					answer(true, false)
 				end },
 				ui.div { grow = 1 },
@@ -945,55 +932,57 @@ local function lock(): any
 			bottom = 0,
 			items = "center",
 			justify = "center",
-			gap = 14,
-			bg = C.private_surface,
-			color = T.palettes.dark.text,
+			gap = 16,
+			overflow = "hidden",
+			bg = C.window,
 			pointer_events = true,
 			on_mount = function()
 				if not M.reduced then
 					anime.animate(ref, { opacity = { 0, 1 }, duration = M.medium, ease = M.ease.out })
 				end
 			end,
-			ui.div(Sh.fill({ absolute = true, left = 0, right = 0, top = 0, bottom = 0, pointer_events = false }, Sh.recipe.halo,
-				T.palettes.dark.private, 0.22)),
+			LightGrid(),
 			ui.div {
-				w = 64,
-				h = 64,
-				rounded = 32,
+				w = 56,
+				h = 56,
+				rounded = 28,
 				items = "center",
 				justify = "center",
-				bg = T.palettes.dark.private_wash,
-				border = 1,
-				border_color = T.palettes.dark.private_line,
-				color = T.palettes.dark.private,
-				Icons.icon("lock", 26),
+				bg = C.elevated,
+				border = 1.5,
+				border_color = C.line,
+				color = C.text,
+				Icons.icon("lock", 18),
 			},
-			ui.text { "Private tabs are locked", font = T.font.display, text_size = T.type.display.size, weight = 500 },
+			ui.text { "Private tabs are locked", font = T.font.display, text_size = T.type.display.size, weight = T.type.display.weight,
+				letter_spacing = -0.02 * T.type.display.size },
 			ui.text {
 				"Kite was in the background for a while. Unlock to see these pages again.",
-				color = T.palettes.dark.text_muted,
-				max_w = 340,
+				color = C.text_muted,
+				text_size = T.type.chat.size,
+				line_height = 22,
+				max_w = 420,
 				wrap = true,
 				align = "center",
 			},
-			ui.div { h = 4 },
 			B.pressable {
-				h = S.button + 4,
-				px = 18,
-				gap = 9,
+				h = 41,
+				px = 22,
+				gap = 10,
 				justify = "center",
 				rounded = T.radius.pill,
-				bg = T.palettes.dark.text,
-				color = T.palettes.dark.private_surface,
-				hover = { bg = T.palettes.dark.text_secondary },
-				weight = 600,
+				bg = C.accent,
+				color = C.on_accent,
+				hover = { bg = C.accent_hover },
+				shadow = T.shadow.button,
+				weight = T.type.label.weight,
 				role = "button",
 				label = "Unlock with Touch ID",
 				focusable = true,
 				on_click = function()
 					H.act("unlock_private")
 				end,
-				Icons.icon("fingerprint", 17),
+				Icons.icon("fingerprint", 14),
 				ui.text { "Unlock with Touch ID" },
 			},
 		}
@@ -1003,6 +992,8 @@ end
 -- The app's zoom as it changes: "110%" in the middle, fading after a moment.
 local function zoomToast(): any
 	local text = ui.state("zoom_toast", "")
+	-- Shown apart from the text, so the percent stays while the card fades out.
+	local on = ui.state("zoom_toast_on", false)
 	local last = H.zoom:peek().ui
 	local shown = 0
 	ui.effect(function()
@@ -1014,9 +1005,10 @@ local function zoomToast(): any
 		shown += 1
 		local mine = shown
 		text:set(math.round(z * 100) .. "%")
+		on:set(true)
 		ui.after(900, function()
 			if mine == shown then
-				text:set("")
+				on:set(false)
 			end
 		end)
 	end)
@@ -1029,19 +1021,22 @@ local function zoomToast(): any
 		items = "center",
 		justify = "center",
 		ui.presence(function()
-			return if text:get() ~= "" then "on" else nil
+			return if on:get() then "on" else nil
 		end, function()
 			return ui.row {
-				h = 40,
-				px = 16,
+				h = 56,
+				min_w = 120,
+				px = 24,
 				items = "center",
+				justify = "center",
 				rounded = T.radius.lg,
 				bg = C.elevated,
 				border = 1,
 				border_color = C.line,
-				shadow = T.shadow.overlay,
+				shadow = T.shadow.raised,
 				role = "status",
-				ui.text { text, text_size = 17, weight = 600, tabular = true, color = C.text },
+				ui.text { text, font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight, tabular = true,
+					color = C.text },
 			}
 		end, {
 			enter = { opacity = { 0, 1 }, scale = { 0.96, 1 }, duration = M.fast, ease = M.ease.enter },

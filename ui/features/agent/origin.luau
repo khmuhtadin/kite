@@ -15,16 +15,16 @@ function Origin.view(): any
 	end, function()
 		return ui.row {
 			shrink = 0,
-			mx = 10,
-			mb = 6,
-			h = 30,
-			px = 10,
-			gap = 8,
+			mx = 8,
+			mb = 8,
+			h = 38,
+			px = 12,
+			gap = 10,
 			items = "center",
 			rounded = T.radius.md,
-			bg = C.card,
+			bg = C.elevated,
 			border = 1,
-			border_color = C.line_subtle,
+			border_color = C.line,
 			ui.div { shrink = 0, color = C.text_muted, Icons.icon("terminal", 14) },
 			ui.text {
 				function()
@@ -33,15 +33,14 @@ function Origin.view(): any
 				end,
 				grow = 1,
 				truncate = true,
-				text_size = T.type.small.size,
-				weight = 500,
-				color = C.text_secondary,
+				text_size = T.type.body.size,
+				color = C.text,
 			},
 			ui.show(function()
 				local chat = H.chat:get()
 				return chat ~= nil and chat.full_access == true
 			end, function()
-				return ui.text { "Full Access", shrink = 0, text_size = 11, weight = 600, color = C.danger_text }
+				return ui.text { "Full Access", shrink = 0, text_size = 12, weight = T.type.label.weight, color = C.danger }
 			end),
 		}
 	end)

@@ -8,6 +8,6 @@ return function(props: { [string]: any }): any
 	props.w = props.w or 300
 	props.p = props.p or 6
 	props.rounded = props.rounded or T.radius.xl
-	props.shadow = props.shadow or T.shadow.overlay
+	props.shadow = props.shadow or T.shadow.raised
 	return ui.popover(Menu.panel(props))
 end

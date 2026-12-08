@@ -1,6 +1,6 @@
 --!strict
--- The agent's run in the transcript, as one line: its orb, what it does now and for how long ("Opened google.com ·
--- 44s"); open, its steps one per line with an icon by kind ("Asked you" for a question), each opening to its input
+-- The agent's run in the transcript, as one line: its status mark, what it does now and for how long ("Opened
+-- google.com 44s"); open, its steps one per line with an icon by kind ("Asked you" for a question), each opening to its input
 -- and output, what it said on the way, and under a subagents step the subagents it started, each with the step it is
 -- on (the same data as features/subagents). A run is the tool calls in a row and the text between them; the reply
 -- after the last call is a message of its own. The transcript starts with the chat's day.
@@ -115,21 +115,12 @@ end
 -- The ticking clock of live runs (the text updates; nothing rebuilds).
 local clock = ui.state("run_clock", ui.now())
 
-local function chevron(open: any): any
-	local ref = ui.ref()
-	ui.effect(function()
-		local o = open:get()
-		if ref:get() then
-			anime.animate(ref, { rotate = if o then 0 else -90, duration = M.base, ease = M.ease.out })
-		end
-	end)
-	return ui.div { ref = ref, shrink = 0, color = C.text_faint, Icons.icon("chevron_down", 13) }
-end
 
 local function reveal(child: any): any
 	local ref = ui.ref()
 	return ui.column {
 		ref = ref,
+		Sub.ticker(),
 		on_mount = function()
 			if not M.reduced then
 				anime.animate(ref, { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter })
@@ -147,40 +138,38 @@ local function step(m: any): any
 	return ui.column {
 		B.pressable {
 			press_scale = 1,
-			h = 28,
+			h = 26,
 			px = 6,
 			mx = -6,
-			gap = 9,
+			gap = 10,
 			rounded = T.radius.sm,
-			color = if asked then C.accent_text else C.text_muted,
-			hover = { bg = C.raised, color = if asked then C.accent_hover else C.text_secondary },
+			color = if asked then C.accent else C.text_muted,
+			hover = { bg = C.raised },
 			role = "button",
 			label = if asked then "Asked you" else Sub.step((m.tool or "") .. " " .. m.text),
 			on_click = function()
 				open:set(not open:peek())
 			end,
-			Icons.icon(ICON[k] or "bolt", 14),
+			Icons.icon(ICON[k] or "bolt", 12),
 			ui.text {
 				if asked then "Asked you" else Sub.step((m.tool or "") .. " " .. m.text),
 				shrink = 1,
 				min_w = 0,
 				truncate = true,
-				text_size = T.type.label.size,
+				text_size = T.type.body.size,
+				weight = if asked then T.type.label.weight else nil,
+				color = if asked then C.text else nil,
 			},
-			ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_right", 12) },
-			ui.div { grow = 1 },
 		},
 		ui.show(open, function()
 			return reveal(ui.column {
-				ml = 23,
+				ml = 22,
 				mt = 2,
 				mb = 6,
 				px = 12,
 				py = 10,
 				rounded = T.radius.md,
 				bg = C.inset,
-				border = 1,
-				border_color = C.line_subtle,
 				selectable = true,
 				ui.text {
 					function()
@@ -203,24 +192,16 @@ local function step(m: any): any
 	}
 end
 
--- What the agent said between two steps: a dot and the text.
+-- What the agent said between two steps: plain text.
 local function said(m: any): any
-	return ui.row {
+	return ui.markdown_view {
+		m.text,
+		py = 6,
 		gap = 9,
-		py = 4,
-		items = "start",
-		ui.div { w = 14, h = 18, shrink = 0, items = "center", justify = "center", ui.div { w = 4, h = 4, rounded = 2, bg = C.text_faint } },
-		ui.markdown_view {
-			m.text,
-			grow = 1,
-			basis = 0,
-			min_w = 0,
-			gap = 8,
-			text_size = T.type.label.size,
-			line_height = 20,
-			color = C.text_secondary,
-			breaks = false,
-		},
+		text_size = T.type.body.size,
+		line_height = 20,
+		color = C.text,
+		breaks = false,
 	}
 end
 
@@ -228,13 +209,14 @@ local function live(c: any): boolean
 	return c.status == "working" or c.status == "waiting"
 end
 
--- One subagent under the step that started it: its logo, title and a chevron (a click opens its chat), the step it is
--- on (or how it ended) under them, and on the right how it is doing and how long it ran (live while it runs).
+-- One subagent under the step that started it: its provider's logo, title and status square (a click opens its chat), the step it is
+-- on (or how it ended) under them, and on the right how long it ran (live while it runs).
 local function child(c: any, depth: number): any
 	return B.pressable {
 		press_scale = 1,
-		pl = 6 + depth * 14,
+		pl = 10 + depth * 14,
 		pr = 6,
+		mx = -6,
 		py = 4,
 		gap = 8,
 		items = "start",
@@ -245,25 +227,22 @@ local function child(c: any, depth: number): any
 		on_click = function()
 			H.act("open_chat", c.id)
 		end,
-		ui.div { mt = 2, shrink = 0, Logos.mark(c.agent, 12) },
 		ui.column {
 			grow = 1,
 			basis = 0,
 			min_w = 0,
 			gap = 2,
 			ui.row {
-				gap = 6,
+				gap = 10,
 				items = "center",
 				min_w = 0,
-				ui.text { c.title, shrink = 1, min_w = 0, truncate = true, text_size = T.type.small.size, color = C.text_secondary },
-				ui.div { shrink = 0, color = C.text_faint, Icons.icon("chevron_right", 11) },
+				Logos.mark(c.agent, 16),
+				ui.text { c.title, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight, color = C.text },
+				Sub.mark(c.status),
 			},
 			ui.row {
-				gap = 6,
 				min_w = 0,
-				items = "center",
-				color = if c.status == "error" then C.danger_text elseif c.status == "waiting" then C.waiting else C.text_muted,
-				ui.div { shrink = 0, Icons.icon("return_arrow", 11) },
+				color = if c.status == "error" then C.danger elseif c.status == "waiting" then C.text else C.text_muted,
 				ui.text {
 					function()
 						local cur = Sub.current(c)
@@ -274,26 +253,18 @@ local function child(c: any, depth: number): any
 					end,
 					truncate = true,
 					min_w = 0,
-					text_size = T.type.small.size,
+					text_size = 13,
 				},
 			},
 		},
-		ui.row {
-			h = 18,
+		ui.text {
+			function()
+				return Sub.ran(Sub.current(c))
+			end,
 			shrink = 0,
-			gap = 6,
-			items = "center",
-			Sub.mark(c.status),
-			ui.text {
-				function()
-					return Sub.ran(Sub.current(c))
-				end,
-				w = 44,
-				align = "right",
-				tabular = true,
-				text_size = T.type.small.size,
-				color = C.text_faint,
-			},
+			tabular = true,
+			text_size = 13,
+			color = C.text_muted,
 		},
 	}
 end
@@ -304,7 +275,6 @@ local function subagents(): any
 	local open = ui.use_state(true)
 	local ref = ui.ref()
 	Sub.anchor = ref
-	Sub.tick()
 	local seen = Sub.jump:peek()
 	ui.effect(function()
 		local j = Sub.jump:get()
@@ -315,6 +285,7 @@ local function subagents(): any
 	end)
 	return ui.column {
 		ref = ref,
+		Sub.ticker(),
 		ui.switch(Sub.signature, {}, function()
 			local items = Sub.flat()
 			local done, running = 0, false
@@ -334,30 +305,29 @@ local function subagents(): any
 					h = 28,
 					px = 6,
 					mx = -6,
-					gap = 9,
+					gap = 10,
 					rounded = T.radius.sm,
-					color = C.text_secondary,
-					hover = { bg = C.raised, color = C.text },
+					hover = { bg = C.raised },
 					role = "button",
 					label = "Subagents",
 					expanded = open,
 					on_click = function()
 						open:set(not open:peek())
 					end,
-					ui.div { shrink = 0, color = C.accent_text, Icons.icon("branch", 14) },
+					ui.div { w = 8, h = 8, shrink = 0, bg = if running then C.working else C.idle },
 					ui.text {
 						(if running then "Running " else "Ran ") .. #items .. (if #items == 1 then " subagent" else " subagents"),
 						shrink = 0,
 						text_size = T.type.label.size,
-						weight = 500,
+						weight = T.type.label.weight,
+						color = C.text,
 					},
-					ui.text { done .. " of " .. #items .. " done", shrink = 0, tabular = true, color = C.text_faint, text_size = T.type.small.size },
-					chevron(open),
+					ui.text { done .. " of " .. #items .. " done", shrink = 0, tabular = true, color = C.text_muted, text_size = 13 },
 					ui.div { grow = 1 },
-					ui.text { Sub.total, shrink = 0, tabular = true, color = C.text_muted, text_size = T.type.small.size },
+					ui.text { Sub.total, shrink = 0, tabular = true, color = C.text_muted, text_size = 13 },
 				},
 				ui.show(open, function()
-					return reveal(ui.column { ml = 4, pl = 9, gap = 1, border_sides = { 0, 0, 0, 1 }, border_color = C.line_subtle, table.unpack(rows) })
+					return reveal(ui.column { gap = 1, table.unpack(rows) })
 				end),
 			}
 		end),
@@ -428,13 +398,6 @@ local function run(first: number): any
 		local _, isLast = members(first)
 		return isLast and chat ~= nil and (chat.status == "working" or chat.status == "waiting")
 	end
-	if last then
-		ui.every(1000, function()
-			if active() then
-				clock:set(ui.now())
-			end
-		end)
-	end
 	local function headline(): string
 		local chat = H.chat:get() :: any
 		if active() and chat.question then
@@ -465,16 +428,22 @@ local function run(first: number): any
 			return ""
 		end
 		local stop = if active() then math.max(clock:get(), r.started_at) else r.ended_at or r.started_at
-		return "· " .. elapsed(stop - r.started_at)
+		return elapsed(stop - r.started_at)
 	end
 	return ui.column {
-		gap = 2,
+		-- The clock ticks only while the run is live: the timer goes with this node when the run ends.
+		ui.show(active, function()
+			ui.every(1000, function()
+				clock:set(ui.now())
+			end)
+			return ui.div { absolute = true }
+		end),
 		B.pressable {
 			press_scale = 1,
-			h = 30,
+			h = 28,
 			px = 6,
 			mx = -6,
-			gap = 9,
+			gap = 10,
 			rounded = T.radius.sm,
 			hover = { bg = C.raised },
 			role = "button",
@@ -488,12 +457,10 @@ local function run(first: number): any
 					local chat = H.chat:get() :: any
 					return if not active() then "idle" elseif chat.question then "question" else "working"
 				end,
-				size = 16,
+				size = 14,
 			},
-			ui.text { headline, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = 500, color = C.text },
-			ui.div { grow = 1 },
-			ui.text { took, shrink = 0, tabular = true, text_size = T.type.small.size, color = C.text_muted },
-			chevron(open),
+			ui.text { headline, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight, color = C.text },
+			ui.text { took, shrink = 0, tabular = true, text_size = 13, color = C.text_muted },
 		},
 		ui.show(open, function()
 			return reveal(ui.each(ui.computed(function(): { number }
@@ -522,7 +489,7 @@ end
 
 function Run.view(key: string): any
 	if key == "day" then
-		return ui.text { day, w_full = true, align = "center", pt = 4, color = C.text_faint, text_size = T.type.small.size }
+		return ui.text { day, w_full = true, align = "center", color = C.text_muted, text_size = 13 }
 	end
 	return run(tonumber(string.sub(key, 2)) :: number)
 end

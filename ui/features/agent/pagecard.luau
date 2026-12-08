@@ -6,7 +6,6 @@
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
-local Sh = require("../../kit/shaders")
 local H = require("../../host")
 
 local C, M = T.color, T.motion
@@ -26,7 +25,7 @@ end
 
 local function skeleton(): any
 	local function line(w: string): any
-		return ui.div(Sh.fill({ h = 11, w = w, rounded = T.radius.xs, bg = C.raised }, Sh.recipe.skeleton, C.accent, 0.35))
+		return ui.div { h = 11, w = w, rounded = T.radius.xs, bg = C.selected }
 	end
 	return ui.column { gap = 8, py = 2, line("92%"), line("80%"), line("64%") }
 end
@@ -51,10 +50,8 @@ local function card(): any
 				h = 28,
 				shrink = 0,
 				rounded = T.radius.sm,
-				bg = C.inset,
-				border = 1,
-				border_color = C.line_subtle,
-				color = C.accent_text,
+				bg = C.selected,
+				color = C.text,
 				items = "center",
 				justify = "center",
 				Icons.icon("globe", 14),
@@ -67,8 +64,8 @@ local function card(): any
 					if s.status == "working" then "SUMMARIZING" elseif s.status == "error" then "COULDN'T SUMMARIZE" else "PAGE SUMMARY",
 					text_size = T.type.caps.size,
 					weight = T.type.caps.weight,
-					letter_spacing = 0.8,
-					color = if s.status == "error" then C.danger_text else C.accent_text,
+					letter_spacing = 0.08 * T.type.caps.size,
+					color = if s.status == "error" then C.danger_text else C.text_muted,
 				},
 				ui.text { if s.title ~= "" then s.title else host(s.url), weight = 600, truncate = true, text_size = T.type.label.size },
 			},

@@ -22,6 +22,7 @@ local draft = ui.state("memory_draft", "")
 local newName = ui.state("memory_new_name", "")
 local confirmDelete = ui.state("memory_confirm_delete", false)
 local confirmForget = ui.state("memory_confirm_forget", false)
+P.confirmForget = confirmForget
 
 local function size(bytes: number): string
 	return if bytes < 1024 then bytes .. " B" else string.format("%.1f KB", bytes / 1024)
@@ -71,8 +72,8 @@ end
 local function fileRow(r: any): any
 	if r.folder then
 		return ui.row {
-			h = 34,
-			px = 16,
+			h = 48,
+			px = 20,
 			gap = 8,
 			items = "center",
 			bg = C.inset,
@@ -84,7 +85,7 @@ local function fileRow(r: any): any
 	end
 	return B.pressable {
 		press_scale = 1,
-		h = 40,
+		h = 48,
 		pl = if r.nested then 38 else 16,
 		pr = 12,
 		gap = 10,
@@ -166,7 +167,7 @@ local function editor(file: string?): any
 						end },
 					}
 				end, function()
-					return B.button { "Delete…", tone = "ghost", size = "sm", icon = "trash", on_click = function()
+					return B.button { "Delete…", tone = "danger", size = "sm", icon = "trash", on_click = function()
 						confirmDelete:set(true)
 					end }
 				end)
@@ -239,8 +240,8 @@ local function changeRow(c: any): any
 		table.insert(lines, ui.text { "and " .. c.more .. " more lines", pt = 2, color = C.text_faint, text_size = T.type.small.size })
 	end
 	return ui.column {
-		px = 16,
-		py = 14,
+		px = 20,
+		py = 16,
 		gap = 10,
 		ui.row {
 			gap = 10,
@@ -293,7 +294,7 @@ local function memoryTab(): any
 	end
 	return ui.column {
 		w_full = true,
-		gap = 32,
+		gap = 20,
 		K.card({
 			K.toggleRow {
 				title = "Remember across chats",
@@ -307,7 +308,7 @@ local function memoryTab(): any
 			K.row {
 				title = "Keep daily notes",
 				note = "What was done each day (episodic/). Everything else is kept until you delete it.",
-				control = K.segmented {
+				control = K.select {
 					label = "Keep daily notes",
 					value = function()
 						return H.memory:get().retention

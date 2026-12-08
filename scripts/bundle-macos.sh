@@ -61,6 +61,8 @@ plist() { # path executable identifier is-helper
   <key>NSMicrophoneUsageDescription</key><string>Kite uses the microphone for dictation in the agent composer, and when a website asks for it.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Kite turns your speech into text on this Mac (on-device) when you dictate to an agent.</string>
   <key>NSLocationUsageDescription</key><string>A website wants to know your location.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>A website wants to use Bluetooth, for example to sign you in with a passkey on your phone.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>A website wants to reach a device on your local network.</string>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>Web site URL</string>
     <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
@@ -127,7 +129,14 @@ codesign --verify --deep --strict "$APP"
 if [ "$DMG" = 1 ]; then
   dmg="$(dirname "$APP")/Kite-$VERSION.dmg"
   rm -f "$dmg"
-  hdiutil create -quiet -volname "Kite $VERSION" -srcfolder "$APP" -fs APFS -format ULFO -ov "$dmg"
+  # The usual installer window: Kite beside a shortcut to Applications, to drag one onto the other.
+  # dmg-DS_Store holds the window size and the two icon positions (made once with the ds_store Python library).
+  stage="$(mktemp -d)"
+  cp -R "$APP" "$stage/Kite.app"
+  ln -s /Applications "$stage/Applications"
+  cp "$ROOT/scripts/dmg-DS_Store" "$stage/.DS_Store"
+  hdiutil create -quiet -volname "Kite $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO -ov "$dmg"
+  rm -rf "$stage"
   echo "$dmg"
 fi
 echo "$APP"

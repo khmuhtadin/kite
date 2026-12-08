@@ -14,6 +14,7 @@ description: Site knowledge for GitHub (github.com, api.github.com, raw.githubus
 - Raw: `https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>`.
 - PR diff as text: `/<owner>/<repo>/pull/<n>.diff` or `.patch`. Compare: `/<owner>/<repo>/compare/<base>...<head>`.
 - Releases: `/<owner>/<repo>/releases/latest`.
+- Notifications: `https://github.com/notifications`. PR review: `/<owner>/<repo>/pull/<n>/files` ("Files changed").
 
 ## Search qualifiers
 - `repo:o/r` `org:` `user:` `language:` `is:open|closed|merged` `label:` `author:` `assignee:` `created:>2026-01-01` `stars:>100` `in:title`.
@@ -30,6 +31,9 @@ description: Site knowledge for GitHub (github.com, api.github.com, raw.githubus
 
 ## Acting
 - Use roles and aria-labels from the snapshot; GitHub markup is semantic and fairly stable.
+- Check the signed-in account (avatar menu) when it matters which user acts.
+- Before citing a file, press `y` on its page to switch the URL to a commit-pinned permalink.
+- Shortcuts: `/` search, `g n` notifications, `g i` issues, `g p` pull requests, `c` new issue, `?` help.
 - Comment box: the textarea labeled like "Markdown value" or "Add a comment"; `fill` it, then the "Comment" button.
 - Creating issues, comments, reviews, merges, closing, starring or forking act as the user: get approval first.
 

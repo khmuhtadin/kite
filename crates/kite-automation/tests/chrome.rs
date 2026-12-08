@@ -307,6 +307,55 @@ fn serve(name: &str) -> String {
 }
 
 #[test]
+fn card_fields_take_inputs_selects_and_provider_iframes() {
+    let Some(bin) = Chrome::binary() else {
+        eprintln!("SKIP: chrome-headless-shell not found (set KITE_CHROME)");
+        return;
+    };
+    let origin = serve("card.html");
+    let chrome = Chrome::launch(&bin).unwrap();
+    let (_, ws) = chrome.new_tab(&format!("{origin}/card")).unwrap();
+    let cdp = WsCdp::connect(&ws).unwrap();
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Checkout".into()), ..Default::default() }).unwrap();
+    let snap = page.snapshot().unwrap();
+    println!("{snap}");
+    let r = |role: &str, name: &str| find(&snap, role, name);
+    let v = |s: &str| vec![s.to_string()];
+    assert!(page.fill_card_field("https://evil.example", &r("textbox", "CVC"), &v("123")).is_err());
+    page.fill_card_field(&origin, &r("textbox", "CVC"), &v("123")).unwrap();
+    page.fill_card_field(&origin, &r("combobox", "Month"), &["12".into(), "December".into()]).unwrap();
+    page.fill_card_field(&origin, &r("combobox", "Year"), &["2026".into(), "26".into()]).unwrap();
+    page.fill_card_field(&origin, &r("Iframe", "Card number"), &v("4242424242424242")).unwrap();
+    assert_eq!(page.eval("document.getElementById('cvc').value").unwrap(), "123");
+    assert_eq!(page.eval("document.getElementById('mm').value").unwrap(), "12");
+    assert_eq!(page.eval("document.getElementById('yy').value").unwrap(), "2026");
+    assert_eq!(page.eval("document.getElementById('num').contentDocument.getElementById('n').value").unwrap(), "4242424242424242");
+}
+
+#[test]
+fn new_password_goes_only_into_password_fields_of_the_origin() {
+    let Some(bin) = Chrome::binary() else {
+        eprintln!("SKIP: chrome-headless-shell not found (set KITE_CHROME)");
+        return;
+    };
+    let origin = serve("login.html");
+    let chrome = Chrome::launch(&bin).unwrap();
+    let (_, ws) = chrome.new_tab(&format!("{origin}/login")).unwrap();
+    let cdp = WsCdp::connect(&ws).unwrap();
+    let page = Page::new(&cdp);
+    page.wait(&Wait { text: Some("Log in".into()), ..Default::default() }).unwrap();
+    let snap = page.snapshot().unwrap();
+    let (user, pw) = (find(&snap, "textbox", "Email"), find(&snap, "textbox", "Password"));
+    assert!(page.fill_new_password(&origin, &[&user], "N3w-pass").is_err(), "not a password field");
+    assert!(page.fill_new_password("https://evil.example", &[&pw], "N3w-pass").is_err());
+    assert_eq!(page.eval("document.getElementById('pw').value").unwrap(), "");
+    page.eval("document.getElementById('pw').value = 'old'").unwrap();
+    page.fill_new_password(&origin, &[&pw], "N3w-pass").unwrap();
+    assert_eq!(page.eval("document.getElementById('pw').value").unwrap(), "N3w-pass");
+}
+
+#[test]
 fn login_fill_watch_and_redaction() {
     let Some(bin) = Chrome::binary() else {
         eprintln!("SKIP: chrome-headless-shell not found (set KITE_CHROME)");

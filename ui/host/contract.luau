@@ -971,7 +971,9 @@ end
 --            the chat was loaded.
 --   question { id: string, questions: { Question } }? the agent's `ask_user` call waits on these (status "waiting");
 --            answer with answer_question. kite-mcp's `ask_user` tool (every agent has it) blocks until then and
---            returns "Q: … / A: …" lines; a skipped one reads "(skipped)".
+--            returns "Q: … / A: …" lines; a skipped one reads "(skipped)". With `form` (kite-mcp `ask_form`), the card
+--            is a form instead (`questions` is empty): answer_question with one answer per field and `save`; no
+--            answers is Cancel. Fields come pre-filled from the vault's saved details of its kind.
 --   temporary        boolean  "Temporary chat": in no chat list, not remembered, deleted once another chat opens
 --                             (or Kite quits)
 --   personalization  boolean  false: its agents start without the assistant's and memory's preamble (from the next
@@ -984,9 +986,13 @@ end
 --   are the `kite.activity` entries of those chats whose status is "working" or "waiting", unless the chat is
 --   `taken_over`. The panel's control pill, the page's control bar and the pages' glow show from it.
 export type Question = { question: string, options: { string }, allow_text: boolean }
+export type AgentForm = { title: string, kind: string, site: string, saved: boolean, private: boolean?,
+	fields: { { key: string, label: string, optional: boolean, value: string, secure: boolean? } } }
+-- private (kite-mcp `card_add`): the values go to Kite's vault, never to the agent; no save switch; secure fields
+-- are hidden as typed.
 -- Actions:
---   answer_question           arg: { id: string, answers: { string | false } } one per question, in order (false or
---                             "" skips it)
+--   answer_question           arg: { id: string, answers: { string | false }, save: boolean? } one per question (or form
+--                             field), in order (false or "" skips it); save: a form's "Save to Kite Vault"
 --   set_chat_temporary        arg: boolean (the open chat; none open: a new one)
 --   set_chat_personalization  arg: boolean (the open chat; none open: a new one)
 --   archive_chat              arg: { chat: number, archived: boolean? } (archived defaults to true)

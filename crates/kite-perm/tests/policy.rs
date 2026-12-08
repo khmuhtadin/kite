@@ -523,6 +523,54 @@ fn autofill_asks_per_site_for_the_session_and_shows_only_site_and_username() {
 }
 
 #[test]
+fn new_passwords_and_text_codes_ask_and_are_kept_for_the_session_only() {
+    let mut p = Policy::default();
+    let a = act("mcp__kite__new_password", json!({"url": "https://signup.a.com/x", "refs": ["e3", "e4"], "username": "ann@a.com"}));
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Ask));
+    let card = describe(&a);
+    assert_eq!(card.headline, "Make a new password and save it");
+    assert_eq!(card.rows[1], ("Site".to_string(), "https://signup.a.com".to_string()));
+    assert_eq!(card.rows[2], ("Username".to_string(), "ann@a.com".to_string()));
+    p.remember(&a, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    assert_eq!(p.decide(&a), (Category::Signin, Decision::Allow));
+    assert_eq!(p.decide(&act("new_password", json!({"url": "https://b.com/", "username": "ann"}))).1, Decision::Ask);
+    // An allowed new password does not allow filling the saved one.
+    assert_eq!(p.decide(&act("autofill", json!({"url": "https://signup.a.com/x"}))).1, Decision::Ask);
+
+    let sms = act("mcp__kite__sms_codes", json!({"minutes": 5}));
+    assert_eq!(p.decide(&sms), (Category::Signin, Decision::Ask));
+    assert_eq!(describe(&sms).headline, "Read codes from your text messages");
+    p.remember(&sms, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    assert_eq!(p.decide(&act("sms_codes", json!({}))).1, Decision::Allow);
+}
+
+#[test]
+fn a_saved_card_asks_as_a_payment_and_is_kept_per_site_and_card_for_the_session() {
+    let mut p = Policy::default();
+    let args = json!({"url": "https://www.oracle.com/pay", "card": 3, "card_name": "Work card", "card_label": "Visa •••• 4242", "card_expires": "12/26"});
+    let a = act("mcp__kite__autofill_card", args);
+    assert_eq!(p.decide(&a), (Category::Pay, Decision::Ask));
+    let card = describe(&a);
+    assert_eq!(card.headline, "Pay with Work card?");
+    assert_eq!(card.rows[1..], [
+        ("Site".to_string(), "https://www.oracle.com".to_string()),
+        ("Card".to_string(), "Visa •••• 4242".to_string()),
+        ("Expires".to_string(), "12/26".to_string()),
+    ]);
+    p.remember(&a, true, Scope::Project);
+    assert!(p.rules.is_empty());
+    assert_eq!(p.decide(&a).1, Decision::Allow);
+    assert_eq!(p.decide(&act("autofill_card", json!({"url": "https://www.oracle.com/x", "card": 4}))).1, Decision::Ask, "another card");
+    assert_eq!(p.decide(&act("autofill_card", json!({"url": "https://evil.com/", "card": 3}))).1, Decision::Ask, "another site");
+    // The pay button itself still asks.
+    let pay = act("click", json!({"url": "https://www.oracle.com/pay", "label": "Pay now"}));
+    assert_eq!(p.decide(&pay), (Category::Pay, Decision::Ask));
+    assert!(!Policy::rememberable(&pay));
+}
+
+#[test]
 fn a_remembered_sign_in_click_does_not_allow_autofill() {
     let mut p = Policy::default();
     let click = act("click", json!({"url": "https://github.com/login", "label": "Sign in"}));

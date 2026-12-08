@@ -410,7 +410,7 @@ pub fn invoke(name: &str, arg: &Value) {
         "answer_question" => {
             if let Some(id) = s(&arg["id"]) {
                 let answers = arg["answers"].as_array().map(|a| a.iter().map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-                questions::answer(&id, answers);
+                questions::answer(&id, answers, arg["save"].as_bool().unwrap_or(false));
                 publish();
             }
         }
@@ -1308,7 +1308,8 @@ pub(crate) fn short_tool(name: &str) -> &str {
 pub(crate) fn step_kind(name: &str) -> &'static str {
     let tool = short_tool(name).to_ascii_lowercase();
     match tool.as_str() {
-        "ask_user" => "question",
+        "ask_user" | "ask_form" | "card_add" => "question",
+        "cards" => "read",
         "agent" | "task" => "subagents",
         t if t.starts_with("agents_") => "subagents",
         "grep" | "glob" | "search" | "websearch" | "web_search" | "memory_search" | "history_search" | "kite_history_search" => "search",
@@ -1317,7 +1318,8 @@ pub(crate) fn step_kind(name: &str) -> &'static str {
         "write" | "write_file" | "edit" | "edit_file" | "multiedit" | "notebookedit" | "filechange" | "memory_write" => "edit",
         "bash" | "shell" | "commandexecution" | "execute" | "eval" => "code",
         "open" | "navigate" | "click" | "type" | "fill" | "select" | "press" | "hover" | "scroll" | "wait" | "back" | "forward"
-        | "tabs" | "request" | "upload" | "autofill" | "close" | "dialog" => "browse",
+        | "tabs" | "request" | "upload" | "autofill" | "new_password" | "autofill_card" | "close" | "dialog" => "browse",
+        "sms_codes" => "read",
         _ => "other",
     }
 }

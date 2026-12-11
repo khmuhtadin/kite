@@ -4,15 +4,18 @@
 //! finds no tab, `chrome.windows.*` no window, `tabs.create` and `windows.create` fail, and `tabs.captureVisibleTab`
 //! has nothing to capture. BRIDGE_JS stands in for those, in the extension pages Kite opens (`go`) and in every
 //! extension's service worker (`start`). Tabs come from the pages Kite's own extension has seen (extensions.rs
-//! SEEN_JS), in one made-up window; what needs Kite calls BINDING (heard in cdp.rs, answered in `called`).
+//! SEEN_JS), in one made-up window. What needs Kite calls BINDING in a page, and in a worker logs a `console.debug`
+//! tagged WORKER_TAG (a binding in a worker crashes Chromium's browser process); cdp.rs hears both and `called`
+//! answers.
 use crate::{cdp, main_thread, tabs, tabs::TabId};
 use serde_json::{json, Value as Json};
 use std::{sync::Mutex, time::Duration};
 
 pub const BINDING: &str = "kiteExtension";
+pub const WORKER_TAG: &str = "kite-bridge";
 pub const BRIDGE_JS: &str = r#"(() => {
   if (location.protocol !== 'chrome-extension:' || globalThis.kiteBridge) return;
-  const kite = (m) => globalThis.kiteExtension(JSON.stringify(m));
+  const kite = (m) => globalThis.kiteExtension ? kiteExtension(JSON.stringify(m)) : console.debug('kite-bridge', JSON.stringify(m));
   const answer = (made, done) => {
     if (done) made.then(done);
     return made;
@@ -180,9 +183,9 @@ fn shoot(tab: TabId, session: Option<String>, id: i64, active: Option<TabId>, fo
 static HOST: Mutex<Option<TabId>> = Mutex::new(None);
 
 /// At launch: every 2 s, attach to the extension service workers nothing is attached to yet, and run BRIDGE_JS in
-/// them. Chromium keeps a worker running while DevTools is on it, so it keeps the bridge; one that starts later gets
-/// it within 2 s. The sessions go through one tab's DevTools (HOST): when that tab closes or sleeps, they end, and
-/// the next pass attaches through another tab.
+/// them, with the Runtime domain on for its console messages. Chromium keeps a worker running while DevTools is on
+/// it, so it keeps the bridge; one that starts later gets it within 2 s. The sessions go through one tab's DevTools
+/// (HOST): when that tab closes or sleeps, they end, and the next pass attaches through another tab.
 pub fn start() {
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(2));
@@ -221,9 +224,17 @@ fn attach(host: TabId) -> anyhow::Result<()> {
         let attached = cdp.send("Target.attachToTarget", json!({"targetId": t["targetId"], "flatten": true}))?;
         let Some(session) = attached["sessionId"].as_str().map(str::to_string) else { continue };
         main_thread::run(move || {
-            cdp::post_in(host, Some(&session), "Runtime.addBinding", json!({"name": BINDING}));
+            cdp::post_in(host, Some(&session), "Runtime.enable", json!({}));
             cdp::post_in(host, Some(&session), "Runtime.evaluate", json!({"expression": BRIDGE_JS}));
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn workers_log_with_the_tag_cdp_listens_for() {
+        assert!(super::BRIDGE_JS.contains(&format!("console.debug('{}'", super::WORKER_TAG)));
+    }
 }

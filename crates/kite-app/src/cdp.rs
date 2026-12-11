@@ -153,6 +153,16 @@ wrap_dev_tools_message_observer! {
         // the selection popup (its binding call) and to `subscribe`d listeners.
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
             let Some(msg) = message.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 0 };
+            // A service worker's session (extension_bridge.rs): only its bridge messages; the rest are its own.
+            if let Some(session) = msg["sessionId"].as_str() {
+                let args = &msg["params"]["args"];
+                if msg["method"] == "Runtime.consoleAPICalled" && args[0]["value"] == crate::extension_bridge::WORKER_TAG {
+                    crate::extension_bridge::called(self.tab, Some(session), args[1]["value"].as_str().unwrap_or(""));
+                }
+                if msg.get("id").is_none() {
+                    return 1;
+                }
+            }
             if let Some(id) = msg["id"].as_i64() {
                 let r = match msg.get("error") {
                     Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),

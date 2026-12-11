@@ -189,9 +189,13 @@ pub const KITE_BROWSER: &str = include_str!("../skills/kite-browser/SKILL.md");
 /// What Kite is and how to change it (the `kite_*` tools), for every agent Kite runs.
 const KITE: &str = include_str!("../skills/kite/SKILL.md");
 
-/// `~/Kite`: Claude Code loads it as a plugin (`--plugin-dir`), so its `skills/` folder.
+/// `~/Kite`: Claude Code loads it as a plugin (`--plugin-dir`), so its `skills/` folder. With a throwaway data
+/// folder (`KITE_DATA_DIR`: tests) it is `Kite` in there, so a test run leaves the user's ~/Kite alone.
 pub fn plugin_dir() -> PathBuf {
-    home().join("Kite")
+    match std::env::var_os("KITE_DATA_DIR") {
+        Some(data) => PathBuf::from(data).join("Kite"),
+        None => home().join("Kite"),
+    }
 }
 
 /// Write the built-in skills (each launch: they ship with Kite).

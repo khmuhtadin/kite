@@ -1,0 +1,216 @@
+---
+import Label from './Label.astro';
+import Squares from './Squares.astro';
+import Agent from './Agent.astro';
+
+const prompt = 'Compare three laptop prices and make a table';
+const tabs = [
+  ['Tokopedia', 'reading the page'],
+  ['Shopee', 'clicking Filter'],
+  ['Blibli', 'reading the page'],
+];
+---
+
+<section class="py-24 lg:py-30">
+  <div class="wrap flex flex-col gap-14">
+    <div class="flex flex-col gap-5">
+      <Label>How it works</Label>
+      <h2 class="statement">You ask. <span>It does the clicking.</span></h2>
+    </div>
+
+    <ol class="grid gap-x-8 gap-y-14 md:grid-cols-3">
+      <li class="step" tabindex="0" data-step="ask">
+        <div class="stage">
+          <div class="flex w-full flex-col gap-3.5 rounded-[10px] bg-ink p-4 ring-1 ring-line-strong">
+            <p class="grid text-[17px] leading-[25px]">
+              <span class="invisible col-start-1 row-start-1" aria-hidden="true">{prompt}</span>
+              <span class="col-start-1 row-start-1" data-typed>{prompt}</span>
+            </p>
+            <p class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 rounded-md bg-surface px-3 py-1.5 text-[13px] font-semibold"><Agent name="Codex" />Codex</span>
+              <span class="size-[34px] rounded-lg bg-accent"></span>
+            </p>
+          </div>
+        </div>
+        <Squares lit={1} />
+        <h3>Ask in the panel</h3>
+        <p>Press Cmd E next to any page and say what you want, in your own words.</p>
+      </li>
+
+      <li class="step" tabindex="0">
+        <div class="stage">
+          <div class="flex w-full flex-col gap-2 text-base">
+            <p class="flex items-center gap-3 rounded-lg bg-surface px-4 py-3.5 font-semibold">
+              <span class="sq sq-lit"></span>
+              <span class="truncate">Compare three laptop prices</span>
+              <span class="ml-auto shrink-0 text-sm font-normal text-muted">3 subagents</span>
+            </p>
+            {
+              tabs.map(([site, doing], n) => (
+                <p class="flex items-center gap-3 rounded-lg bg-ink py-3.5 pl-10 pr-4">
+                  <span class="sq sq-lit status" style={`--n:${n}`} />
+                  {site}
+                  <span class="states ml-auto grid shrink-0 text-right text-sm text-muted" style={`--n:${n}`}>
+                    <span>{doing}</span>
+                    <span>done</span>
+                  </span>
+                </p>
+              ))
+            }
+          </div>
+        </div>
+        <Squares lit={2} />
+        <h3>It works in its own tabs</h3>
+        <p>The agent opens tabs, reads, clicks and types. Big jobs are split between subagents you can watch.</p>
+      </li>
+
+      <li class="step" tabindex="0">
+        <div class="stage">
+          <div class="flex w-full flex-col gap-3 rounded-xl bg-ink p-[22px] ring-1 ring-accent/50">
+            <p class="text-[19px] font-semibold leading-6">Run npm install in ~/Projects/shop?</p>
+            <p class="text-[15px] leading-[22px] text-muted">Codex wants to run a shell command inside the project folder.</p>
+            <p class="approve flex flex-wrap gap-2 pt-2 text-[15px] font-semibold">
+              <span class="allow grid rounded-lg bg-accent px-4 py-[9px]">
+                <span>Allow</span>
+                <span>Allowed</span>
+              </span>
+              <span class="other rounded-lg bg-surface px-4 py-[9px]">Always allow</span>
+              <span class="other rounded-lg bg-surface px-4 py-[9px]">Deny</span>
+            </p>
+          </div>
+        </div>
+        <Squares lit={3} />
+        <h3>You approve what matters</h3>
+        <p>Writes, commands and risky clicks wait for your answer. Keep it for the session or the project.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<style>
+  .step {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    border-radius: 16px;
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    width: 100%;
+    min-height: 340px;
+    margin-bottom: 10px;
+    padding: 28px;
+    border-radius: 16px;
+    background: var(--color-raised);
+    box-shadow: 0 0 0 1px var(--color-line);
+    transition: box-shadow 150ms ease-out;
+  }
+  .step:is(:hover, :focus-visible) .stage {
+    box-shadow: 0 0 0 1px var(--color-line-strong);
+  }
+  .step h3 {
+    font-size: 26px;
+    line-height: 32px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .step > p {
+    font-size: 17px;
+    line-height: 26px;
+    font-weight: 300;
+    color: var(--color-muted);
+  }
+
+  /* Step 2, pointed at: the tabs finish one after another. */
+  .status {
+    transition: background-color 200ms ease-out;
+  }
+  .states > span {
+    grid-area: 1 / 1;
+    transition: opacity 200ms ease-out;
+  }
+  .states > span:last-child {
+    opacity: 0;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .step:hover .status {
+      background: var(--color-done);
+      transition-delay: calc(300ms + var(--n) * 350ms);
+    }
+    .step:hover .states > span {
+      transition-delay: calc(300ms + var(--n) * 350ms);
+    }
+    .step:hover .states > span:first-child {
+      opacity: 0;
+    }
+    .step:hover .states > span:last-child {
+      opacity: 1;
+    }
+  }
+  .step:focus-visible .status {
+    background: var(--color-done);
+  }
+  .step:focus-visible .states > span:first-child {
+    opacity: 0;
+  }
+  .step:focus-visible .states > span:last-child {
+    opacity: 1;
+  }
+
+  /* Step 3, pointed at: Allow is pressed. */
+  .allow > span {
+    grid-area: 1 / 1;
+    transition: opacity 150ms ease-out;
+  }
+  .allow > span:last-child {
+    opacity: 0;
+  }
+  .allow,
+  .other {
+    transition:
+      background-color 150ms ease-out,
+      color 150ms ease-out,
+      opacity 150ms ease-out;
+  }
+  .step:is(:hover, :focus-visible) .allow {
+    background: rgb(92 214 160 / 0.14);
+    color: var(--color-done);
+    transition-delay: 350ms;
+  }
+  .step:is(:hover, :focus-visible) .allow > span {
+    transition-delay: 350ms;
+  }
+  .step:is(:hover, :focus-visible) .allow > span:first-child {
+    opacity: 0;
+  }
+  .step:is(:hover, :focus-visible) .allow > span:last-child {
+    opacity: 1;
+  }
+  .step:is(:hover, :focus-visible) .other {
+    opacity: 0.35;
+    transition-delay: 350ms;
+  }
+</style>
+
+<script>
+  // Step 1, pointed at: the prompt is typed again.
+  const step = document.querySelector<HTMLElement>('[data-step="ask"]')!;
+  const typed = step.querySelector<HTMLElement>('[data-typed]')!;
+  const text = typed.textContent!;
+  let timer = 0;
+  function type() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    clearInterval(timer);
+    let n = 0;
+    timer = window.setInterval(() => {
+      n += 1;
+      typed.textContent = text.slice(0, n);
+      if (n >= text.length) clearInterval(timer);
+    }, 28);
+  }
+  step.addEventListener('pointerenter', type);
+  step.addEventListener('focus', type);
+</script>

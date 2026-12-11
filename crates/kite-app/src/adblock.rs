@@ -167,6 +167,24 @@ wrap_request_handler! {
         ) -> Option<ResourceRequestHandler> {
             Some(KiteResources::new(self.tab))
         }
+
+        // IO thread. Kite's own sign-in sheet (dialogs.rs), not CEF's window.
+        fn auth_credentials(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            _is_proxy: i32,
+            host: Option<&CefString>,
+            _port: i32,
+            realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            callback: Option<&mut AuthCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            let text = |s: Option<&CefString>| s.map(|s| s.to_string()).unwrap_or_default();
+            crate::dialogs::ask_auth(self.tab, text(host), text(realm), text(origin_url), callback.clone());
+            1
+        }
     }
 }
 

@@ -1,0 +1,8 @@
+---
+// A step as squares: `lit` of `total` are on.
+const { lit, total = 3 } = Astro.props;
+---
+
+<span class="flex gap-1" aria-hidden="true">
+  {Array.from({ length: total }, (_, i) => <span class:list={['sq', i < lit && 'sq-lit']} />)}
+</span>

@@ -1,0 +1,365 @@
+---
+import Mark from './Mark.astro';
+import Button from './Button.astro';
+import Label from './Label.astro';
+import Agent from './Agent.astro';
+import { AGENTS, DOWNLOAD_URL } from '../config';
+
+// The orbit needs a full circle of cards: the four agents, three times round.
+const cards = [...AGENTS, ...AGENTS, ...AGENTS];
+// Cells of the grid that stay lit: [column, row, magenta].
+const lit = [
+  [2, 0, false],
+  [4, 1, false],
+  [1, 2, true],
+  [6, 2, false],
+  [3, 4, false],
+];
+---
+
+<section class="hero relative isolate flex min-h-svh flex-col overflow-hidden" data-hero>
+  <div class="light" aria-hidden="true">
+    <div class="light-ambient"></div>
+    <div class="light-beam"></div>
+    <div class="light-lines"></div>
+    {lit.map(([x, y, accent]) => <span class:list={['light-cell', accent && 'light-cell-accent']} style={`--x:${x};--y:${y}`} />)}
+    <div data-cells></div>
+  </div>
+
+  <header class="wrap relative z-10 flex items-center justify-between pt-8 lg:pt-12">
+    <a href="/" class="flex items-center gap-2.5 text-[28px] font-bold tracking-[-0.02em]" aria-label="Kite">
+      <Mark size={26} />
+      Kite
+    </a>
+    <nav class="flex items-center gap-9 text-lg font-semibold">
+      <a href="#agents" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Agents</a>
+      <a href="#browser" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Browser</a>
+      <a href="#control" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Control</a>
+      <Button href={DOWNLOAD_URL} small>Download</Button>
+    </nav>
+  </header>
+
+  <div id="main" class="wrap grid flex-1 items-center gap-12 py-14 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-10 lg:py-10">
+    <div class="flex flex-col items-start gap-7">
+      <Label>AI browser for macOS</Label>
+      <h1 class="text-[clamp(2.25rem,3.9vw,3.5rem)] font-bold leading-[1.12] tracking-[-0.03em]">
+        The browser your agents <span class="font-light text-accent">work in</span>.
+      </h1>
+      <p class="max-w-[35rem] text-[19px] font-light leading-7 text-muted">
+        Kite hands the page to the agents already on your Mac. They read, click and write files in a real browser, and
+        ask before anything that matters.
+      </p>
+      <div class="flex flex-wrap gap-3 pt-3">
+        <Button href={DOWNLOAD_URL}>Download Kite</Button>
+        <Button href="#ways" accent>
+          <span>Watch <span class="agent-name" data-agent-name>{AGENTS[0].name}</span> work</span>
+        </Button>
+      </div>
+    </div>
+
+    <div class="orbit" data-orbit style="--turn:0">
+      <div class="orbit-ring">
+        {
+          cards.map((a, i) => (
+            <article class="orbit-card" style={`--i:${i}`} data-card data-agent={a.name} data-current={i === 0 ? '' : undefined} aria-hidden={i === 0 ? undefined : 'true'}>
+              <header class="flex items-center justify-between gap-3">
+                <h2 class="truncate text-[15px] font-semibold">{a.title}</h2>
+                <span class="flex items-center gap-1.5 rounded-md bg-surface px-2.5 py-1 text-xs font-semibold"><Agent name={a.name} size={13} />{a.name}</span>
+              </header>
+              <p class="rounded-[10px] bg-surface px-3.5 py-3 text-sm leading-5" data-s="1">{a.ask}</p>
+              <p class="text-sm leading-5" data-s="2">{a.answer}</p>
+              <div class="flex flex-col gap-2.5 rounded-[10px] bg-raised p-4 ring-1 ring-accent/50" data-s="3">
+                <p class="text-[15px] font-semibold">{a.question}</p>
+                <p class="text-[13px] leading-[18px] text-muted">{a.detail}</p>
+                <div class="flex gap-2 pt-1 text-sm font-semibold">
+                  <span class="allow flex items-center gap-2 rounded-lg bg-accent px-4 py-2" data-allow>Allow</span>
+                  <span class="deny rounded-lg bg-surface px-4 py-2" data-deny>Deny</span>
+                </div>
+              </div>
+              <div class="mt-auto flex items-center justify-between rounded-[10px] bg-glass py-2 pl-4 pr-2 text-[15px] text-muted">
+                Ask about this page
+                <span class="size-9 rounded-lg bg-accent" />
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+
+  <footer class="wrap relative z-10 flex items-center justify-between pb-8 lg:pb-10">
+    <p class="text-muted">Made by <a href="https://khaisa.studio" class="font-semibold text-paper">Khaisa Studio</a></p>
+    <button
+      type="button"
+      class="hidden size-10 place-items-center rounded-lg bg-glass transition-[scale,background-color] duration-150 ease-out hover:bg-white/15 active:scale-[0.96] lg:grid"
+      aria-label="Pause the rotation"
+      aria-pressed="false"
+      data-pause
+    >
+      <span class="flex gap-1" aria-hidden="true"><i class="h-3.5 w-[3px] bg-paper"></i><i class="h-3.5 w-[3px] bg-paper"></i></span>
+    </button>
+  </footer>
+</section>
+
+<style>
+  /* The light grid: lines every --u, lit from the top left, one beam. */
+  .light {
+    --u: 2.5rem;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    user-select: none;
+  }
+  @media (width >= 48rem) {
+    .light {
+      --u: 5rem;
+    }
+  }
+  .light > div {
+    position: absolute;
+    inset: 0;
+  }
+  .light-ambient {
+    background: radial-gradient(
+      ellipse calc(var(--u) * 11) calc(var(--u) * 8) at 0 0,
+      rgb(204 0 89 / 0.3),
+      rgb(204 0 89 / 0.12) 40%,
+      transparent 72%
+    );
+  }
+  .light-lines {
+    --line: rgb(255 255 255 / 0.09);
+    background-image: linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+    background-size: var(--u) var(--u);
+    mask-image:
+      radial-gradient(ellipse calc(var(--u) * 18) calc(var(--u) * 12) at 0 0, black, transparent 75%),
+      radial-gradient(ellipse calc(var(--u) * 12) calc(var(--u) * 9) at 100% 100%, rgb(0 0 0 / 0.7), transparent 80%);
+  }
+  .light > .light-beam {
+    inset: auto;
+    top: calc(var(--u) * -1.2);
+    left: calc(var(--u) * 2.2);
+    width: calc(var(--u) * 3.4);
+    height: calc(var(--u) * 9);
+    transform-origin: top;
+    transform: rotate(24deg);
+    background: linear-gradient(to bottom, rgb(255 92 157 / 0.2), rgb(255 92 157 / 0.07) 45%, transparent 85%);
+    filter: blur(18px);
+  }
+  :global(.intro) .light-beam {
+    animation: beam 1400ms var(--ease-enter) both;
+  }
+  @keyframes beam {
+    from {
+      opacity: 0;
+      transform: rotate(38deg) scaleY(0.6);
+    }
+  }
+  .light-cell {
+    position: absolute;
+    left: calc(var(--u) * var(--x));
+    top: calc(var(--u) * var(--y));
+    width: var(--u);
+    height: var(--u);
+    background: rgb(255 255 255 / 0.04);
+  }
+  .light-cell-accent {
+    background: rgb(204 0 89 / 0.16);
+  }
+  /* A cell the pointer just left: it fades out. */
+  :global(.light-trail) {
+    position: absolute;
+    width: var(--u);
+    height: var(--u);
+    background: rgb(255 255 255 / 0.07);
+    transition: opacity 900ms ease-out;
+  }
+
+  .agent-name {
+    display: inline-block;
+    transition:
+      opacity 150ms ease-out,
+      transform 150ms ease-out;
+  }
+  :global(.agent-name[data-out]) {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  /* The cards: on a phone only the current one, in the flow. */
+  .orbit-card {
+    display: none;
+    flex-direction: column;
+    gap: 1rem;
+    height: 590px;
+    max-height: 70svh;
+    padding: 26px 22px 16px;
+    border-radius: 20px;
+    background: var(--color-ink);
+    box-shadow:
+      0 0 0 1px var(--color-line-strong),
+      0 40px 120px rgb(204 0 89 / 0.28);
+  }
+  .orbit-card[data-current] {
+    display: flex;
+  }
+
+  /* From 1024 px: a ring far to the right, the cards a step apart on its left edge. */
+  @media (width >= 64rem) {
+    .orbit {
+      --r: 1500px;
+      --step: 30deg;
+      position: relative;
+      height: 590px;
+    }
+    .orbit-ring {
+      position: absolute;
+      left: calc(50% + var(--r));
+      top: 50%;
+      transform: rotate(calc(var(--turn) * var(--step)));
+      transition: transform 1400ms var(--ease-brand);
+    }
+    .orbit-card {
+      display: flex;
+      position: absolute;
+      left: -210px;
+      top: -295px;
+      width: 420px;
+      max-height: none;
+      opacity: 0.45;
+      box-shadow: 0 0 0 1px var(--color-line-strong);
+      transform: rotate(calc(var(--i) * var(--step) * -1)) translateX(calc(var(--r) * -1));
+      transition:
+        opacity 1400ms var(--ease-brand),
+        box-shadow 1400ms var(--ease-brand);
+    }
+    .orbit-card[data-current] {
+      opacity: 1;
+      box-shadow:
+        0 0 0 1px var(--color-line-strong),
+        0 40px 120px rgb(204 0 89 / 0.28);
+    }
+  }
+
+  /* While the rotation runs, the current card plays its chat a line at a time. */
+  :global([data-live]) .orbit-card[data-current] [data-s] {
+    opacity: 0;
+    transform: translateY(8px);
+    transition:
+      opacity 250ms var(--ease-enter),
+      transform 250ms var(--ease-enter);
+  }
+  :global([data-live]) .orbit-card[data-current] :global([data-s].on) {
+    opacity: 1;
+    transform: none;
+  }
+  .allow,
+  .deny {
+    transition:
+      background-color 150ms ease-out,
+      opacity 150ms ease-out,
+      scale 150ms ease-out;
+  }
+  :global([data-allowed]) .allow {
+    background: rgb(92 214 160 / 0.14);
+    color: var(--color-done);
+  }
+  :global([data-allowed]) .deny {
+    opacity: 0;
+  }
+</style>
+
+<script>
+  const hero = document.querySelector<HTMLElement>('[data-hero]')!;
+  const orbit = hero.querySelector<HTMLElement>('[data-orbit]')!;
+  const cards = [...hero.querySelectorAll<HTMLElement>('[data-card]')];
+  const name = hero.querySelector<HTMLElement>('[data-agent-name]')!;
+  const pause = hero.querySelector<HTMLButtonElement>('[data-pause]')!;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let turn = 0;
+  let timers: number[] = [];
+  const later = (ms: number, run: () => void) => timers.push(window.setTimeout(run, ms));
+
+  // Show the current card's chat up to line `stage`; 4 presses Allow.
+  function stage(card: HTMLElement, n: number) {
+    card.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => el.classList.toggle('on', Number(el.dataset.s) <= n));
+    card.toggleAttribute('data-allowed', n >= 4);
+    card.querySelector('[data-allow]')!.textContent = n >= 4 ? 'Allowed' : 'Allow';
+  }
+
+  function play() {
+    const card = cards[turn % cards.length];
+    stage(card, 0);
+    later(1200, () => stage(card, 1));
+    later(1900, () => stage(card, 2));
+    later(2700, () => stage(card, 3));
+    later(4000, () => stage(card, 4));
+    later(5600, next);
+  }
+
+  function next() {
+    const old = cards[turn % cards.length];
+    turn += 1;
+    const card = cards[turn % cards.length];
+    old.removeAttribute('data-current');
+    old.setAttribute('aria-hidden', 'true');
+    card.setAttribute('data-current', '');
+    card.removeAttribute('aria-hidden');
+    orbit.style.setProperty('--turn', String(turn));
+    name.setAttribute('data-out', '');
+    window.setTimeout(() => {
+      name.textContent = card.dataset.agent!;
+      name.removeAttribute('data-out');
+    }, 150);
+    play();
+  }
+
+  function stop() {
+    timers.forEach(clearTimeout);
+    timers = [];
+  }
+
+  // Runs only while the hero is on screen, the tab is in front and it is not paused.
+  let onScreen = true;
+  function sync() {
+    stop();
+    const run = !still && onScreen && !document.hidden && pause.getAttribute('aria-pressed') === 'false';
+    orbit.toggleAttribute('data-live', run);
+    if (run) play();
+    else stage(cards[turn % cards.length], 3);
+  }
+  pause.addEventListener('click', () => {
+    const paused = pause.getAttribute('aria-pressed') === 'false';
+    pause.setAttribute('aria-pressed', String(paused));
+    pause.setAttribute('aria-label', paused ? 'Resume the rotation' : 'Pause the rotation');
+    sync();
+  });
+  document.addEventListener('visibilitychange', sync);
+  new IntersectionObserver(([entry]) => {
+    onScreen = entry.isIntersecting;
+    sync();
+  }).observe(hero);
+
+  // The grid cell under the pointer lights, then fades once the pointer moves on.
+  if (!still && matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    const cells = hero.querySelector<HTMLElement>('[data-cells]')!;
+    let last = '';
+    hero.addEventListener('pointermove', (e) => {
+      const box = hero.getBoundingClientRect();
+      const u = parseFloat(getComputedStyle(cells.parentElement!).getPropertyValue('--u')) * 16;
+      const x = Math.floor((e.clientX - box.left) / u);
+      const y = Math.floor((e.clientY - box.top) / u);
+      if (`${x},${y}` === last) return;
+      last = `${x},${y}`;
+      const cell = document.createElement('span');
+      cell.className = 'light-trail';
+      cell.style.left = `${x * u}px`;
+      cell.style.top = `${y * u}px`;
+      cells.append(cell);
+      requestAnimationFrame(() => requestAnimationFrame(() => (cell.style.opacity = '0')));
+      cell.addEventListener('transitionend', () => cell.remove());
+    });
+  }
+</script>

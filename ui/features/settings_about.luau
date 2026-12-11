@@ -1,5 +1,6 @@
 --!strict
--- Settings › About Kite: the version (`kite.version`) and the open-source software Kite is built on.
+-- Settings › About Kite: the version (`kite.version`), updates (`kite.update`) and the open-source software Kite
+-- is built on.
 local T = require("../kit/tokens")
 local Icons = require("../kit/icons")
 local H = require("../host")
@@ -47,6 +48,46 @@ function P.page(): any
 					text_size = T.type.label.size,
 				},
 			},
+		},
+		K.section {
+			title = "Updates",
+			K.card({
+				K.row {
+					title = function()
+						local u = H.update:get()
+						return if u then "Kite " .. u.version .. " is available" else "Kite " .. H.version:get()
+					end,
+					note = function()
+						local u = H.update:get()
+						if not u then
+							return "Checks for a newer version every few hours."
+						elseif u.state == "downloading" then
+							return "Downloading, " .. math.floor(u.progress * 100) .. "%"
+						elseif u.state == "installing" then
+							return "Restarting Kite"
+						elseif u.state == "failed" then
+							return u.error or "The update didn't install"
+						end
+						return if u.notes ~= "" then u.notes else "Downloads the new version, then restarts Kite."
+					end,
+					-- One button: check, or update once there is something to update to; none while it works.
+					control = ui.presence(function()
+						local u = H.update:get()
+						return if u then u.state else "none"
+					end, function(state: string)
+						if state == "downloading" or state == "installing" then
+							return ui.div {}
+						elseif state == "none" then
+							return K.action { label = "Check now", on_click = function()
+								H.act("check_update")
+							end }
+						end
+						return K.action { label = "Update and restart", tone = "primary", on_click = function()
+							H.act("install_update")
+						end }
+					end),
+				},
+			}),
 		},
 		K.section {
 			title = "Versions",

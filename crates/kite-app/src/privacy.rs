@@ -91,7 +91,8 @@ fn clear(history: bool, cookies: bool, cache: bool) {
         }
         if cache {
             if let Some(c) = profiles::request_context_of(&p.id) {
-                c.clear_http_cache(None);
+                // CEF calls the callback when done, without checking for none: a null one crashes.
+                c.clear_http_cache(Some(&mut CacheCleared::new()));
             }
         }
     }
@@ -107,5 +108,13 @@ fn clear(history: bool, cookies: bool, cache: bool) {
     }
     if !what.is_empty() {
         agent_runner::notice(json!({"text": format!("Cleared {}", what.join(", ")), "kind": "success"}));
+    }
+}
+
+wrap_completion_callback! {
+    struct CacheCleared;
+
+    impl CompletionCallback {
+        fn on_complete(&self) {}
     }
 }

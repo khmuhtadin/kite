@@ -113,7 +113,9 @@ impl Mcp {
             .agent
             .post(&self.url)
             .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", "2025-06-18");
+            .header("MCP-Protocol-Version", "2025-06-18")
+            // Tool calls answer as an event stream with no length: the reply ends when the connection does.
+            .header("Connection", "close");
         if !self.token.is_empty() {
             req = req.header("Authorization", &format!("Bearer {}", self.token));
         }

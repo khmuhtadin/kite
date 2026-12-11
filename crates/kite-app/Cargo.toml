@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "kite-helper"
 path = "src/bin/helper.rs"
 
+[[bin]]
+name = "sign-update"
+path = "src/bin/sign_update.rs"
+
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
@@ -25,6 +29,7 @@ kite-store = { path = "../kite-store" }
 security-framework = "3"
 base64 = "0.22"
 sha2 = "0.10"
+ring = "0.17"
 block2 = "0.6.2"
 cef = { version = "=158.0.0", default-features = false }
 zgx = "0.2.0"

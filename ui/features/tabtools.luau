@@ -870,7 +870,7 @@ function Tabtools.folderRow(id: number): any
 	-- Another folder of the same space (or pinned area) and parent: a dragged one moves among them.
 	local function sibling(other: number): boolean
 		local a, b = folder(), H.folder(other)
-		return other ~= id and a ~= nil and b ~= nil and a.space == b.space and a.parent == b.parent
+		return other ~= id and a ~= nil and b ~= nil and a.space == b.space and a.pinned == b.pinned and a.parent == b.parent
 	end
 	-- Dragged: its place stays open in the list (the lifted copy follows the pointer), its rows folded meanwhile.
 	local lifted = ui.computed(function()
@@ -997,7 +997,7 @@ function Tabtools.folderRow(id: number): any
 				end },
 				Menu.submenu { label = "Colour", open = ui.state("folder_color_sub", false), table.unpack(colors) },
 				ui.menu_item { "New Folder Inside", on_click = function()
-					H.act("new_folder", { name = "Folder", pinned = f ~= nil and f.space == nil, parent = id })
+					H.act("new_folder", { name = "Folder", pinned = f ~= nil and f.pinned, parent = id })
 				end },
 				ui.menu_item { if f and f.color then "Ungroup" else "Delete Folder", on_click = function()
 					H.act("delete_folder", id)
@@ -1107,7 +1107,7 @@ function Tabtools.tabMenu(id: number): { any }
 	end
 	local folders = {}
 	for _, f in H.folders:peek() do
-		if f.id ~= tab.folder and (f.space == nil or f.space == H.space:peek()) then
+		if f.id ~= tab.folder and f.space == H.space:peek() then
 			table.insert(folders, ui.menu_item { f.name, on_click = function()
 				H.act("move_to_folder", { tab = id, folder = f.id })
 			end })

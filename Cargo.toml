@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = ["patches/zgx-text"]
 
 [workspace.package]
 edition = "2021"
-version = "0.1.0"
+version = "0.1.2"
 license = "MIT"
 
 [workspace.dependencies]
@@ -18,3 +19,7 @@ debug = "line-tables-only"
 
 [profile.release]
 strip = true
+
+# zgx-text 0.2.0 with a fix for long unbroken words (prepared_words.rs, Words::lay_out): drop once upstream has it.
+[patch.crates-io]
+zgx-text = { path = "patches/zgx-text" }

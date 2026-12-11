@@ -420,6 +420,73 @@ pub fn install(host: &ScriptHost) {
     }
 }
 
+/// Chromium's extension API finds no browser window in Kite, so `chrome.tabs.create` fails there, and a popup that
+/// opens its own page in a tab (a wallet's first run) stays blank. In the extension pages Kite opens, a failed
+/// `tabs.create` asks Kite for the tab instead: it calls `OPEN_BINDING` with the address (heard in cdp.rs).
+pub const OPEN_BINDING: &str = "kiteOpenTab";
+const OPEN_JS: &str = r#"(() => {
+  if (location.protocol !== 'chrome-extension:') return;
+  // The extension API may not be on the page yet when this runs: then again as the page's own scripts start.
+  const patch = () => {
+    if (!globalThis.chrome || !chrome.tabs) return false;
+    const create = chrome.tabs.create.bind(chrome.tabs);
+    chrome.tabs.create = (options, done) => {
+      const made = create(options).catch(() => {
+        const url = new URL((options && options.url) || 'about:blank', location.href).href;
+        kiteOpenTab(url);
+        return { id: -1, index: 0, windowId: -1, active: true, url };
+      });
+      if (done) made.then(done);
+      return made;
+    };
+    return true;
+  };
+  if (!patch()) document.addEventListener('readystatechange', patch, { once: true });
+})()"#;
+
+/// Take tab `tab` (opened blank) to extension page `url`, with the `tabs.create` stand-in in place first.
+fn go(tab: crate::tabs::TabId, url: String) {
+    use kite_automation::Cdp;
+    std::thread::spawn(move || {
+        let cdp = crate::cdp::TabCdp { tab };
+        // Start-up scripts only run with the Page domain on.
+        let went = (|| {
+            cdp.send("Page.enable", json!({}))?;
+            cdp.send("Page.addScriptToEvaluateOnNewDocument", json!({"source": OPEN_JS}))?;
+            cdp.send("Runtime.addBinding", json!({"name": OPEN_BINDING}))?;
+            cdp.send("Page.navigate", json!({"url": url}))
+        })();
+        if let Err(e) = went {
+            eprintln!("kite: extension page {url}: {e:#}");
+        }
+    });
+}
+
+/// An extension page asked for a tab (`OPEN_BINDING`; main thread, under a CEF callback): its own pages and the
+/// web open in the asking page's profile, and a popup that asked closes, as it would in Chrome.
+pub fn called(tab: crate::tabs::TabId, url: &str) {
+    let own = url.starts_with("chrome-extension://");
+    if !own && !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    let url = url.to_string();
+    crate::main_thread::run(move || {
+        let profile = crate::profiles::of_tab(tab);
+        crate::tabs::with(|t| {
+            if t.peek_id() == Some(tab) {
+                t.close_peek();
+            }
+        });
+        if !own {
+            return crate::profiles::open(&profile, &url);
+        }
+        let id = crate::tabs::next_id();
+        crate::profiles::set_tab(id, &profile);
+        crate::tabs::with(|t| t.open(id, "about:blank"));
+        go(id, url);
+    });
+}
+
 /// The profile of the active tab (main thread).
 fn active_profile() -> String {
     crate::tabs::with(|t| t.active_id()).flatten().map(crate::profiles::of_tab).unwrap_or_else(|| DEFAULT.to_string())
@@ -445,7 +512,9 @@ pub fn invoke(name: &str, arg: &Value) {
                 return notice(format!("{} is off in this profile", e.name), "info");
             }
             if let Some(popup) = e.popup {
-                crate::tabs::with(|t| t.open_peek_in(&format!("chrome-extension://{}/{popup}", e.id), &profile));
+                if let Some(peek) = crate::tabs::with(|t| t.open_peek_in("about:blank", &profile)).flatten() {
+                    go(peek, format!("chrome-extension://{}/{popup}", e.id));
+                }
             } else if let Some(options) = e.options {
                 crate::profiles::open(&profile, &format!("chrome-extension://{}/{options}", e.id));
             } else {

@@ -225,7 +225,7 @@ end
 function P.page(): any
 	return K.page(
 		"Spaces",
-		"Each space keeps its own tabs and folders; pinned tabs show in every space of the same profile.",
+		"Each space keeps its own tabs, pinned tabs and folders; spaces of the same profile share bookmarks and sign-ins.",
 		K.section {
 			title = "Spaces",
 			action = K.link { label = "New space", icon = "plus", on_click = newSpace },

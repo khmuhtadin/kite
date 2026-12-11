@@ -19,13 +19,21 @@ fn path() -> std::path::PathBuf {
 
 pub fn load() -> Vec<Provider> {
     match std::fs::read_to_string(path()) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| panic!("providers.json: {e}")),
+        // Damaged: kept aside as providers.json.bad; the API keys stay in the Keychain.
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("kite: providers.json: {e}, moved to providers.json.bad");
+            let _ = std::fs::rename(path(), path().with_extension("json.bad"));
+            Vec::new()
+        }),
         Err(_) => Vec::new(),
     }
 }
 
+/// Written whole or not at all (a temporary file, then a rename): a half-written file would stop Kite from starting.
 fn store(list: &[Provider]) {
-    std::fs::write(path(), serde_json::to_string_pretty(list).unwrap()).unwrap();
+    let tmp = path().with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(list).unwrap()).unwrap();
+    std::fs::rename(&tmp, path()).unwrap();
 }
 
 pub fn save(p: Provider, api_key: Option<&str>) {

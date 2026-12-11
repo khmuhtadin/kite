@@ -52,10 +52,27 @@ pub fn visit_title(url: &str, title: &str) {
 /// The open tabs, spaces, folders and archive, to reopen at the next launch
 /// (tabs.rs keeps `SESSION` current).
 pub fn save_session() {
-    let session = crate::tabs::SESSION.lock().unwrap().clone();
-    if !session.is_null() {
-        with(|s| s.save_session(&session));
+    if !crate::tabs::RESTORED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
     }
+    let session = crate::tabs::SESSION.lock().unwrap().clone();
+    let mut last = SAVED.lock().unwrap();
+    if !session.is_null() && *last != session {
+        if with(|s| s.save_session(&session)).is_some() {
+            *last = session;
+        }
+    }
+}
+
+/// The session last written: the timer only writes when it changed.
+static SAVED: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
+
+/// Saves the session every 15 s while Kite runs, so a crash loses at most that much.
+pub fn start_session_timer() {
+    crate::engine::run_after(std::time::Duration::from_secs(15), || {
+        save_session();
+        start_session_timer();
+    });
 }
 
 /// What `save_session` saved (Null: nothing yet).

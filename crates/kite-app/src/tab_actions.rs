@@ -61,7 +61,9 @@ pub fn invoke(name: &str, a: &Json) {
     tabs::with(|t| {
         match name {
             "new_space" => {
-                let name = s(&a["name"]).unwrap_or_else(|| format!("Space {}", t.model.spaces.len() + 1));
+                // The first "Space N" no space has.
+                let free = || (1..).map(|n| format!("Space {n}")).find(|name| !t.model.spaces.iter().any(|s| s.name == *name)).unwrap();
+                let name = s(&a["name"]).unwrap_or_else(free);
                 let space = t.model.new_space(&name, a["icon"].as_str().unwrap_or("circle"), a["color"].as_str().unwrap_or("gray"));
                 t.switch_space(space);
             }

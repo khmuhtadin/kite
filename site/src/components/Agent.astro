@@ -1,0 +1,9 @@
+---
+// An agent's own logo (from the app's ui/assets/logos), in the text colour, at `size` px.
+const logos = import.meta.glob<string>('../assets/agents/*.svg', { query: '?raw', import: 'default', eager: true });
+const files: Record<string, string> = { 'Claude Code': 'claude', Codex: 'codex', OpenCode: 'opencode', Gemini: 'gemini', OpenRouter: 'openrouter', Ollama: 'ollama' };
+const { name, size = 14, class: extra = '' } = Astro.props;
+const svg = logos[`../assets/agents/${files[name]}.svg`].replace('<svg ', `<svg width="${size}" height="${size}" aria-hidden="true" `);
+---
+
+<span class:list={['inline-flex shrink-0', extra]} set:html={svg} />

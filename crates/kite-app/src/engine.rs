@@ -30,6 +30,9 @@ const SWITCHES: &[(&str, Option<&str>)] = &[
     ("metrics-recording-only", None),
     ("process-per-site", None),
     ("renderer-process-limit", Some("6")),
+    // Sites' sign-in (HTTP authentication) goes to Kite's request handler (dialogs.rs), not Chrome's own window,
+    // which crashes when its tab closes under it.
+    ("disable-chrome-login-prompt", None),
     ("disable-features", Some(DISABLED_FEATURES)),
 ];
 

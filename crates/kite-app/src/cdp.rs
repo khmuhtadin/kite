@@ -54,11 +54,19 @@ fn observe(tab: TabId, host: &BrowserHost) {
 
 /// Send a DevTools message without waiting for its reply (main thread). Nothing for a sleeping or closed tab.
 pub fn post(tab: TabId, method: &str, params: Value) {
+    post_in(tab, None, method, params);
+}
+
+/// `post`, into DevTools session `session` of the tab's (a target attached with `flatten`), or the tab's own.
+pub fn post_in(tab: TabId, session: Option<&str>, method: &str, params: Value) {
     let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
     let host = browser.host().unwrap();
     observe(tab, &host);
-    let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params}).to_string();
-    host.send_dev_tools_message(Some(message.as_bytes()));
+    let mut message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
+    if let Some(session) = session {
+        message["sessionId"] = json!(session);
+    }
+    host.send_dev_tools_message(Some(message.to_string().as_bytes()));
 }
 
 impl TabCdp {
@@ -153,8 +161,8 @@ wrap_dev_tools_message_observer! {
                 reply(id as i32, r);
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
-            } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extensions::OPEN_BINDING {
-                crate::extensions::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
+            } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extension_bridge::BINDING {
+                crate::extension_bridge::called(self.tab, msg["sessionId"].as_str(), msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::login::LOGIN_BINDING {
                 // Saved logins (vault.rs). The payload can hold what the user typed as a password: never logged.
                 crate::vault::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));

@@ -163,14 +163,16 @@ fn ask(tab: TabId, origin: &str, kinds: Vec<&'static str>, reply: Reply) {
     match decide(&load(), &site, &kinds) {
         Some(allow) => grant(reply, kinds, allow),
         None => {
-            PENDING.with(|p| {
+            // One question per tab: a newer one replaces the older (refused, after the borrow: CEF calls back).
+            let old = PENDING.with(|p| {
                 let mut p = p.borrow_mut();
-                // One question per tab: a newer one replaces the older (refused).
-                if let Some(i) = p.iter().position(|q| q.tab == tab) {
-                    p.remove(i).reply.send(false);
-                }
+                let old = p.iter().position(|q| q.tab == tab).map(|i| p.remove(i));
                 p.push(Pending { id: next_id(), tab, site, kinds, reply });
+                old
             });
+            if let Some(old) = old {
+                old.reply.send(false);
+            }
             publish_pending();
         }
     }

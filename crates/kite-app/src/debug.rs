@@ -32,8 +32,15 @@ use crate::tabs;
 use std::{ffi::c_void, time::Duration};
 use zgx_script::ScriptHost;
 
-const REQUEST: &str = "/tmp/kite-cmd";
-const PANEL: &str = "/tmp/kite-panel";
+/// `/tmp/kite-cmd`, or `KITE_CMD` so several Kites (each with its own `KITE_DATA_DIR`) can be driven at once.
+fn request() -> String {
+    std::env::var("KITE_CMD").unwrap_or("/tmp/kite-cmd".into())
+}
+
+/// `/tmp/kite-panel`, or `<KITE_CMD>-panel`.
+fn panel() -> String {
+    std::env::var("KITE_CMD").map_or("/tmp/kite-panel".into(), |c| format!("{c}-panel"))
+}
 
 pub fn start(host: &ScriptHost, _cx: &mut zgx_desktop::WindowContext) {
     if std::env::var_os("KITE_DEBUG").is_none() {
@@ -41,8 +48,8 @@ pub fn start(host: &ScriptHost, _cx: &mut zgx_desktop::WindowContext) {
     }
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_millis(300));
-        if let Ok(text) = std::fs::read_to_string(PANEL) {
-            let _ = std::fs::remove_file(PANEL);
+        if let Ok(text) = std::fs::read_to_string(panel()) {
+            let _ = std::fs::remove_file(panel());
             crate::main_thread::run_in_modal(move || answer_panel(text.trim()));
         }
     });
@@ -52,8 +59,8 @@ pub fn start(host: &ScriptHost, _cx: &mut zgx_desktop::WindowContext) {
 // A main-queue timer: runs with the display asleep too (zgx timers don't).
 fn poll(host: ScriptHost) {
     crate::engine::run_after(Duration::from_millis(300), move || {
-        if let Ok(text) = std::fs::read_to_string(REQUEST) {
-            let _ = std::fs::remove_file(REQUEST);
+        if let Ok(text) = std::fs::read_to_string(request()) {
+            let _ = std::fs::remove_file(request());
             for line in text.lines() {
                 run(&host, line.trim());
             }
@@ -224,6 +231,10 @@ fn run(host: &ScriptHost, line: &str) {
                 crate::tab_sleep::invoke(name, &serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null));
             } else if crate::privacy::ACTIONS.contains(&name) {
                 crate::privacy::invoke(name, &value);
+            } else if crate::update::ACTIONS.contains(&name) {
+                crate::update::invoke(name);
+            } else if crate::import_engine::ACTIONS.contains(&name) {
+                crate::import_engine::invoke(name, &serde_json::from_str(&value.to_json()).unwrap_or(serde_json::Value::Null));
             } else if name == "toggle_sidebar" {
                 host.run_command(name);
             } else {

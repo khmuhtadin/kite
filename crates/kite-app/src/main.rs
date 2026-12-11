@@ -53,6 +53,7 @@ mod prefs;
 mod previews;
 mod private;
 mod privacy;
+mod update;
 mod profiles;
 mod projects;
 mod providers;
@@ -107,6 +108,13 @@ fn main() {
         std::process::exit(if opened.is_ok_and(|s| s.success()) { 0 } else { 1 });
     }
     let started = Instant::now();
+    // Kite restores its own session. AppKit's window restoration only adds, after a crash, a "reopen windows?"
+    // alert that holds the window back until it is answered.
+    unsafe {
+        let defaults: *mut objc2::runtime::AnyObject = objc2::msg_send![objc2::class!(NSUserDefaults), standardUserDefaults];
+        let key = objc2_foundation::NSString::from_str("ApplePersistenceIgnoreState");
+        let _: () = objc2::msg_send![defaults, setBool: true, forKey: &*key];
+    }
     // A second launch hands its URLs to the running Kite and quits (CEF
     // can't open the same profile twice).
     let data = data_dir();
@@ -199,6 +207,7 @@ fn main() {
             import_engine::install(&host);
             browser_prefs::install(&host);
             privacy::install(&host);
+            update::install(&host);
             tabs::install(tabs::Tabs::new(container, host.clone(), cx.window.clone()));
             if tabs::CONTEXT_READY.load(Ordering::Acquire) {
                 tabs::send(tabs::Ev::Ready);
@@ -209,6 +218,7 @@ fn main() {
             }
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             tabs::start_sleep_timer();
+            store_glue::start_session_timer();
             let menus = serve_menus(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
@@ -241,17 +251,23 @@ fn main() {
             });
         })
         .unwrap();
+    let quit_at = tabs::QUIT_AT.lock().unwrap().unwrap_or_else(Instant::now);
+    eprintln!("kite: quit: window closed after {} ms", quit_at.elapsed().as_millis());
     store_glue::save_session();
     agent_runner::shutdown();
+    eprintln!("kite: quit: session saved, agents stopped after {} ms", quit_at.elapsed().as_millis());
 
-    // Browsers close asynchronously; let CEF finish before shutting down.
+    // Browsers close asynchronously; let CEF finish before shutting down. The timers stop first: they'd pump CEF
+    // from inside this loop's `do_message_loop_work`.
+    engine::stop_pump();
     let deadline = Instant::now() + Duration::from_secs(3);
     while tabs::LIVE_BROWSERS.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
         do_message_loop_work();
         std::thread::sleep(Duration::from_millis(10));
     }
-    engine::stop_pump();
+    eprintln!("kite: quit: browsers gone ({} left) after {} ms", tabs::LIVE_BROWSERS.load(Ordering::Acquire), quit_at.elapsed().as_millis());
     shutdown();
+    eprintln!("kite: quit: CEF shut down after {} ms", quit_at.elapsed().as_millis());
     drop(loader);
 }
 

@@ -190,7 +190,12 @@ pub fn invoke(name: &str, arg: &Value) {
         "clear_downloads" => crate::downloads::clear(),
         "respond_dialog" => {
             if let Some(tab) = v["tab"].as_u64() {
-                crate::dialogs::respond(tab, v["accept"].as_bool().unwrap_or(false), v["text"].as_str().map(str::to_string));
+                crate::dialogs::respond(
+                    tab,
+                    v["accept"].as_bool().unwrap_or(false),
+                    v["text"].as_str().map(str::to_string),
+                    v["password"].as_str().map(str::to_string),
+                );
             }
         }
         "zoom_in" => crate::zoom::step_app(1),

@@ -122,6 +122,6 @@ const KEY_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 fn open_url(url: String) {
     let url = crate::tabs::fix_url(&url);
     if crate::tabs::with(|t| t.open(crate::tabs::next_id(), &url)).is_none() {
-        crate::engine::run_after(std::time::Duration::from_millis(500), move || open_url(url));
+        crate::engine::run_after(std::time::Duration::from_millis(500), move || crate::main_thread::run(move || open_url(url)));
     }
 }

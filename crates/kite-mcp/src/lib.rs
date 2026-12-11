@@ -324,7 +324,7 @@ pub fn serve_http(
                     return;
                 } else if let Some(resp) = server.handle_from(&body, chat.as_deref(), client.as_deref()) {
                     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-                    let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header));
+                    let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header).with_chunked_threshold(usize::MAX));
                     return;
                 } else {
                     202

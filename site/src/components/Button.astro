@@ -1,0 +1,35 @@
+---
+// A link that looks like a button. `accent` is magenta, the default is white.
+const { href, accent = false, small = false, class: extra = '', ...rest } = Astro.props;
+const color = accent ? 'bg-accent text-paper hover:bg-accent-hover' : 'bg-paper text-ink hover:bg-white/90';
+const size = small ? 'h-10 px-4 text-base' : 'h-12 pl-5 pr-[18px] text-[17px]';
+---
+
+<a
+  href={href}
+  class:list={[
+    'group inline-flex shrink-0 items-center gap-3 rounded-lg font-semibold transition-[scale,background-color] duration-150 ease-out active:scale-[0.96]',
+    color,
+    size,
+    extra,
+  ]}
+  {...rest}
+>
+  <slot />
+  {
+    !small && (
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 11 11"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        aria-hidden="true"
+        class="transition-transform duration-150 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+      >
+        <path d="M.5 10.5 10 1M2.5 1H10v7.5" />
+      </svg>
+    )
+  }
+</a>

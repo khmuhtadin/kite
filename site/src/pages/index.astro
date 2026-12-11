@@ -1,0 +1,173 @@
+---
+import Base from '../layouts/Base.astro';
+import Hero from '../components/Hero.astro';
+import Ways from '../components/Ways.astro';
+import How from '../components/How.astro';
+import Label from '../components/Label.astro';
+import Squares from '../components/Squares.astro';
+import Button from '../components/Button.astro';
+import Agent from '../components/Agent.astro';
+import { DOWNLOAD_URL } from '../config';
+
+const agents = ['Claude Code', 'Codex', 'OpenCode', 'Gemini', 'OpenRouter', 'Ollama'];
+const files = [
+  ['MEMORY.md', 'index, read by every agent'],
+  ['preferences.md', 'prefers short answers'],
+  ['projects/shop.md', 'uses pnpm, deploys on Fridays'],
+  ['sites/tokopedia.md', 'filter is under Urutkan'],
+];
+const features = [
+  ['Spaces', 'Each space keeps its own tabs, pinned tabs and folders.'],
+  ['Split view', 'Up to four pages side by side in one tab row.'],
+  ['Tab sleep', 'Tabs you leave alone free their memory and keep a picture.'],
+  ['Import', 'Bookmarks, history, passwords and sign-ins from Chrome, Arc, Dia, Safari and more.'],
+];
+const questions = [
+  ['Is Kite free?', 'Yes. You pay only for the agents and API keys you already use.'],
+  ['Which agents does it work with?', 'Claude Code, Codex, ACP agents such as OpenCode and Gemini, and any OpenAI-compatible endpoint, including local models through Ollama or LM Studio.'],
+  ['Where does my data go?', 'Tabs, history and memory stay on your Mac. What an agent reads goes to that agent’s provider, as it would from a terminal.'],
+  ['Why only macOS?', 'Kite is built on native macOS parts. It needs macOS 15 or later on Apple Silicon.'],
+  ['macOS says Kite can’t be opened', 'Kite isn’t notarized by Apple yet. Open it once, then go to System Settings › Privacy & Security and press Open Anyway. After that it opens normally, and updates install from inside Kite.'],
+];
+const start = [
+  ['Download Kite', 'Open the disk image and drag Kite to Applications. The first time, allow it in System Settings › Privacy & Security.'],
+  ['Pick an agent you have', 'Kite finds Claude Code, Codex and ACP agents on your Mac.'],
+  ['Give it a job', 'Press Cmd E on any page and ask.'],
+];
+---
+
+<Base>
+  <Hero />
+  <main>
+    <Ways />
+    <How />
+
+    <section id="agents" class="bg-raised py-24 lg:py-26">
+      <div class="wrap flex flex-col gap-9">
+        <Label>Runs the agents you already have</Label>
+        <ul class="agents flex flex-wrap gap-x-11 gap-y-2 text-[clamp(2.5rem,5.3vw,4.75rem)] font-light leading-[1.15] tracking-[-0.03em]">
+          {agents.map((a) => <li class="flex items-center gap-[0.22em]"><Agent name={a} size={48} class="agent-logo" />{a}</li>)}
+        </ul>
+        <p class="max-w-[40rem] text-[19px] font-light leading-7 text-muted">
+          Kite has no agent of its own. It drives Claude Code, Codex, any ACP agent and any OpenAI-compatible endpoint,
+          with real file and shell access.
+        </p>
+      </div>
+    </section>
+
+    <section id="control" class="py-24 lg:py-30">
+      <div class="wrap grid items-center gap-14 lg:grid-cols-2 lg:gap-20">
+        <div class="flex flex-col gap-6">
+          <Label>Privacy and control</Label>
+          <h2 class="statement">It remembers. <span class="block">In plain files.</span></h2>
+          <p class="max-w-[31rem] text-[19px] font-light leading-7 text-muted">
+            What Kite learns is Markdown on your disk. Read it, edit it, revert a change or forget everything.
+          </p>
+        </div>
+        <div class="grid min-h-[460px] place-items-center rounded-2xl bg-raised p-6 ring-1 ring-line sm:p-14">
+          <div class="w-full max-w-[440px] rounded-xl bg-ink px-[22px] py-[18px] ring-1 ring-line-strong">
+            <p class="pb-3 text-sm text-muted">~/Kite/memory</p>
+            {
+              files.map(([name, note], i) => (
+                <p class="flex items-center justify-between gap-4 py-[11px]">
+                  <span class:list={[i === 0 && 'font-semibold']}>{name}</span>
+                  <span class="truncate text-sm text-muted">{note}</span>
+                </p>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="browser" class="bg-raised py-24 lg:py-28">
+      <div class="wrap flex flex-col gap-14">
+        <div class="flex flex-col gap-5">
+          <Label>Browser</Label>
+          <h2 class="statement">A real browser <span>underneath.</span></h2>
+        </div>
+        <ul class="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+          {
+            features.map(([name, text]) => (
+              <li class="flex flex-col gap-3.5">
+                <div class="rule" />
+                <h3 class="pt-1.5 text-[28px] font-bold leading-[34px] tracking-[-0.02em]">{name}</h3>
+                <p class="text-[17px] font-light leading-[26px] text-muted">{text}</p>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <section class="py-24 lg:py-30">
+      <div class="wrap grid gap-14 lg:grid-cols-[400px_minmax(0,1fr)] lg:gap-20">
+        <div class="flex flex-col gap-5">
+          <Label>Questions</Label>
+          <h2 class="statement">Good <span>to know.</span></h2>
+        </div>
+        <dl>
+          {
+            questions.map(([q, a]) => (
+              <div class="border-t border-line-strong py-[26px]">
+                <dt class="text-[22px] font-semibold leading-7">{q}</dt>
+                <dd class="max-w-[40rem] pt-2.5 text-[17px] font-light leading-[26px] text-muted">{a}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <section class="pt-28 lg:pt-36">
+      <div class="wrap flex flex-col gap-9">
+        <h2 class="text-[clamp(3.5rem,8vw,7rem)] font-bold leading-[1.1] tracking-[-0.03em]">
+          Download <span class="font-light text-accent">Kite</span>.
+        </h2>
+        <div class="flex flex-wrap items-center gap-5">
+          <Button href={DOWNLOAD_URL}>Download for macOS</Button>
+          <p class="text-muted">macOS 15 or later, Apple Silicon. Free.</p>
+        </div>
+        <ol class="grid gap-10 pt-10 md:grid-cols-3">
+          {
+            start.map(([title, text], i) => (
+              <li class="flex flex-col items-start gap-2.5">
+                <Squares lit={i + 1} />
+                <h3 class="pt-1 text-[22px] font-semibold leading-7">{title}</h3>
+                <p class="text-[17px] font-light leading-[26px] text-muted">{text}</p>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap pb-10 pt-20">
+    <div class="rule"></div>
+    <div class="flex flex-wrap items-center justify-between gap-4 pt-9 text-muted">
+      <p>Made by <a href="https://khaisa.studio" class="font-semibold text-paper">Khaisa Studio</a></p>
+      <nav class="flex gap-8">
+        <a href="#agents" class="transition-colors duration-150 hover:text-paper">Agents</a>
+        <a href="#browser" class="transition-colors duration-150 hover:text-paper">Browser</a>
+        <a href="#control" class="transition-colors duration-150 hover:text-paper">Control</a>
+      </nav>
+    </div>
+  </footer>
+</Base>
+
+<style>
+  /* The agents: the first is lit until another is pointed at. */
+  .agents :global(.agent-logo svg) {
+    width: 0.62em;
+    height: 0.62em;
+  }
+  .agents li {
+    color: var(--color-faint);
+    transition: color 150ms ease-out;
+  }
+  .agents:not(:has(li:hover)) li:first-child,
+  .agents li:hover {
+    color: var(--color-paper);
+  }
+</style>

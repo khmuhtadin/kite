@@ -2183,7 +2183,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kite-agents"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "kite-perm",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "kite-app"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "adblock",
  "anyhow",
@@ -2211,6 +2211,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications 0.3.2",
+ "ring",
  "security-framework",
  "serde",
  "serde_json",
@@ -2224,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "kite-automation"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2235,7 +2236,7 @@ dependencies = [
 
 [[package]]
 name = "kite-mcp"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2250,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "kite-perm"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -2259,7 +2260,7 @@ dependencies = [
 
 [[package]]
 name = "kite-store"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "ring",
@@ -5955,8 +5956,6 @@ dependencies = [
 [[package]]
 name = "zgx-text"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7241e9e0fc16ae7067aed771c969a60cf4761bc65b4370b998e90fbee41cbb77"
 dependencies = [
  "fontconfig-parser",
  "rustc-hash 2.1.4",

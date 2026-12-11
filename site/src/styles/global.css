@@ -1,0 +1,112 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/urbanist';
+
+@theme {
+  --font-sans: 'Urbanist Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #121212;
+  --color-raised: #181818;
+  --color-surface: #2d2d2d;
+  --color-paper: #ffffff;
+  --color-muted: rgb(255 255 255 / 0.65);
+  --color-faint: rgb(255 255 255 / 0.45);
+  --color-line: rgb(255 255 255 / 0.09);
+  --color-line-strong: rgb(255 255 255 / 0.14);
+  --color-glass: rgb(255 255 255 / 0.1);
+  --color-accent: #cc0059;
+  --color-accent-hover: #e0146b;
+  --color-accent-text: #ff5c9d;
+  --color-done: #5cd6a0;
+  --color-agent: #ff8a3d;
+  /* Moves on screen (the orbit, the cursor): mokapin's curve. Enters: a strong ease-out. */
+  --ease-brand: cubic-bezier(0.75, 0, 0.25, 1);
+  --ease-enter: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-ink);
+    color: var(--color-paper);
+    -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-weight: 400;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  [id] {
+    scroll-margin-top: 2rem;
+  }
+  :focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: rgb(204 0 89 / 0.3);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* The one accent shape: a small square, lit or not. */
+.sq {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  background: var(--color-line-strong);
+}
+.sq-lit {
+  background: var(--color-accent);
+}
+
+/* A hairline between rows. */
+.rule {
+  height: 1px;
+  background: var(--color-line-strong);
+}
+
+/* The page's column: 1440 at most, 80 px gutters on a desktop. */
+.wrap {
+  width: 100%;
+  max-width: 90rem;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+@media (width >= 48rem) {
+  .wrap {
+    padding-inline: 2.5rem;
+  }
+}
+@media (width >= 64rem) {
+  .wrap {
+    padding-inline: 5rem;
+  }
+}
+
+/* A section's statement: bold, then light. */
+.statement {
+  font-size: clamp(2.25rem, 4.2vw, 3.75rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+}
+.statement span {
+  font-weight: 300;
+}

@@ -115,7 +115,9 @@ fn apply_all() {
     }
     for ms in [50, 250] {
         crate::engine::run_after(std::time::Duration::from_millis(ms), || {
-            crate::tabs::with(|t| t.layout());
+            crate::main_thread::run(|| {
+                crate::tabs::with(|t| t.layout());
+            });
         });
     }
 }

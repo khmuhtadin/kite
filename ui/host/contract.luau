@@ -184,7 +184,7 @@ export type Download = {
 -- `kite.dialogs`: { PageDialog } a page's alert/confirm/prompt/leave-page, one per tab at most; the page is frozen
 --   until it is answered with `respond_dialog`.
 export type PageDialog = { tab: number, kind: string, message: string, default: string, url: string }
--- kind: "alert" | "confirm" | "prompt" | "beforeunload"
+-- kind: "alert" | "confirm" | "prompt" | "beforeunload" | "auth" (a site's sign-in; message: "host: realm")
 -- `kite.zoom`: { ui: number (1 = 100%), sites: { [string]: number } } `ui`: the whole app's zoom (Kite's UI and every
 --   page with it); `sites`: a site's own page zoom percent on top of it (absent = 100).
 -- `kite.private`: { tabs: { number }, locked: boolean } ids of private tabs (no history, cookies in memory, never
@@ -194,7 +194,7 @@ export type PageDialog = { tab: number, kind: string, message: string, default: 
 --   save_boost       arg: { host: string, css: string, js: string } (empty parts are removed)
 --   remove_boost     arg: string (host);  toggle_boost arg: string (host)
 --   cancel_download, open_download, reveal_download   arg: number (download id);  clear_downloads no arg
---   respond_dialog   arg: { tab: number, accept: boolean, text: string? }
+--   respond_dialog   arg: { tab: number, accept: boolean, text: string?, password: string? } (auth: text = user name)
 --   zoom_in, zoom_out, zoom_reset   no arg; the whole app, in steps 67..200%
 --   page_zoom_in, page_zoom_out, page_zoom_reset   no arg; the active page alone, remembered for its site
 --   set_ui_zoom      arg: number (0.67..2)
@@ -204,12 +204,12 @@ export type PageDialog = { tab: number, kind: string, message: string, default: 
 --   page_zoom_reset (⌥⌘0), new_private_tab (⌘⇧N)
 -- ── Spaces, pins, folders, archive, split, peek, switcher, tidy (feat/tabs) ─────────────────────────────────────
 -- More `kite.tabs` fields (Tab above):
---   space    number, the space the tab belongs to (a pinned tab shows in every space)
+--   space    number, the space the tab belongs to (pinned or not)
 --   pinned   boolean
 --   folder   number?, the Folder it is in
 --   bookmark number?, the bookmark it was opened from (action `open_bookmark { id, url }`: that bookmark's tab in the
 --            current space is selected, or opened in the space's profile); the bookmark's row stands for it
---   visible  boolean, shown in the current space (its own tabs, and the pinned ones of its profile)
+--   visible  boolean, in the current space
 --   folded   boolean, a closed folder above it hides it
 --   used     number, unix seconds it was last shown (auto-archive counts from it)
 --   preview  "host:preview<id>": the page's last screenshot, for a hover card (any tab not active that was shown once)
@@ -225,8 +225,8 @@ export type TabPlace = {
 }
 -- `kite.spaces`: { Space }; `kite.space`: number, the current space's id.
 export type Space = { id: number, name: string, icon: string, color: string }
--- `kite.folders`: { Folder }. space nil: the pinned area (every space). color set: a tab group (tinted).
-export type Folder = { id: number, name: string, space: number?, parent: number?, color: string?, open: boolean }
+-- `kite.folders`: { Folder }. pinned: in its space's pinned area. color set: a tab group (tinted).
+export type Folder = { id: number, name: string, space: number, pinned: boolean, parent: number?, color: string?, open: boolean }
 -- `kite.archive`: { Archived }, newest first: unpinned tabs closed after `kite.archive_hours` (number, 0 = never;
 --   default 12) unused. Separate from sleep.
 export type Archived = { url: string, title: string, closed: number }
@@ -246,7 +246,7 @@ export type Switcher = { tabs: { number }, index: number }
 -- Actions:
 --   new_space        arg: { name: string?, icon: string?, color: string? } (switches to it)
 --   edit_space       arg: { id: number, name: string?, icon: string?, color: string? }
---   delete_space     arg: number (its unpinned tabs close; never the last space)
+--   delete_space     arg: number (its unpinned tabs close, its pinned ones go to the first space left; never the last space)
 --   switch_space     arg: number (selects its most recent tab, or opens one)
 --   space_step       arg: 1 | -1 (next / previous space, wrapping; the sidebar's swipe)
 --   space_index      arg: number 1..9 (⌃1–9)
@@ -254,12 +254,12 @@ export type Switcher = { tabs: { number }, index: number }
 --   pin_tab          arg: { id: number?, pinned: boolean? } (nil id: the active tab; nil pinned: toggle; pinned: last
 --                    in the grid)
 --   new_folder       arg: { name: string?, pinned: boolean?, parent: number?, color: string?, tabs: { number }? }
---                    pinned: in the pinned area, else in the current space; color makes it a tab group
+--                    in the current space: its pinned area (pinned) or its tabs; color makes it a tab group
 --   edit_folder      arg: { id: number, name: string?, color: string | false | nil, open: boolean? } (open: fold)
 --   delete_folder    arg: number (its tabs and folders go to its parent)
 --   move_to_folder   arg: { tab: number, folder: number? } (a pinned-area folder pins the tab; nil: out of folders)
 --   move_tab         arg: { tab: number, before: number } (a tab dropped on tab `before`: just before it, in its
---                    folder, space or the pinned grid; pinned tabs keep this order in every space)
+--                    folder, space or the pinned grid)
 --   restore_archived arg: number (0-based index in `kite.archive`; reopens it as a tab)
 --   clear_archive    no arg
 --   set_archive_hours arg: number (0 = never)
@@ -955,9 +955,9 @@ end
 -- Engine (fx/impengine): `kite.bookmarks[]` gain `profile` (the Kite profile an import put them in; "default"
 --   otherwise); history and saved logins are tagged the same way and autofill offers the tab's profile's logins first.
 --   A new profile from an import gets `source` ("arc · Work");
---   importing the same source into "new" again reuses it. Favorites and pinned tabs go to the pinned grid; each
+--   importing the same source into "new" again reuses it. The profile gets a space named after it, with its Favorites pinned; each
 --   source space becomes a Kite space (its new tabs open in the profile) with its pinned tabs, folders and open tabs
---   (asleep); open tabs outside a space go to a space named after the profile. Nothing is added twice.
+--   (asleep); open tabs outside a space go to the profile's space. Nothing is added twice.
 --   `current.kind` is a `kinds` key; `done`/`total` count its items. `new_tab` with an `x-apple.systempreferences:`
 --   URL opens that System Settings pane instead of a tab.
 for _, name in { "scan_import_sources", "import_profiles", "cancel_import" } do
@@ -1084,6 +1084,18 @@ end
 --   clear_browsing_data  arg: { history: boolean?, cookies: boolean?, cache: boolean? } every profile's (private tabs
 --                        keep theirs); ends with a `kite.notice`
 for _, name in { "set_privacy", "clear_browsing_data" } do
+	table.insert(M.actions, name)
+end
+
+-- ── Updates (update.rs) ───────────────────────────────────────────────────────────────────────────────────────────
+-- `kite.update`: Update? The newer version the update feed names (signed by Kite's release key); nil: none.
+--   state "available", then after install_update "downloading" (progress 0..1), "installing" (Kite quits, the new
+--   app takes its place and opens) or "failed" (error says why; install_update tries again).
+export type Update = { version: string, notes: string, state: string, progress: number, error: string? }
+-- Actions:
+--   check_update    no arg: read the feed now; a `kite.notice` says when Kite is the latest
+--   install_update  no arg: download `kite.update`, swap the app and restart
+for _, name in { "check_update", "install_update" } do
 	table.insert(M.actions, name)
 end
 

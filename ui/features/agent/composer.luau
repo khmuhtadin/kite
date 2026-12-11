@@ -122,10 +122,10 @@ local function queue()
 	draft:set("")
 end
 
-local function queued(): { any }
+local queued = ui.computed(function(): { any }
 	local chat = H.chat:get()
 	return if chat then (chat :: any).queue or {} else {}
-end
+end)
 
 -- Messages waiting for the current turn to end, each with a remove button.
 local function queueList(): any
@@ -758,7 +758,7 @@ local function composer(size: number): any
 			opacity = ui.tween(lit, { from = 0, to = 1, duration = M.base, ease = M.ease.out }),
 		},
 		ui.show(function()
-			return #queued() > 0
+			return #queued:get() > 0
 		end, queueList),
 		contextChips(),
 		ui.show(listening, listeningStrip),

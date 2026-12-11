@@ -58,13 +58,36 @@ impl Default for Profiles {
 }
 
 impl Profiles {
-    /// A missing file: just `default`. An unreadable one panics: going on
-    /// without its profiles would delete their folders (`install`).
+    /// A missing file: just `default`. A damaged one is rebuilt from the profile folders: going on without its
+    /// profiles would delete their folders (`install`).
     pub fn load(path: &Path) -> Profiles {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Profiles::default(),
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Profiles::default(),
             Err(e) => panic!("{}: {e}", path.display()),
+        };
+        match serde_json::from_str::<Profiles>(&text) {
+            Ok(p) if p.exists(DEFAULT) => p,
+            other => {
+                // Damaged: kept aside as profiles.json.bad, and each profile folder (Web/profile-<id>) comes back
+                // under its id, so its sign-ins stay.
+                eprintln!("kite: {}: unreadable ({:?}), rebuilt from the profile folders", path.display(), other.err());
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+                let mut p = Profiles::default();
+                let web = path.parent().unwrap_or(Path::new(".")).join("Web");
+                for entry in std::fs::read_dir(web).into_iter().flatten().flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if let Some(id) = name.strip_prefix("profile-").filter(|id| *id != DEFAULT) {
+                        p.profiles.push(Profile { id: id.into(), name: id.into(), color: "gray".into(), source: None });
+                    }
+                }
+                // Written now: the next launch would otherwise find no file, keep only `default`, and delete the
+                // other folders (`install`).
+                if let Err(e) = p.save(path) {
+                    eprintln!("kite: {}: {e:#}", path.display());
+                }
+                p
+            }
         }
     }
 
@@ -276,15 +299,8 @@ pub fn set_space_profile(space: u64, profile: &str) {
     save(&st.saved);
     drop(st);
     publish();
-    // The bookmarks and the pinned tabs shown are the current space's profile's. The active tab may be a pinned
-    // one of the old profile, no longer shown: the space's own most recent tab takes over.
-    tabs::with(|t| {
-        if !t.active_id().is_some_and(|a| t.model.visible(a)) {
-            let space = t.model.space;
-            t.switch_space(space);
-        }
-        t.changed();
-    });
+    // The bookmarks shown are the current space's profile's.
+    tabs::with(|t| t.changed());
 }
 
 /// The profile new tabs of `space` open in (any thread).
@@ -515,6 +531,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("profiles.json")
+    }
+
+    #[test]
+    fn damaged_file_is_rebuilt_from_the_folders() {
+        let path = temp("damaged");
+        std::fs::create_dir_all(path.parent().unwrap().join("Web/profile-work")).unwrap();
+        std::fs::write(&path, "{\"profiles\": [").unwrap();
+        let p = Profiles::load(&path);
+        assert!(p.exists(DEFAULT) && p.exists("work"));
+        assert!(path.with_extension("json.bad").exists());
+        assert_eq!(Profiles::load(&path), p, "saved: the next launch keeps it");
     }
 
     #[test]

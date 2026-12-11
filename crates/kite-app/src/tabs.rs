@@ -50,8 +50,12 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub static SNAPSHOT: Mutex<Vec<TabInfo>> = Mutex::new(Vec::new());
 /// The session as saved at quit (store_glue::save_session): `{model, tabs, active}`.
 pub static SESSION: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Null);
+/// When quitting started (the log times each step of it).
+pub static QUIT_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The saved session was read back (restore): until then, saving would overwrite it with an empty one.
+pub static RESTORED: AtomicBool = AtomicBool::new(false);
 /// The peek's browser id (0: none), for its Esc (KiteKeyboard).
-static PEEK: AtomicU64 = AtomicU64::new(0);
+pub static PEEK: AtomicU64 = AtomicU64::new(0);
 /// Points between split panes.
 const SPLIT_GAP: f64 = 6.0;
 /// Points between the content's edges and a peek (its top room holds the peek's header card: tabtools.luau).
@@ -513,6 +517,7 @@ impl Tabs {
     fn restore(&mut self, saved: serde_json::Value) {
         if let Ok(model) = serde_json::from_value::<TabModel>(saved["model"].clone()) {
             self.model = model;
+            self.model.repair();
         }
         self.closed = serde_json::from_value(saved["closed"].clone()).unwrap_or_default();
         // Settings › General › On startup "Open a new tab": only pinned tabs and folders come back.
@@ -545,6 +550,7 @@ impl Tabs {
             None => self.open(next_id(), NEW_TAB_URL),
         }
         self.publish_model();
+        RESTORED.store(true, Ordering::Release);
     }
 
     /// A tab with no browser yet (an import's): it wakes when selected. The caller puts it in the model.
@@ -596,7 +602,12 @@ impl Tabs {
         let view = unsafe { Retained::retain(handle) }.expect("browser view");
         view.setAutoresizingMask(FULL_SIZE);
         view.setFrame(bounds);
-        let devtools = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id)))?;
+        let Some(devtools) = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id))) else {
+            // Nothing would own the browser: it must close, or quit waits for it forever.
+            view.setHidden(true);
+            crate::dialogs::close_browser(&browser);
+            return None;
+        };
         Some(Live { browser, view, _devtools: devtools })
     }
 
@@ -831,8 +842,9 @@ impl Tabs {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
         let Some(live) = tab.live.take() else { return };
         crate::cdp::forget(id);
+        crate::dialogs::forget(id);
         live.view.setHidden(true);
-        live.browser.host().unwrap().close_browser(1);
+        crate::dialogs::close_browser(&live.browser);
         tab.loading = false;
         tab.progress = 0.0;
         if let Some(image) = &tab.picture {
@@ -869,8 +881,9 @@ impl Tabs {
         let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t) && t != id).collect();
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return false };
         if let Some(live) = tab.live.take() {
+            crate::dialogs::forget(id);
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         if !home.is_empty() {
             tab.url = home;
@@ -913,10 +926,11 @@ impl Tabs {
         self.model.remove(id);
         crate::orchestra::forget_tab(id);
         crate::cdp::forget(id);
+        crate::dialogs::forget(id);
         crate::profiles::forget_tab(id);
         if let Some(live) = &tab.live {
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         if tab.shot_shown {
             self.host.image(&format!("shot{id}"), None);
@@ -1030,15 +1044,15 @@ impl Tabs {
         self.open_peek_in(url, &profile);
     }
 
-    /// A peek in `profile` (an extension's popup: the default profile, where extensions load).
-    pub fn open_peek_in(&mut self, url: &str, profile: &str) {
+    /// A peek in `profile` (an extension's popup: the default profile, where extensions load). Returns its id.
+    pub fn open_peek_in(&mut self, url: &str, profile: &str) -> Option<TabId> {
         if self.quitting {
-            return;
+            return None;
         }
         self.close_peek();
         let id = next_id();
         crate::profiles::set_tab(id, profile);
-        let Some(live) = self.create_browser(id, url) else { return };
+        let live = self.create_browser(id, url)?;
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);
         tab.loading = true;
@@ -1046,16 +1060,22 @@ impl Tabs {
         PEEK.store(id, Ordering::Release);
         self.changed();
         self.focus_page();
+        Some(id)
+    }
+
+    pub fn peek_id(&self) -> Option<TabId> {
+        self.peek.as_ref().map(|p| p.id)
     }
 
     pub fn close_peek(&mut self) {
         let Some(peek) = self.peek.take() else { return };
         PEEK.store(0, Ordering::Release);
         crate::cdp::forget(peek.id);
+        crate::dialogs::forget(peek.id);
         crate::profiles::forget_tab(peek.id);
         if let Some(live) = &peek.live {
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         self.changed();
         self.focus_page();
@@ -1109,8 +1129,9 @@ impl Tabs {
     }
 
     /// A tab's browser, for CDP (cdp.rs).
+    /// A tab's browser, or the peek's.
     pub fn browser(&self, id: TabId) -> Option<Browser> {
-        self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
+        self.tabs.iter().chain(&self.peek).find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
     }
 
     /// Every open page's browser, the peek's too.
@@ -1213,6 +1234,7 @@ impl Tabs {
             return;
         }
         self.quitting = true;
+        *QUIT_AT.lock().unwrap() = Some(std::time::Instant::now());
         crate::popups::close_all();
         // The window closes once the last browser has (Ev::Closed).
         let peek = self.peek.take();
@@ -1222,7 +1244,7 @@ impl Tabs {
             return;
         }
         for live in live {
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
     }
 
@@ -1231,7 +1253,7 @@ impl Tabs {
         crate::popups::close_all();
         let peek = self.peek.take();
         for live in self.tabs.drain(..).chain(peek).filter_map(|t| t.live) {
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
     }
 
@@ -1510,7 +1532,10 @@ wrap_life_span_handler! {
             1
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                crate::dialogs::closed(browser);
+            }
             LIVE_BROWSERS.fetch_sub(1, Ordering::AcqRel);
             crate::permissions::forget_tab(self.tab);
             send(Ev::Closed);
@@ -1644,7 +1669,7 @@ const PLAYING_JS: &str =
 
 /// Checks for idle tabs once a minute, from now on.
 pub fn start_sleep_timer() {
-    crate::engine::run_after(Duration::from_secs(60), || {
+    crate::engine::run_after(Duration::from_secs(60), || crate::main_thread::run(|| {
         let busy = crate::agent_runner::busy_chats();
         let taken = crate::agent_runner::taken_over_tabs();
         with(|t| {
@@ -1653,7 +1678,7 @@ pub fn start_sleep_timer() {
             t.release_agent_tabs(&busy, &taken);
         });
         start_sleep_timer();
-    });
+    }));
 }
 
 fn devtools(browser: &Browser, id: i32, method: &str, params: serde_json::Value) {

@@ -314,7 +314,17 @@ impl Server {
             self.set_current(tab);
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
-            let changed = page.navigate(s(&args, "url")?)?;
+            // A URL that can't load leaves no blank tab behind (a slow page or a dialog keeps its tab).
+            let changed = match page.navigate(s(&args, "url")?) {
+                Ok(changed) => changed,
+                Err(e) => {
+                    let refused = e.to_string().starts_with("navigate ") || e.to_string().starts_with("Page.navigate:");
+                    if refused {
+                        let _ = self.browser.close(tab);
+                    }
+                    return Err(e);
+                }
+            };
             self.browser.acted(chat, tab, name);
             let out = format!("opened tab {tab} (profile {profile})\n{changed}\n\n{}", page.snapshot()?);
             return Ok(text(self.browser.scrub(tab, out)));

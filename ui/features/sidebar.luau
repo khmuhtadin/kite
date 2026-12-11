@@ -1268,12 +1268,10 @@ local function splitRow(): any
 	}
 end
 
--- The pinned tiles: one row of tiles while they fit (at least 30 points each), wrapping after; three across at
--- most when there are few.
+-- The pinned tiles: three across, wrapping after.
 local GRID_GAP, TILE_H = 8, 40
 local function gridColumns(): number
-	local fit = math.max(math.floor((Sidebar.width() - 2 * PAD + GRID_GAP) / (30 + GRID_GAP)), 1)
-	return math.min(math.max(#Tabtools.pinned:get(), 3), fit)
+	return 3
 end
 local function tileWidth(): number
 	local n = gridColumns()
@@ -1426,7 +1424,7 @@ local function pinnedTile(id: number): any
 	}))) }
 end
 
--- Pinned tabs (in every space) as a grid of tiles. A tab dragged over it (a tile, or a row of the list) takes the
+-- The space's pinned tabs as a grid of tiles. A tab dragged over it (a tile, or a row of the list) takes the
 -- cell under the pointer, the other tiles making room as it moves; let go, it is pinned there. Dragged off the
 -- grid, the tiles go back. With none pinned it is empty.
 local function pinnedGrid(): any

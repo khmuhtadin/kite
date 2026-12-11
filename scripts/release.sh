@@ -9,7 +9,12 @@
 #   BUCKET  the R2 bucket (default kite-downloads), served at $BASE
 #   BASE    where the bucket's files are public (default https://dl.khaisa.studio)
 #   UPLOAD=0  build and sign only: the files stay in $TARGET/release-out
+#   SIGN_ID the code signing identity (default: the Apple Development certificate, by its SHA-1). A signature that
+#           stays the same across releases lets macOS remember "Always Allow" for the "Kite Safe Storage" keychain
+#           item; an ad-hoc one changes every build, and the password prompt comes back after each update.
 set -euo pipefail
+export SIGN_ID="${SIGN_ID:-6D8E386B7ED73A18D095503E4D35B6B64E55C0B7}"
+security find-identity -v -p codesigning | grep -q "$SIGN_ID" || { echo "no signing identity $SIGN_ID in the keychain"; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${TARGET:-$HOME/Projects/kite-target}"
 KEY="${KEY:-$HOME/.kite-release/update-key.pk8}"

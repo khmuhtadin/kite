@@ -60,6 +60,12 @@ pub static PEEK: AtomicU64 = AtomicU64::new(0);
 const SPLIT_GAP: f64 = 6.0;
 /// Points between the content's edges and a peek (its top room holds the peek's header card: tabtools.luau).
 const PEEK_INSET: (f64, f64) = (20.0, 74.0);
+/// An extension popup's page: in from the content's left, and from its top (under the popup's header; tabtools.luau
+/// `popupFrame`).
+const POPUP_INSET: (f64, f64) = (12.0, 60.0);
+/// Chrome's popup limits.
+const POPUP_MIN: (i32, i32) = (25, 25);
+const POPUP_MAX: (i32, i32) = (800, 600);
 
 pub fn next_id() -> TabId {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
@@ -80,6 +86,8 @@ pub enum Ev {
     /// A link ⇧-clicked: open it in a peek over the page.
     Peek(String),
     ClosePeek,
+    /// An extension popup's page wants this size (on_auto_resize).
+    PopupSize(TabId, f64, f64),
     /// The page uses the camera or microphone.
     Capturing(TabId, bool),
     /// A page took the keyboard (a click in it): a split pane becomes the active tab.
@@ -265,6 +273,11 @@ pub struct Tabs {
     pub model: TabModel,
     /// The page a link ⇧-clicked opened over the active one.
     peek: Option<Tab>,
+    /// Some: the peek is an extension's popup, this size (points): a small card by the top left, sized to its page
+    /// as Chrome sizes popups (CEF's auto-resize, `on_auto_resize`).
+    popup: Option<(f64, f64)>,
+    /// The popup's extension, for its header.
+    popup_name: String,
     /// ⌃Tab: the tabs in MRU order and the one picked so far.
     switcher: Option<(Vec<TabId>, usize)>,
     /// tidy_tabs is asking the agent.
@@ -287,6 +300,8 @@ impl Tabs {
             quitting: false,
             model: TabModel::default(),
             peek: None,
+            popup: None,
+            popup_name: String::new(),
             switcher: None,
             tidying: false,
             closed: Vec::new(),
@@ -364,6 +379,13 @@ impl Tabs {
             }
             Ev::Peek(url) => self.open_peek(&url),
             Ev::ClosePeek => self.close_peek(),
+            Ev::PopupSize(id, w, h) => {
+                if self.popup.is_some() && self.peek_id() == Some(id) {
+                    self.popup = Some((w, h));
+                    self.layout();
+                    self.publish_model();
+                }
+            }
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
             Ev::Focused(id) => {
                 if self.active != Some(id) && self.peek.is_none() && self.active.is_some_and(|a| self.model.split.contains(&a)) && self.model.split.contains(&id) {
@@ -487,8 +509,16 @@ impl Tabs {
         set("kite.archive_hours", json!(m.archive_hours));
         let split_shown = self.active.is_some_and(|a| m.split.contains(&a));
         set("kite.split", json!({"tabs": m.split, "ratios": m.ratios, "shown": split_shown, "gap": SPLIT_GAP}));
+        // A popup's size in Kite's UI points (the app's zoom over AppKit's).
+        let zoom = crate::zoom::ui();
+        let backdrop = self.active.and_then(|a| self.tabs.iter().find(|t| t.id == a)).and_then(|t| t.preview.clone());
+        let (cw, ch) = (self.container.bounds().size.width, self.container.bounds().size.height);
+        let popup = self.popup_size(cw, ch).map(|(w, h)| {
+            json!({"w": w / zoom, "h": h / zoom, "content_w": cw / zoom, "content_h": ch / zoom, "backdrop": backdrop})
+        });
         let peek = self.peek.as_ref().map(|p| {
-            json!({"id": p.id, "url": p.url, "title": if p.title.is_empty() { &p.url } else { &p.title }, "loading": p.loading})
+            let title = if self.popup.is_some() { &self.popup_name } else if p.title.is_empty() { &p.url } else { &p.title };
+            json!({"id": p.id, "url": p.url, "title": title, "loading": p.loading, "popup": popup})
         });
         set("kite.peek", json!(peek));
         let switcher = self.switcher.as_ref().map(|(tabs, index)| json!({"tabs": tabs, "index": index}));
@@ -701,8 +731,14 @@ impl Tabs {
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
-            let (x, y) = (PEEK_INSET.0 * zoom, PEEK_INSET.1 * zoom);
-            let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
+            let frame = match self.popup_size(w, h) {
+                // By the top left, under its header.
+                Some((pw, ph)) => NSRect::new(NSPoint::new(POPUP_INSET.0 * zoom, h - POPUP_INSET.1 * zoom - ph), NSSize::new(pw, ph)),
+                None => {
+                    let (x, y) = (PEEK_INSET.0 * zoom, PEEK_INSET.1 * zoom);
+                    NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)))
+                }
+            };
             show(live, frame, !covered, !covered, false);
         }
     }
@@ -1063,11 +1099,41 @@ impl Tabs {
         Some(id)
     }
 
+    /// An extension's popup: a peek that is a small card sized to its page (as in Chrome), not the large one.
+    pub fn open_popup(&mut self, url: &str, profile: &str, name: &str) -> Option<TabId> {
+        // The page under it is hidden (a page draws over Kite's own views, the popup's header too): its picture,
+        // taken now while it still shows, stands in for it.
+        let active = self.active;
+        if let Some(t) = self.tabs.iter_mut().find(|t| Some(t.id) == active) {
+            if let Some(live) = &t.live {
+                t.preview = Some(crate::previews::capture_preview(t.id, &live.browser));
+            }
+        }
+        let id = self.open_peek_in(url, profile)?;
+        if let Some(host) = self.browser(id).and_then(|b| b.host()) {
+            let min = Size { width: POPUP_MIN.0, height: POPUP_MIN.1 };
+            let max = Size { width: POPUP_MAX.0, height: POPUP_MAX.1 };
+            host.set_auto_resize_enabled(1, Some(&min), Some(&max));
+        }
+        self.popup = Some((360.0, 480.0));
+        self.popup_name = name.to_string();
+        self.changed();
+        Some(id)
+    }
+
+    /// The popup's size in content `w` x `h` (AppKit points): never past the content's edges.
+    fn popup_size(&self, w: f64, h: f64) -> Option<(f64, f64)> {
+        let zoom = crate::zoom::ui();
+        let (x, y) = (POPUP_INSET.0 * zoom, POPUP_INSET.1 * zoom);
+        self.popup.map(|(pw, ph)| (pw.min(w - 2.0 * x).max(1.0), ph.min(h - y - x).max(1.0)))
+    }
+
     pub fn peek_id(&self) -> Option<TabId> {
         self.peek.as_ref().map(|p| p.id)
     }
 
     pub fn close_peek(&mut self) {
+        self.popup = None;
         let Some(peek) = self.peek.take() else { return };
         PEEK.store(0, Ordering::Release);
         crate::cdp::forget(peek.id);
@@ -1084,6 +1150,13 @@ impl Tabs {
     /// The peek becomes a tab of its own, browser and all.
     pub fn peek_to_tab(&mut self) {
         let Some(peek) = self.peek.take() else { return };
+        // A popup becomes a whole tab: its page fills it again.
+        if self.popup.take().is_some() {
+            if let Some(host) = peek.live.as_ref().and_then(|l| l.browser.host()) {
+                host.set_auto_resize_enabled(0, None, None);
+                host.was_resized();
+            }
+        }
         PEEK.store(0, Ordering::Release);
         let id = peek.id;
         self.tabs.push(peek);
@@ -1414,6 +1487,13 @@ wrap_display_handler! {
             if let Some(url) = url {
                 send(Ev::FaviconUrl(self.tab, url));
             }
+        }
+
+        fn on_auto_resize(&self, _browser: Option<&mut Browser>, new_size: Option<&Size>) -> i32 {
+            if let Some(size) = new_size {
+                send(Ev::PopupSize(self.tab, size.width as f64, size.height as f64));
+            }
+            1
         }
 
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {

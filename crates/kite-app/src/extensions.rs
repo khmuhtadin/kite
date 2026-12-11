@@ -33,16 +33,32 @@ pub fn dir() -> PathBuf {
 /// other unpacked ones. Its `key` fixes its id.
 const SWITCH_DIR: &str = "KiteExtension";
 const SWITCH_URL: &str = "https://kite-extensions.invalid/";
+/// Its id, from its `key`.
+pub const SWITCH_ID: &str = "ccekpglbhemaedednhnnpibgghppnegm";
+/// Raise `version` here and in SWITCH_JS whenever SWITCH_JS changes (SWITCH_JS says why).
 const SWITCH_MANIFEST: &str = r#"{
   "manifest_version": 3,
   "name": "Kite",
-  "version": "1.0",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5vf26F7y0COq8VIYcx+/R+Y/8PdpFK1tQf/pekrhsgLVNoGOBghdB2xC+F5d1dJEm92kTpvRDtsL/vTZJOQ58g8Zwhn4L9NpNtf+ExtQ91PJYLsgnPPbs8Z9rExeNQoeeAXK4x7M117HO1P4uQDdcQsOYLEfIlkjwyRWN4Jo7BwMv4iBgi5QPky7K6FDX9uyAVyxr8NvOohOCcMzjaxm+BTcx2OkMwHPZrkHaV0V3Mp89d89IN2ONWnGWJY1FgF8bfLdCMaml8jnJXAgcieQuLXsK6x4Q0dMWOKCMki8SsHyo2P1Zv9hMsNJFS0fLj9ANOAliGvXnKHD8RschtM7UQIDAQAB",
-  "permissions": ["management", "cookies"],
+  "version": "2",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwfdzU2KhzQg/D7I/NeSaGVPmq0qjr9yQ+pSTGSZOBkhPBdz9ARJ5lyaTknM72hfByXQ2khNx6WOgAjU05u40yGfTeBm24wJ7d4LWKI8W4M6CVnPv2NbXRt1iXxyNLz4Gv9DEumhow0TSSr8SDkH6jYkYaGqdSld0zxiyHC1BwYsQeUngnva3x8vNhzdswy7EJxKwttUHAWbmFp4MJpLRIIvjazI77EdR04Y/bPi3QXXNhNZS03M7gCtIDK0mFmFMFrE325d4mYWwIrGwYlmLtnicGr3ENLTTQh9o71nuD9b7M653tyl3H0LVDg+JNWyXRVsLBFcHcDfHxs0jViXvZQIDAQAB",
+  "permissions": ["management", "cookies", "storage"],
   "host_permissions": ["https://kite-extensions.invalid/*"],
-  "background": {"service_worker": "switch.js"}
+  "background": {"service_worker": "switch.js"},
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["seen.js"], "run_at": "document_start"}]
 }"#;
+/// In every page (Kite's extension's content script): tell it the page shows, or stopped showing.
+const SEEN_JS: &str = r#"(() => {
+  const tell = () => chrome.runtime.sendMessage({ kite: "seen", visible: document.visibilityState === "visible" }).catch(() => {});
+  tell();
+  document.addEventListener("visibilitychange", tell);
+})();
+"#;
 const SWITCH_JS: &str = r#"// Kite (extensions.rs): this profile's extensions are the ones its "on" cookie lists, by id.
+
+// Chromium keeps running an extension's old service worker after the extension changed on disk: a worker older than
+// the manifest reloads the extension, which starts this one.
+const VERSION = "2";
+if (chrome.runtime.getManifest().version !== VERSION) chrome.runtime.reload();
 const URL = "https://kite-extensions.invalid/";
 async function apply() {
   const cookie = await chrome.cookies.get({ url: URL, name: "on" });
@@ -54,6 +70,26 @@ async function apply() {
   }
 }
 chrome.cookies.onChanged.addListener((change) => { if (change.cookie.domain === "kite-extensions.invalid") apply(); });
+
+// Chromium sees no browser window in Kite, so `chrome.tabs.query` finds no tab. Every page tells this extension
+// when it shows (seen.js), with the tab id Chromium gave it; extension_bridge.rs asks for them.
+async function seen() {
+  return (await chrome.storage.session.get("seen")).seen || { active: null, tabs: [] };
+}
+chrome.runtime.onMessage.addListener((m, sender) => {
+  if (!m || m.kite !== "seen" || !sender.tab) return;
+  seen().then((s) => {
+    const id = sender.tab.id;
+    s.tabs = s.tabs.filter((t) => t !== id).concat(id).slice(-200);
+    if (m.visible) s.active = id;
+    chrome.storage.session.set({ seen: s });
+  });
+});
+chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
+  if (!m || m.kite !== "tabs") return;
+  seen().then(reply);
+  return true;
+});
 chrome.runtime.onStartup.addListener(apply);
 chrome.runtime.onInstalled.addListener(apply);
 "#;
@@ -183,6 +219,7 @@ pub fn load_switch() -> String {
     let _ = std::fs::create_dir_all(&switch);
     let _ = std::fs::write(switch.join("manifest.json"), SWITCH_MANIFEST);
     let _ = std::fs::write(switch.join("switch.js"), SWITCH_JS);
+    let _ = std::fs::write(switch.join("seen.js"), SEEN_JS);
     adopt_orphans();
     let r = load_registry();
     let list: Vec<Extension> =
@@ -420,73 +457,6 @@ pub fn install(host: &ScriptHost) {
     }
 }
 
-/// Chromium's extension API finds no browser window in Kite, so `chrome.tabs.create` fails there, and a popup that
-/// opens its own page in a tab (a wallet's first run) stays blank. In the extension pages Kite opens, a failed
-/// `tabs.create` asks Kite for the tab instead: it calls `OPEN_BINDING` with the address (heard in cdp.rs).
-pub const OPEN_BINDING: &str = "kiteOpenTab";
-const OPEN_JS: &str = r#"(() => {
-  if (location.protocol !== 'chrome-extension:') return;
-  // The extension API may not be on the page yet when this runs: then again as the page's own scripts start.
-  const patch = () => {
-    if (!globalThis.chrome || !chrome.tabs) return false;
-    const create = chrome.tabs.create.bind(chrome.tabs);
-    chrome.tabs.create = (options, done) => {
-      const made = create(options).catch(() => {
-        const url = new URL((options && options.url) || 'about:blank', location.href).href;
-        kiteOpenTab(url);
-        return { id: -1, index: 0, windowId: -1, active: true, url };
-      });
-      if (done) made.then(done);
-      return made;
-    };
-    return true;
-  };
-  if (!patch()) document.addEventListener('readystatechange', patch, { once: true });
-})()"#;
-
-/// Take tab `tab` (opened blank) to extension page `url`, with the `tabs.create` stand-in in place first.
-fn go(tab: crate::tabs::TabId, url: String) {
-    use kite_automation::Cdp;
-    std::thread::spawn(move || {
-        let cdp = crate::cdp::TabCdp { tab };
-        // Start-up scripts only run with the Page domain on.
-        let went = (|| {
-            cdp.send("Page.enable", json!({}))?;
-            cdp.send("Page.addScriptToEvaluateOnNewDocument", json!({"source": OPEN_JS}))?;
-            cdp.send("Runtime.addBinding", json!({"name": OPEN_BINDING}))?;
-            cdp.send("Page.navigate", json!({"url": url}))
-        })();
-        if let Err(e) = went {
-            eprintln!("kite: extension page {url}: {e:#}");
-        }
-    });
-}
-
-/// An extension page asked for a tab (`OPEN_BINDING`; main thread, under a CEF callback): its own pages and the
-/// web open in the asking page's profile, and a popup that asked closes, as it would in Chrome.
-pub fn called(tab: crate::tabs::TabId, url: &str) {
-    let own = url.starts_with("chrome-extension://");
-    if !own && !url.starts_with("https://") && !url.starts_with("http://") {
-        return;
-    }
-    let url = url.to_string();
-    crate::main_thread::run(move || {
-        let profile = crate::profiles::of_tab(tab);
-        crate::tabs::with(|t| {
-            if t.peek_id() == Some(tab) {
-                t.close_peek();
-            }
-        });
-        if !own {
-            return crate::profiles::open(&profile, &url);
-        }
-        let id = crate::tabs::next_id();
-        crate::profiles::set_tab(id, &profile);
-        crate::tabs::with(|t| t.open(id, "about:blank"));
-        go(id, url);
-    });
-}
-
 /// The profile of the active tab (main thread).
 fn active_profile() -> String {
     crate::tabs::with(|t| t.active_id()).flatten().map(crate::profiles::of_tab).unwrap_or_else(|| DEFAULT.to_string())
@@ -499,7 +469,7 @@ pub fn invoke(name: &str, arg: &Value) {
     let profile = a["profile"].as_str().map(str::to_string).unwrap_or_else(active_profile);
     let notice = |text: String, kind: &str| agent_runner::notice(json!({"text": text, "kind": kind}));
     match name {
-        // Its popup in a peek over the page (in that profile), else its options page in a tab.
+        // Its popup in a small card over the page, sized to it (in that profile), else its options page in a tab.
         "extension_open" => {
             let Some(l) = list(&profile).into_iter().find(|l| l.extension.id == id) else {
                 return notice("This extension is not in this profile".into(), "info");
@@ -512,8 +482,8 @@ pub fn invoke(name: &str, arg: &Value) {
                 return notice(format!("{} is off in this profile", e.name), "info");
             }
             if let Some(popup) = e.popup {
-                if let Some(peek) = crate::tabs::with(|t| t.open_peek_in("about:blank", &profile)).flatten() {
-                    go(peek, format!("chrome-extension://{}/{popup}", e.id));
+                if let Some(peek) = crate::tabs::with(|t| t.open_popup("about:blank", &profile, &e.name)).flatten() {
+                    crate::extension_bridge::go(peek, format!("chrome-extension://{}/{popup}", e.id), true);
                 }
             } else if let Some(options) = e.options {
                 crate::profiles::open(&profile, &format!("chrome-extension://{}/{options}", e.id));
@@ -574,7 +544,10 @@ mod tests {
     #[test]
     fn switch_extension_has_a_fixed_id() {
         let manifest: Json = serde_json::from_str(SWITCH_MANIFEST).unwrap();
-        assert_eq!(extension_id(manifest["key"].as_str(), Path::new("/x")), "dbkppjpjcojjeadgkcpmljkhcghadigj");
+        assert_eq!(extension_id(manifest["key"].as_str(), Path::new("/x")), SWITCH_ID);
+        assert!(crate::extension_bridge::BRIDGE_JS.contains(SWITCH_ID));
+        let version = manifest["version"].as_str().unwrap();
+        assert!(SWITCH_JS.contains(&format!("const VERSION = \"{version}\";")), "SWITCH_JS and its manifest disagree");
     }
 
     #[test]

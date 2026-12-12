@@ -1036,6 +1036,7 @@ fn deliver(chat: i64, event: Option<Event>) {
     if let Some(Event::ToolCall { name, input, .. }) = &event {
         crate::timeline::record(chat, name, &summary(input));
     }
+    let streaming = matches!(event, Some(Event::Text(_)));
     main_thread::run(move || {
         // More after a Done (a steer started another turn) for a chat that was put away.
         if event.is_some() && with(|st| st.chats.contains_key(&chat)) == Some(false) && SESSIONS.working(chat) {
@@ -1106,6 +1107,25 @@ fn deliver(chat: i64, event: Option<Event>) {
                 st.tidy();
             }
         });
+        if streaming {
+            publish_soon();
+        } else {
+            publish();
+        }
+    });
+}
+
+thread_local! {
+    static PUBLISH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A streamed token: publish at most every 50 ms. Any other event publishes at once.
+fn publish_soon() {
+    if PUBLISH_PENDING.replace(true) {
+        return;
+    }
+    crate::engine::run_after(Duration::from_millis(50), || {
+        PUBLISH_PENDING.set(false);
         publish();
     });
 }

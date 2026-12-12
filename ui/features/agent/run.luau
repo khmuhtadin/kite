@@ -54,8 +54,7 @@ local function inRun(list: { any }, i: number): boolean
 end
 
 -- The run starting at message `first`: its messages, and whether it is the chat's last run.
-local function members(first: number): ({ any }, boolean)
-	local list = messages()
+local function scan(list: { any }, first: number): ({ any }, boolean)
 	local out, at = {}, nil
 	for i, m in list do
 		if m.id == first then
@@ -76,6 +75,23 @@ local function members(first: number): ({ any }, boolean)
 		end
 	end
 	return out, true
+end
+
+-- Scanned once per messages list: every row asks for its run on each tick.
+local cache = { list = nil :: any, runs = {} :: { [number]: { any } } }
+
+local function members(first: number): ({ any }, boolean)
+	local list = messages()
+	if cache.list ~= list then
+		cache.list, cache.runs = list, {}
+	end
+	local hit = cache.runs[first]
+	if not hit then
+		local out, last = scan(list, first)
+		hit = { out, last }
+		cache.runs[first] = hit
+	end
+	return hit[1], hit[2]
 end
 
 Run.ids = ui.computed(function(): { any }

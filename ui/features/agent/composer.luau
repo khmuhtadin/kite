@@ -690,6 +690,8 @@ end
 -- `size`: the send button's (32 in the panel, 40 full screen).
 local function composer(size: number): any
 	local focused = ui.state("composer_focused", false)
+	-- Characters per line of the field (the full-screen one is wider): the height guess.
+	local perLine = if size >= 40 then 72 else 36
 	-- One accent glow per view: a pending approval, a question, the subagents' tray or a live preview has it, not
 	-- the field.
 	local lit = ui.computed(function()
@@ -782,7 +784,7 @@ local function composer(size: number): any
 					local text = draft:get()
 					local lines = 1
 					for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
-						lines += math.floor(#line / 36)
+						lines += math.floor(#line / perLine)
 					end
 					local _, breaks = string.gsub(text, "\n", "")
 					lines += breaks

@@ -1,8 +1,10 @@
 --!strict
 -- How an agent reads in the interface: a display name ("Claude Code", "Kimi"), a short version ("2.1.337") out of
 -- what `--version` printed, and a chip with the agent's logo (kit/logos; a letter in its own tint when Kite has no
--- logo for it), with its sign-in square. `Names.model` makes a model id readable ("opus" → "Opus").
+-- logo for it), with its sign-in square. `Names.model` names a model: the name its agent gives it ("Opus 5.5"), else
+-- its id made readable.
 --   Names.name(agent)  Names.version(agent)  Names.chip(agent, size?, ground?)   ground: the colour around it
+--   Names.model(id, agent?)
 local T = require("../../kit/tokens")
 local Logos = require("../../kit/logos")
 local contract = require("../../host/contract")
@@ -20,6 +22,7 @@ local KNOWN: { [string]: string } = {
 	["acp:qwen"] = "Qwen Code",
 	["acp:copilot"] = "Copilot",
 	["acp:goose"] = "Goose",
+	["acp:agy"] = "Antigravity",
 }
 -- Each agent's chip hue (OKLCH degrees); others take the accent's.
 local HUES: { [string]: number } = {
@@ -28,6 +31,7 @@ local HUES: { [string]: number } = {
 	["acp:opencode"] = 280,
 	["acp:kimi"] = 230,
 	["acp:gemini"] = 255,
+	["acp:agy"] = 250,
 }
 local ACCENT_HUE = 7 -- #CC0059's hue
 
@@ -104,11 +108,19 @@ function Names.chip(a: AgentInfo?, size: number?, ground: string?): any
 	}
 end
 
--- "opus" → "Opus", "claude-sonnet-4-5" → "Sonnet 4.5", "gpt-5.1-codex-max" → "GPT-5.1 Codex Max",
--- "anthropic/claude-sonnet-4.5" → "Sonnet 4.5", nil → "Default".
-function Names.model(m: string?): string
+-- The name `agent` lists for model id `m` ("claude-opus-5-5" → "Opus 5.5"). Not listed: "opus" → "Opus",
+-- "claude-sonnet-4-5" → "Sonnet 4.5", "gpt-5.1-codex-max" → "GPT-5.1 Codex Max", "anthropic/claude-sonnet-4.5" →
+-- "Sonnet 4.5"; nil → "Default".
+function Names.model(m: string?, agent: AgentInfo?): string
 	if m == nil or m == "" then
 		return "Default"
+	end
+	if agent then
+		for _, x in agent.models do
+			if x.id == m then
+				return x.name
+			end
+		end
 	end
 	local id = string.match(m, "([^/]+)$") or m
 	local family, version = string.match(id, "^claude%-(%a+)%-([%d%-%.]+)")

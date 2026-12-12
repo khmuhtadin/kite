@@ -104,8 +104,10 @@ for _, e in { "fullscreen", "fullscreen:subagents", "panel:subagents-live" } do
 end
 local Full = require("./features/agent_full")
 -- The agent panel, simpler (fx/panel): the panel at 320, 420 and 520 px wide (the agent working), the title menu
--- over a long conversation, the loadouts popover, and Settings › Models.
-for _, e in { "panel:320", "panel:420", "panel:520", "panel:history", "panel:loadouts", "panel:loadouts-low", "panel:loadouts-medium", "panel:loadouts-max", "settings:models" } do
+-- over a long conversation, the loadouts popover and its models view, and Settings › Models (a Claude Code loadout,
+-- an Antigravity one, one whose model Claude Code no longer lists).
+for _, e in { "panel:320", "panel:420", "panel:520", "panel:history", "panel:loadouts", "panel:loadouts-low", "panel:loadouts-medium", "panel:loadouts-max",
+	"panel:loadouts-models", "settings:models", "settings:models-antigravity", "settings:models-stale" } do
 	table.insert(ENTRIES, e)
 end
 local Header = require("./features/agent/header")
@@ -231,6 +233,8 @@ ui.effect(function()
 	local memoryTab = pageName and string.match(pageName, "^memory%-(.+)$")
 	if pageName == "awareness-off" then
 		pageName = "assistant"
+	elseif pageName == "models-antigravity" or pageName == "models-stale" then
+		pageName = "models"
 	elseif pageName == "awareness" then
 		H.mock.set_awareness(true)
 		pageName, memoryTab = "memory", "awareness"
@@ -303,12 +307,19 @@ ui.effect(function()
 	Loadouts.open:set(false)
 	if e == "settings:models" then
 		ModelsPage.edit(1)
+	elseif e == "settings:models-antigravity" then
+		ModelsPage.edit(5)
+	elseif e == "settings:models-stale" then
+		ModelsPage.edit(6)
 	else
 		ModelsPage.editing:set(nil)
 	end
 	if e == "panel:history" or string.sub(e, 1, 14) == "panel:loadouts" then
 		ui.after(500, function()
 			(if e == "panel:history" then Header.menuOpen else Loadouts.open):set(true)
+			if e == "panel:loadouts-models" then
+				Loadouts.view:set("models")
+			end
 		end)
 	end
 	Bookmarks.folders:set(if e == "sidebar:bookmarks" then { ["Bookmarks Bar/Dev"] = true } else {})

@@ -115,12 +115,27 @@ return function(H: any): { [string]: any }
 	-- ── Sample data ─────────────────────────────────────────────────────────────────────────────────────────────
 	-- Names and versions as Rust publishes them: `--version`'s first line, raw.
 	H.agents:set({
-		{ id = "claude-code", name = "Claude Code", version = "2.1.337 (Claude Code)", signed_in = true, kind = "claude", models = { "opus", "sonnet", "haiku" } },
-		{ id = "codex", name = "Codex", version = "codex-cli 0.171.0", signed_in = true, kind = "codex", models = { "gpt-5-codex", "gpt-5", "gpt-5-mini" } },
+		{ id = "claude-code", name = "Claude Code", version = "2.1.337 (Claude Code)", signed_in = true, kind = "claude", models = {
+			{ id = "claude-fable-5-2", name = "Fable 5.2" },
+			{ id = "claude-opus-5-5", name = "Opus 5.5" },
+			{ id = "claude-sonnet-5-5", name = "Sonnet 5.5" },
+			{ id = "claude-haiku-5-5", name = "Haiku 5.5" },
+		} },
+		{ id = "codex", name = "Codex", version = "codex-cli 0.171.0", signed_in = true, kind = "codex", models = {
+			{ id = "gpt-5-codex", name = "GPT-5 Codex" },
+			{ id = "gpt-5", name = "GPT-5" },
+			{ id = "gpt-5-mini", name = "GPT-5 Mini" },
+		} },
+		{ id = "acp:agy", name = "agy", version = "1.5.25", signed_in = true, kind = "acp", models = {
+			{ id = "gemini-4-hydrogen-high", name = "Gemini 4 Hydrogen (High)" },
+			{ id = "gemini-4-hydrogen-xhigh", name = "Gemini 4 Hydrogen (XHigh)" },
+			{ id = "gemini-4-hydrogen-medium", name = "Gemini 4 Hydrogen (Medium)" },
+			{ id = "gemini-4-hydrogen-low", name = "Gemini 4 Hydrogen (Low)" },
+		} },
 		{ id = "acp:opencode", name = "opencode", version = "1.0.14", signed_in = true, kind = "acp", models = {} },
 		{ id = "acp:kimi", name = "kimi", version = "kimi, version 1.5", signed_in = true, kind = "acp", models = {} },
 		{ id = "acp:gemini", name = "gemini", version = "0.9.1", signed_in = false, kind = "acp", models = {} },
-		{ id = "openai:OpenRouter", name = "OpenRouter", version = "anthropic/claude-sonnet-4.5", signed_in = true, kind = "openai", models = { "anthropic/claude-sonnet-4.5" } },
+		{ id = "openai:OpenRouter", name = "OpenRouter", version = "anthropic/claude-sonnet-4.5", signed_in = true, kind = "openai", models = { { id = "anthropic/claude-sonnet-4.5", name = "anthropic/claude-sonnet-4.5" } } },
 	})
 	H.providers:set({
 		{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", has_key = true },
@@ -518,6 +533,7 @@ return function(H: any): { [string]: any }
 	mock.set_model = function(model: string?)
 		edit(function(chat)
 			chat.model = model
+			chat.model_used = model
 		end)
 	end
 	local notices = 0
@@ -728,7 +744,7 @@ return function(H: any): { [string]: any }
 			end
 		end)
 	end
-	mock.respond_dialog = function(arg: { tab: number, accept: boolean, text: string? })
+	mock.respond_dialog = function(arg: { tab: number, accept: boolean, text: string?, password: string? })
 		H.dialogs:update(function(list)
 			for i, d in list do
 				if d.tab == arg.tab then
@@ -819,8 +835,8 @@ return function(H: any): { [string]: any }
 	})
 	H.space:set(1)
 	H.folders:set({
-		{ id = 10, name = "Daily", space = nil, parent = nil, color = nil, open = true },
-		{ id = 11, name = "Reading", space = 1, parent = nil, color = "orange", open = true },
+		{ id = 10, name = "Daily", space = 1, pinned = true, parent = nil, color = nil, open = true },
+		{ id = 11, name = "Reading", space = 1, pinned = false, parent = nil, color = "orange", open = true },
 	})
 	H.archive:set({
 		{ url = "https://www.rust-lang.org/", title = "Rust Programming Language", closed = now - 3600 },
@@ -840,7 +856,7 @@ return function(H: any): { [string]: any }
 		local space = H.space:peek()
 		H.tabs:update(function(tabs)
 			for _, t in tabs :: { any } do
-				t.visible = t.pinned or t.space == space
+				t.visible = t.space == space
 			end
 		end)
 	end
@@ -943,7 +959,7 @@ return function(H: any): { [string]: any }
 			t.folder = a.folder
 			for _, f in H.folders:peek() do
 				if f.id == a.folder then
-					t.pinned = f.space == nil
+					t.pinned = f.pinned
 				end
 			end
 		end)
@@ -1725,9 +1741,9 @@ return function(H: any): { [string]: any }
 	end
 	if not H.folder(12) then
 		H.folders:update(function(folders)
-			table.insert(folders, { id = 12, name = "Lisbon trip", space = 1, parent = nil, color = "blue", open = true })
-			table.insert(folders, { id = 13, name = "Hotels", space = 1, parent = 12, color = nil, open = true })
-			table.insert(folders, { id = 14, name = "Later", space = 1, parent = nil, color = nil, open = false })
+			table.insert(folders, { id = 12, name = "Lisbon trip", space = 1, pinned = false, parent = nil, color = "blue", open = true })
+			table.insert(folders, { id = 13, name = "Hotels", space = 1, pinned = false, parent = 12, color = nil, open = true })
+			table.insert(folders, { id = 14, name = "Later", space = 1, pinned = false, parent = nil, color = nil, open = false })
 		end)
 	end
 	if privateTab == 0 then
@@ -1873,7 +1889,7 @@ return function(H: any): { [string]: any }
 		nextFolder += 1
 		local id = nextFolder
 		H.folders:update(function(folders)
-			table.insert(folders, { id = id, name = a.name or "Folder", space = if a.pinned then nil else H.space:peek(),
+			table.insert(folders, { id = id, name = a.name or "Folder", space = H.space:peek(), pinned = a.pinned == true,
 				parent = a.parent, color = a.color, open = true })
 		end)
 		for _, tab in a.tabs or {} do

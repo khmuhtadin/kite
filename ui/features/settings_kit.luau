@@ -181,13 +181,15 @@ function K.toggleRow(props: { title: string, note: any?, on: any, on_change: (bo
 	}
 end
 
--- A dropdown: the chosen option's label and a chevron; the menu lists the options, a check by the chosen one.
-function K.select(props: { label: string, value: any, options: { { any } }, on_pick: (any) -> (), w: number? }): any
-	local open = ui.state("settings_select_" .. props.label, false)
+-- A dropdown: the chosen option's label and a chevron; the menu lists the options ({ value, label, detail? }; the
+-- detail muted at the right), a check by the chosen one. `open`: a state of the caller's that opens it.
+function K.select(props: { label: string, value: any, options: { { any } }, on_pick: (any) -> (), w: number?, open: any? }): any
+	local open = props.open or ui.state("settings_select_" .. props.label, false)
 	local items: { any } = {}
 	for _, o in props.options do
 		table.insert(items, Menu.item {
 			label = o[2],
+			detail = o[3],
 			checked = function()
 				return read(props.value) == o[1]
 			end,

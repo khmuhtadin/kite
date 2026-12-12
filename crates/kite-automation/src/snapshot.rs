@@ -23,7 +23,7 @@ pub fn render(nodes: &[Value], passwords: &HashSet<i64>) -> String {
     let by_id: HashMap<&str, &Value> = nodes.iter().filter_map(|n| Some((n["nodeId"].as_str()?, n))).collect();
     let mut out = String::new();
     if let Some(root) = nodes.first() {
-        walk(root, &by_id, passwords, 0, "", &mut out);
+        walk(root, &by_id, passwords, 0, 0, "", &mut out);
     }
     if out.len() > MAX_SNAPSHOT {
         let mut cut = MAX_SNAPSHOT;
@@ -36,7 +36,14 @@ pub fn render(nodes: &[Value], passwords: &HashSet<i64>) -> String {
     out
 }
 
-fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, depth: usize, parent_name: &str, out: &mut String) {
+fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, depth: usize, nesting: usize, parent_name: &str, out: &mut String) {
+    if out.len() > MAX_SNAPSHOT {
+        return;
+    }
+    if nesting >= 256 {
+        out.push_str("... (snapshot nesting truncated)\n");
+        return;
+    }
     let role = n["role"]["value"].as_str().unwrap_or("");
     let name = n["name"]["value"].as_str().unwrap_or("").trim();
     let ignored = n["ignored"].as_bool().unwrap_or(false);
@@ -53,7 +60,7 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, dept
     }
     if ignored || (TRANSPARENT.contains(&role) && name.is_empty()) || role.is_empty() {
         for c in children() {
-            walk(c, by_id, passwords, depth, parent_name, out);
+            walk(c, by_id, passwords, depth, nesting + 1, parent_name, out);
         }
         return;
     }
@@ -100,7 +107,7 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, dept
         return;
     }
     for c in children() {
-        walk(c, by_id, passwords, depth + 1, &format!("{name} {value}"), out);
+        walk(c, by_id, passwords, depth + 1, nesting + 1, &format!("{name} {value}"), out);
     }
 }
 
@@ -112,4 +119,20 @@ pub fn clip(s: &str, max: usize) -> String {
     let mut t: String = s.chars().take(max).collect();
     t.push('…');
     t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deeply_nested_snapshots_are_bounded() {
+        let nodes: Vec<_> = (0..5000).map(|i| json!({
+            "nodeId": i.to_string(), "role": {"value": "generic"}, "childIds": [(i + 1).to_string()]
+        })).collect();
+        let text = render(&nodes, &HashSet::new());
+        assert!(text.contains("truncated"));
+        assert!(text.len() <= MAX_SNAPSHOT + 100);
+    }
 }

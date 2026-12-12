@@ -108,6 +108,7 @@ H.assistant = ui.shared("kite.assistant", {
 H.capabilities = ui.shared("kite.capabilities", { browser = true, web = true, subagents = true, outside_files = true } :: contract.Capabilities)
 H.privacy = ui.shared("kite.privacy", { block_ads = true, gpc = false, private_erase = true, offer_save_logins = true })
 H.version = ui.shared("kite.version", "")
+H.update = ui.shared("kite.update", nil :: contract.Update?)
 
 -- The project with id `id` (tracked), or nil.
 function H.project(id: number?): contract.Project?
@@ -129,7 +130,7 @@ H.tabIds = ui.computed(function(): { number }
 	return ids
 end)
 
--- The sidebar's rows (tracked), in order: the pinned area, then the current space. A number is a tab id; a string
+-- The sidebar's rows (tracked), in order: the current space's pinned area, then its tabs. A number is a tab id; a string
 -- "f<id>" is a folder's header. Tabs of the other spaces, and tabs under a closed folder, are left out.
 H.rows = ui.computed(function(): { any }
 	local tabs = H.tabs:get()
@@ -138,7 +139,7 @@ H.rows = ui.computed(function(): { any }
 	local rows = {}
 	local function area(pinned: boolean, parent: number?)
 		for _, f in folders do
-			if (f.space == nil) == pinned and (pinned or f.space == space) and f.parent == parent then
+			if f.pinned == pinned and f.space == space and f.parent == parent then
 				table.insert(rows, "f" .. f.id)
 				if f.open then
 					area(pinned, f.id)

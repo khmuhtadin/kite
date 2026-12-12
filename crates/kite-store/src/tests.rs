@@ -625,13 +625,17 @@ fn memory_distills_a_chat_with_a_fake_model() {
     assert!(!d.path().join(".zshrc").exists());
     assert!(s.memory_changes(10).unwrap().iter().all(|c| c.chat == Some(chat)));
 
-    // Distilled: nothing new until more is said; a reply without JSON is an error but still counts as done.
+    // Distilled: nothing new until more is said.
     assert!(s.memory_pending().unwrap().is_empty());
     assert!(s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().is_none());
     s.add_message(chat, "user", &json!({"role": "user", "text": "Thanks."})).unwrap();
     let (prompt, upto) = s.memory_distill_prompt(&dir, chat, "2026-12-05").unwrap().unwrap();
     assert!(!prompt.contains("Book me an aisle seat") && prompt.contains("user: Thanks."));
     assert!(s.memory_distill_apply(&dir, chat, upto, "Nothing to save.").is_err());
+    assert_eq!(s.memory_pending().unwrap(), [chat]);
+    assert!(s.memory_distill_apply(&dir, chat, upto, "[invalid]").is_err());
+    assert_eq!(s.memory_pending().unwrap(), [chat]);
+    assert_eq!(s.memory_distill_apply(&dir, chat, upto, "[]").unwrap(), 0);
     assert!(s.memory_pending().unwrap().is_empty());
 
     // "Don't remember this chat": what is said is skipped for good, even after it is switched back.

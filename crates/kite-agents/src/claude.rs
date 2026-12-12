@@ -44,6 +44,14 @@ pub fn mcp_config(cfg: &SessionConfig) -> Value {
     json!({"mcpServers": servers})
 }
 
+/// Claude Code's models, the default first: (`--model` id, name). Claude Code has no command that lists them.
+pub const MODELS: &[(&str, &str)] = &[
+    ("claude-fable-5-2", "Fable 5.2"),
+    ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-5", "Sonnet 5.5"),
+    ("claude-haiku-5-5", "Haiku 5.5"),
+];
+
 /// Claude Code's own subagent tool (`Task` before it was renamed `Agent`).
 pub const NATIVE_SUBAGENT_TOOLS: [&str; 2] = ["Agent", "Task"];
 
@@ -189,6 +197,12 @@ pub fn parse_line(v: &Value) -> Vec<Event> {
     match v["type"].as_str().unwrap_or("") {
         // A subagent's text is its own; its result comes back as the tool's result.
         "stream_event" if parent.is_some() => {}
+        // The model Claude Code runs (the full id, also when `--model` was an alias).
+        "system" if v["subtype"] == "init" => {
+            if let Some(m) = v["model"].as_str().filter(|m| !m.is_empty()) {
+                out.push(Event::Model(m.to_string()));
+            }
+        }
         "stream_event" => {
             let d = &v["event"]["delta"];
             match d["type"].as_str().unwrap_or("") {
@@ -347,6 +361,12 @@ mod tests {
         assert!(a.contains("--permission-mode default"), "{a}");
         assert!(a.contains("--model haiku") && a.contains("--resume abc") && a.contains("--plugin-dir /k"), "{a}");
         assert!(!a.contains("--effort"));
+    }
+
+    #[test]
+    fn init_names_the_model() {
+        let e = parse(r#"{"type":"system","subtype":"init","cwd":"/tmp","model":"claude-haiku-5-5","session_id":"c07b"}"#);
+        assert!(matches!(&e[..], [Event::Model(m)] if m == "claude-haiku-5-5"));
     }
 
     #[test]

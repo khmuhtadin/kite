@@ -71,13 +71,22 @@ fn item_of(meta: &Path) -> Option<PathBuf> {
 
 /// Move a file or folder into the bin. Returns where it went.
 pub fn move_to_bin(root: &Path, path: &Path) -> anyhow::Result<PathBuf> {
-    let original = std::fs::canonicalize(path)?;
+    let original = original_path(path)?;
     let dest = slot(root, &original)?;
     if let Err(e) = std::fs::rename(&original, &dest) {
         let _ = std::fs::remove_file(meta_path(&dest));
         return Err(e.into());
     }
     Ok(dest)
+}
+
+fn original_path(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_symlink() {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        Ok(parent.canonicalize()?.join(path.file_name().unwrap()))
+    } else {
+        path.canonicalize()
+    }
 }
 
 /// Everything in the bin, newest first.
@@ -240,7 +249,7 @@ pub fn bin_command(root: &Path, cmd: &str, cwd: &Path) -> Option<String> {
     let paths = rm_paths(cmd)?;
     let mut parts = Vec::new();
     for p in paths {
-        let abs = std::fs::canonicalize(cwd.join(&p)).ok()?;
+        let abs = original_path(&cwd.join(&p)).ok()?;
         let dest = slot(root, &abs).ok()?;
         parts.push(format!("mv -- {} {}", sh_quote(&abs.to_string_lossy()), sh_quote(&dest.to_string_lossy())));
     }
@@ -250,6 +259,32 @@ pub fn bin_command(root: &Path, cmd: &str, cwd: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binning_a_symlink_keeps_its_target() {
+        let d = tmp("symlinks");
+        let root = d.join("bin");
+        let target = d.join("target");
+        std::fs::write(&target, "keep").unwrap();
+        for (name, command) in [("direct", false), ("shell", true), ("dangling", false)] {
+            let link = d.join(name);
+            let points_to = if name == "dangling" { d.join("missing") } else { target.clone() };
+            std::os::unix::fs::symlink(&points_to, &link).unwrap();
+            if command {
+                let cmd = bin_command(&root, "rm shell", &d).unwrap();
+                assert!(std::process::Command::new("/bin/sh").args(["-c", &cmd]).status().unwrap().success());
+            } else {
+                let dest = move_to_bin(&root, &link).unwrap();
+                assert!(dest.is_symlink());
+            }
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+            assert!(!link.is_symlink());
+            let entry = list(&root).into_iter().find(|e| e.original == link.to_string_lossy()).unwrap();
+            assert_eq!(restore(&root, &entry.id).unwrap(), link);
+            assert_eq!(std::fs::read_link(&link).unwrap(), points_to);
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kite-bin-{}-{name}", std::process::id()));

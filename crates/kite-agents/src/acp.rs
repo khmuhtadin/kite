@@ -1,10 +1,10 @@
 //! Agent Client Protocol (gemini --acp, opencode acp, kimi acp, ...): JSON-RPC over stdio.
 //! Kite is the client: it serves fs/* and terminal/*, each one after an Event::Permission.
 use crate::proc::{self, Proc};
-use crate::{action, Event, Session, SessionConfig};
+use crate::{action, AgentModel, Event, Session, SessionConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -27,6 +27,10 @@ pub struct AcpSession {
     pending: Pending,
     terminals: Terminals,
     session_id: String,
+    /// The agent can resume or load a session, so `resume_id` gives the session id.
+    can_resume: bool,
+    /// Instructions for the first prompt, for agents that take no system prompt (see `SessionConfig.system_prompt`).
+    preface: Arc<Mutex<String>>,
     next_id: Arc<AtomicU64>,
     /// session/prompt requests not answered yet.
     in_flight: Arc<AtomicU64>,
@@ -35,19 +39,26 @@ pub struct AcpSession {
 
 impl AcpSession {
     pub fn start(name: &str, command: &[String], cfg: SessionConfig) -> anyhow::Result<Self> {
-        let Proc { child, stdin, mut stdout, stderr } = proc::spawn(command, &cfg.cwd, &[])?;
-        let init = json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true},
-            "clientInfo": {"name": "kite", "version": env!("CARGO_PKG_VERSION")},
-        });
-        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
-        proc::wait_result(&mut stdout, 1).map_err(|e| anyhow::anyhow!("{name} initialize: {e} {}", proc::exit_error(&stderr)))?;
-        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": new_session_params(&cfg)}))?;
-        let res = proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("{name} session/new: {e}"))?;
-        let session_id = res["sessionId"].as_str().unwrap_or("").to_string();
+        let Proc { mut child, stdin, mut stdout, stderr } = proc::spawn(command, &cfg.cwd, &[])?;
+        let opened = open(name, command, &stdin, &mut stdout, &stderr, &cfg).and_then(|o| configure(name, &stdin, &mut stdout, &o, &cfg).map(|_| o));
+        let opened = match opened {
+            Ok(o) => o,
+            Err(e) => {
+                proc::kill_group(child.id());
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
+        let (session_id, can_resume) = (opened.session_id, opened.can_resume);
+        let preface = Arc::new(Mutex::new(if opened.system_prompt { String::new() } else { cfg.system_prompt.clone() }));
 
         let (tx, rx) = channel();
+        // The model it runs: the one Kite set, else its default (first in its offer).
+        let used = cfg.model.clone().or_else(|| read_offer(&opened.reply).models.first().map(|m| m.id.clone()));
+        if let Some(m) = used {
+            let _ = tx.send(Event::Model(m));
+        }
         let pending: Pending = Arc::default();
         let terminals: Terminals = Arc::default();
         let in_flight = Arc::new(AtomicU64::new(0));
@@ -89,29 +100,203 @@ impl AcpSession {
                 let _ = tx.send(Event::Error(proc::exit_error(&stderr)));
             }
         });
-        Ok(AcpSession { child, stdin, rx, pending, terminals, session_id, next_id: Arc::new(AtomicU64::new(10)), in_flight, cfg })
+        Ok(AcpSession { child, stdin, rx, pending, terminals, session_id, can_resume, preface, next_id: Arc::new(AtomicU64::new(10)), in_flight, cfg })
     }
 }
 
+/// What `open` learned: the session, the agent's reply to session/new (or resume/load) and what it supports.
+struct Opened {
+    session_id: String,
+    reply: Value,
+    can_resume: bool,
+    can_close: bool,
+    /// The agent takes `_meta.antigravity.systemPrompt.append` (Antigravity).
+    system_prompt: bool,
+}
+
+/// initialize, then session/new, or session/resume (session/load) when `cfg.resume` is set and the agent can.
+fn open(name: &str, command: &[String], stdin: &Mutex<ChildStdin>, stdout: &mut impl BufRead, stderr: &Mutex<String>, cfg: &SessionConfig) -> anyhow::Result<Opened> {
+    let init = json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true},
+        "clientInfo": {"name": "kite", "version": env!("CARGO_PKG_VERSION")},
+    });
+    proc::write_json(stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
+    let init = proc::wait_result(stdout, 1).map_err(|e| anyhow::anyhow!("{name} initialize: {e} {}", proc::exit_error(stderr)))?;
+    let caps = &init["agentCapabilities"];
+    let system_prompt = caps["_meta"]["antigravity"]["systemPrompt"]["append"] == true;
+    let (resume, load) = (caps["sessionCapabilities"]["resume"].is_object(), caps["loadSession"] == true);
+    let mut params = new_session_params(cfg);
+    if system_prompt && !cfg.system_prompt.is_empty() {
+        params["_meta"] = json!({"antigravity": {"systemPrompt": {"append": cfg.system_prompt}}});
+    }
+    let method = match &cfg.resume {
+        Some(id) if resume || load => {
+            params["sessionId"] = json!(id);
+            if resume { "session/resume" } else { "session/load" }
+        }
+        _ => "session/new",
+    };
+    proc::write_json(stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}))?;
+    let reply = proc::wait_result(stdout, 2).map_err(|e| {
+        // Antigravity answers this (-32000) when nobody signed in; its own CLI signs in.
+        if e.to_string().contains("Authentication required") {
+            let bin = command.first().and_then(|c| c.rsplit('/').next()).unwrap_or(name);
+            anyhow::anyhow!("{name}: Authentication required. Run `{bin}` in Terminal once and sign in.")
+        } else {
+            anyhow::anyhow!("{name} {method}: {e}")
+        }
+    })?;
+    let session_id = match method {
+        "session/new" => reply["sessionId"].as_str().unwrap_or("").to_string(),
+        _ => cfg.resume.clone().unwrap_or_default(),
+    };
+    let can_close = caps["sessionCapabilities"]["close"].is_object();
+    Ok(Opened { session_id, reply, can_resume: resume || load, can_close, system_prompt })
+}
+
+/// Apply `cfg.model`, `cfg.effort` and the `default` mode to the opened session (a resumed one starts on the
+/// agent's default model again). A value the agent rejects fails the start with its message. The model goes
+/// first: Antigravity's model ids carry a thought level of their own.
+fn configure(name: &str, stdin: &Mutex<ChildStdin>, stdout: &mut impl BufRead, o: &Opened, cfg: &SessionConfig) -> anyhow::Result<()> {
+    let mut id = 3;
+    let mut call = |method: &str, params: Value| -> anyhow::Result<()> {
+        proc::write_json(stdin, &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        proc::wait_result(stdout, id)?;
+        id += 1;
+        Ok(())
+    };
+    let sid = &o.session_id;
+    if let Some(m) = &cfg.model {
+        let r = if o.reply["models"]["availableModels"].is_array() {
+            call("session/set_model", json!({"sessionId": sid, "modelId": m}))
+        } else if let Some(opt) = config_option(&o.reply, "model") {
+            call("session/set_config_option", json!({"sessionId": sid, "configId": opt["id"], "value": m}))
+        } else {
+            Err(anyhow::anyhow!("the agent offers no model choice"))
+        };
+        r.map_err(|e| anyhow::anyhow!("{name} model {m}: {e}"))?;
+    }
+    // Agents without a thought level ignore the effort.
+    if let (Some(e), Some(opt)) = (&cfg.effort, config_option(&o.reply, "thought_level")) {
+        call("session/set_config_option", json!({"sessionId": sid, "configId": opt["id"], "value": e})).map_err(|err| anyhow::anyhow!("{name} effort {e}: {err}"))?;
+    }
+    // Every edit and command must come to Kite's approver, also in Full Access (Kite answers allow there).
+    let modes = &o.reply["modes"];
+    let has_default = modes["availableModes"].as_array().into_iter().flatten().any(|m| m["id"] == "default");
+    if has_default && modes["currentModeId"] != "default" {
+        call("session/set_mode", json!({"sessionId": sid, "modeId": "default"})).map_err(|e| anyhow::anyhow!("{name} mode default: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The `configOptions` entry of this category (`model`, `thought_level`, `mode`).
+fn config_option<'a>(reply: &'a Value, category: &str) -> Option<&'a Value> {
+    reply["configOptions"].as_array()?.iter().find(|o| o["category"] == category)
+}
+
+/// A select option's choices; grouped options (`[{group, name, options: [...]}]`) are flattened.
+fn option_values(opt: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    for o in opt["options"].as_array().into_iter().flatten() {
+        match o["options"].as_array() {
+            Some(group) => out.extend(group),
+            None => out.push(o),
+        }
+    }
+    out
+}
+
+/// What an ACP agent offers at `session/new` (its models, efforts and modes).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AcpOffer {
+    /// The agent's models, its current (default) one first.
+    pub models: Vec<AgentModel>,
+    /// Its `thought_level` values, in its order; empty: no effort choice.
+    pub efforts: Vec<String>,
+    /// Its session modes (ids).
+    pub modes: Vec<String>,
+}
+
+/// Start agent `name` (`command`) in `$HOME`, read what `session/new` offers, close the session, stop the agent.
+/// Gives up after 20 s.
+pub fn offer(name: &str, command: &[String]) -> anyhow::Result<AcpOffer> {
+    let cfg = SessionConfig { cwd: std::env::var("HOME")?.into(), ..Default::default() };
+    let Proc { mut child, stdin, mut stdout, stderr } = proc::spawn(command, &cfg.cwd, &[])?;
+    let (tx, rx) = channel();
+    let (agent, command) = (name.to_string(), command.to_vec());
+    std::thread::spawn(move || {
+        let r = open(&agent, &command, &stdin, &mut stdout, &stderr, &cfg).map(|o| {
+            // Agents keep sessions on disk; this one is not wanted again.
+            if o.can_close {
+                let close = json!({"jsonrpc": "2.0", "id": 3, "method": "session/close", "params": {"sessionId": o.session_id}});
+                if proc::write_json(&stdin, &close).is_ok() {
+                    let _ = proc::wait_result(&mut stdout, 3);
+                }
+            }
+            read_offer(&o.reply)
+        });
+        let _ = tx.send(r);
+    });
+    let r = rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| Err(anyhow::anyhow!("{name} did not answer in 20 s")));
+    proc::kill_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+    r
+}
+
+/// What a session/new reply offers. Models from `models.availableModels`, else the `model` config option, the
+/// current one first; efforts from the `thought_level` option; modes from `modes`, else the `mode` option.
+pub fn read_offer(reply: &Value) -> AcpOffer {
+    let model = |id: &Value, name: &Value| -> Option<AgentModel> {
+        let id = id.as_str()?.to_string();
+        Some(AgentModel { name: name.as_str().unwrap_or(&id).to_string(), id })
+    };
+    let (mut models, current) = match (reply["models"]["availableModels"].as_array(), config_option(reply, "model")) {
+        (Some(list), _) => (list.iter().filter_map(|m| model(&m["modelId"], &m["name"])).collect(), &reply["models"]["currentModelId"]),
+        (None, Some(opt)) => (option_values(opt).into_iter().filter_map(|v| model(&v["value"], &v["name"])).collect(), &opt["currentValue"]),
+        (None, None) => (Vec::new(), &Value::Null),
+    };
+    if let Some(i) = models.iter().position(|m| current.as_str() == Some(m.id.as_str())) {
+        let m = models.remove(i);
+        models.insert(0, m);
+    }
+    let values = |category: &str| -> Vec<String> {
+        let opt = config_option(reply, category);
+        opt.map(option_values).unwrap_or_default().into_iter().filter_map(|v| v["value"].as_str().map(String::from)).collect()
+    };
+    let mut modes: Vec<String> = reply["modes"]["availableModes"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+    if modes.is_empty() {
+        modes = values("mode");
+    }
+    AcpOffer { models, efforts: values("thought_level"), modes }
+}
+
 /// session/prompt. A prompt still running is cancelled first (it ends with its own Done): ACP has no steering.
-fn prompt(stdin: &Mutex<ChildStdin>, next_id: &AtomicU64, in_flight: &AtomicU64, session: &str, text: &str) -> anyhow::Result<()> {
+/// `preface` (instructions not given as a system prompt) goes before the first prompt only.
+fn prompt(stdin: &Mutex<ChildStdin>, next_id: &AtomicU64, in_flight: &AtomicU64, preface: &Mutex<String>, session: &str, text: &str) -> anyhow::Result<()> {
     if in_flight.load(Ordering::Relaxed) > 0 {
         proc::write_json(stdin, &json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}))?;
     }
     in_flight.fetch_add(1, Ordering::Relaxed);
     let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let text = format!("{}{text}", std::mem::take(&mut *preface.lock().unwrap()));
     let params = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
     proc::write_json(stdin, &json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params}))
 }
 
 impl Session for AcpSession {
     fn send(&mut self, text: &str) -> anyhow::Result<()> {
-        prompt(&self.stdin, &self.next_id, &self.in_flight, &self.session_id, text)
+        prompt(&self.stdin, &self.next_id, &self.in_flight, &self.preface, &self.session_id, text)
     }
 
     fn sender(&self) -> crate::Sender {
-        let (stdin, next_id, in_flight, session) = (self.stdin.clone(), self.next_id.clone(), self.in_flight.clone(), self.session_id.clone());
-        Box::new(move |text| prompt(&stdin, &next_id, &in_flight, &session, text))
+        let (stdin, next_id, in_flight, preface, session) = (self.stdin.clone(), self.next_id.clone(), self.in_flight.clone(), self.preface.clone(), self.session_id.clone());
+        Box::new(move |text| prompt(&stdin, &next_id, &in_flight, &preface, &session, text))
+    }
+
+    fn resume_id(&self) -> Option<String> {
+        Some(self.session_id.clone()).filter(|id| self.can_resume && !id.is_empty())
     }
 
     fn next_event(&mut self) -> Option<Event> {
@@ -444,23 +629,124 @@ mod tests {
         assert_eq!(new_session_params(&cfg)["mcpServers"][0], json!({"name": "fs", "command": "fs-mcp", "args": [], "env": [{"name": "A", "value": "1"}]}));
     }
 
+    /// Antigravity 1.5.25 (`agy acp`), recorded 2026-12-12.
+    const AGY_INIT: &str = r#"{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true},"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}},"auth":{"logout":{}},"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true},"autoReview":true}}},"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.25"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}"#;
+    const AGY_NEW: &str = r#"{"sessionId":"9d25fb94","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"},{"modelId":"gemini-4-hydrogen-xhigh","name":"Gemini 4 Hydrogen (XHigh)"},{"modelId":"gemini-4-hydrogen-medium","name":"Gemini 4 Hydrogen (Medium)"},{"modelId":"gemini-4-hydrogen-low","name":"Gemini 4 Hydrogen (Low)"}],"currentModelId":"gemini-4-hydrogen-high"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"accept-edits","name":"Accept edits"},{"id":"auto","name":"Auto"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen"}]},{"id":"thought_level","name":"Thinking Level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]},{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"accept-edits","name":"Accept edits"},{"value":"auto","name":"Auto"},{"value":"plan","name":"Plan"}]}],"_meta":{"antigravity":{"tier":{"name":"Antigravity Starter Quota","id":"free-tier","upgradeUri":"https://antigravity.google/g1-upgrade"}}}}"#;
+
+    fn ids(o: &AcpOffer) -> Vec<&str> {
+        o.models.iter().map(|m| m.id.as_str()).collect()
+    }
+
+    #[test]
+    fn offers() {
+        let o = read_offer(&serde_json::from_str(AGY_NEW).unwrap());
+        assert_eq!(ids(&o), ["gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low"]);
+        assert_eq!(o.models[3].name, "Gemini 4 Hydrogen (Low)");
+        assert_eq!(o.efforts, ["low", "medium", "high", "xhigh"]);
+        assert_eq!(o.modes, ["default", "accept-edits", "auto", "plan"]);
+
+        // Gemini CLI style: only `models`, the current one not first.
+        let o = read_offer(&json!({"sessionId": "s", "models": {"availableModels": [{"modelId": "gemini-flash", "name": "Flash"}, {"modelId": "gemini-pro"}], "currentModelId": "gemini-pro"}}));
+        assert_eq!(ids(&o), ["gemini-pro", "gemini-flash"]);
+        assert_eq!(o.models[0].name, "gemini-pro", "no name: the id");
+        assert!(o.efforts.is_empty() && o.modes.is_empty());
+
+        // Only `configOptions`, with grouped model options.
+        let o = read_offer(&json!({"sessionId": "s", "configOptions": [
+            {"id": "m", "category": "model", "type": "select", "currentValue": "b", "options": [{"group": "g", "name": "G", "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]},
+            {"id": "mode", "category": "mode", "type": "select", "currentValue": "build", "options": [{"value": "build", "name": "Build"}, {"value": "plan", "name": "Plan"}]},
+        ]}));
+        assert_eq!(ids(&o), ["b", "a"]);
+        assert_eq!(o.modes, ["build", "plan"]);
+
+        assert_eq!(read_offer(&json!({"sessionId": "s"})), AcpOffer::default());
+    }
+
+    /// Runs open + configure against canned agent replies; returns the result and the requests Kite sent.
+    fn handshake(replies: &[Value], cfg: &SessionConfig) -> (anyhow::Result<Opened>, Vec<Value>) {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!("kite-acp-open-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let mut child = Command::new("/bin/sh").arg("-c").arg(format!("cat > {}", path.display())).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = Mutex::new(child.stdin.take().unwrap());
+        // A reply {"error": "msg"} becomes a JSON-RPC error.
+        let line = |i: usize, r: &Value| match r["error"].as_str() {
+            Some(msg) => json!({"jsonrpc": "2.0", "id": i + 1, "error": {"code": -32000, "message": msg}}),
+            None => json!({"jsonrpc": "2.0", "id": i + 1, "result": r}),
+        };
+        let lines: String = replies.iter().enumerate().map(|(i, r)| format!("{}\n", line(i, r))).collect();
+        let mut stdout = std::io::Cursor::new(lines);
+        let command = ["/Users/x/.local/bin/agy".to_string(), "acp".to_string()];
+        let r = open("agy", &command, &stdin, &mut stdout, &Mutex::default(), cfg).and_then(|o| configure("agy", &stdin, &mut stdout, &o, cfg).map(|_| o));
+        drop(stdin);
+        child.wait().unwrap();
+        let sent = std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        (r, sent)
+    }
+
+    #[test]
+    fn opens_with_model_effort_and_instructions() {
+        let (init, new): (Value, Value) = (serde_json::from_str(AGY_INIT).unwrap(), serde_json::from_str(AGY_NEW).unwrap());
+        let cfg = SessionConfig { cwd: "/p".into(), model: Some("gemini-4-hydrogen-low".into()), effort: Some("xhigh".into()), system_prompt: "Be brief.".into(), ..Default::default() };
+        let (r, sent) = handshake(&[init.clone(), new.clone(), json!({}), json!({})], &cfg);
+        let o = r.unwrap();
+        assert_eq!((o.session_id.as_str(), o.can_resume, o.system_prompt), ("9d25fb94", true, true));
+        let methods: Vec<&str> = sent.iter().map(|v| v["method"].as_str().unwrap()).collect();
+        assert_eq!(methods, ["initialize", "session/new", "session/set_model", "session/set_config_option"]);
+        assert_eq!(sent[1]["params"]["_meta"]["antigravity"]["systemPrompt"]["append"], "Be brief.");
+        assert_eq!(sent[2]["params"], json!({"sessionId": "9d25fb94", "modelId": "gemini-4-hydrogen-low"}));
+        assert_eq!(sent[3]["params"], json!({"sessionId": "9d25fb94", "configId": "thought_level", "value": "xhigh"}));
+
+        // A model the agent rejects fails the start with its message.
+        let cfg = SessionConfig { model: Some("bogus".into()), ..Default::default() };
+        let (r, _) = handshake(&[init.clone(), new.clone(), json!({"error": "Unknown model ID: bogus"})], &cfg);
+        assert_eq!(r.err().unwrap().to_string(), "agy model bogus: Unknown model ID: bogus");
+
+        // Only a `model` config option: set through it.
+        let new = json!({"sessionId": "s", "configOptions": [{"id": "model", "category": "model", "options": [{"value": "a"}]}], "modes": {"currentModeId": "auto", "availableModes": [{"id": "default"}, {"id": "auto"}]}});
+        let cfg = SessionConfig { model: Some("a".into()), effort: Some("high".into()), ..Default::default() };
+        let (r, sent) = handshake(&[json!({"agentCapabilities": {}}), new, json!({}), json!({})], &cfg);
+        let o = r.unwrap();
+        assert!(!o.can_resume && !o.system_prompt);
+        let methods: Vec<&str> = sent.iter().map(|v| v["method"].as_str().unwrap()).collect();
+        assert_eq!(methods, ["initialize", "session/new", "session/set_config_option", "session/set_mode"], "no thought level: effort ignored; mode back to default");
+        assert_eq!(sent[2]["params"]["value"], "a");
+        assert_eq!(sent[3]["params"]["modeId"], "default");
+    }
+
+    #[test]
+    fn opens_resumed_or_signed_out() {
+        let init: Value = serde_json::from_str(AGY_INIT).unwrap();
+        let cfg = SessionConfig { resume: Some("old".into()), ..Default::default() };
+        let (r, sent) = handshake(&[init.clone(), serde_json::from_str(AGY_NEW).unwrap()], &cfg);
+        assert_eq!(r.unwrap().session_id, "old");
+        assert_eq!((sent[1]["method"].as_str(), sent[1]["params"]["sessionId"].as_str()), (Some("session/resume"), Some("old")));
+
+        let (_, sent) = handshake(&[json!({"agentCapabilities": {"loadSession": true}}), json!({})], &cfg);
+        assert_eq!(sent[1]["method"], "session/load");
+        let (_, sent) = handshake(&[json!({"agentCapabilities": {}}), json!({"sessionId": "new"})], &cfg);
+        assert_eq!(sent[1]["method"], "session/new", "an agent that cannot resume starts a new session");
+
+        let (r, _) = handshake(&[init, json!({"error": "Authentication required"})], &SessionConfig::default());
+        assert_eq!(r.err().unwrap().to_string(), "agy: Authentication required. Run `agy` in Terminal once and sign in.");
+    }
+
     #[test]
     fn steer_cancels_then_prompts() {
         let path = std::env::temp_dir().join(format!("kite-acp-steer-{}", std::process::id()));
         let mut child = Command::new("/bin/sh").arg("-c").arg(format!("cat > {}", path.display())).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = Mutex::new(child.stdin.take().unwrap());
-        let (ids, flying) = (AtomicU64::new(1), AtomicU64::new(0));
-        prompt(&stdin, &ids, &flying, "s", "first").unwrap();
-        prompt(&stdin, &ids, &flying, "s", "go left").unwrap();
+        let (ids, flying, preface) = (AtomicU64::new(1), AtomicU64::new(0), Mutex::new("Be brief. ".to_string()));
+        prompt(&stdin, &ids, &flying, &preface, "s", "first").unwrap();
+        prompt(&stdin, &ids, &flying, &preface, "s", "go left").unwrap();
         drop(stdin);
         child.wait().unwrap();
-        let methods: Vec<String> = std::fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .map(|l| serde_json::from_str::<Value>(l).unwrap()["method"].as_str().unwrap().to_string())
-            .collect();
+        let sent: Vec<Value> = std::fs::read_to_string(&path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let _ = std::fs::remove_file(&path);
+        let methods: Vec<&str> = sent.iter().map(|v| v["method"].as_str().unwrap()).collect();
         assert_eq!(methods, ["session/prompt", "session/cancel", "session/prompt"]);
+        assert_eq!(sent[0]["params"]["prompt"][0]["text"], "Be brief. first", "instructions go before the first prompt");
+        assert_eq!(sent[2]["params"]["prompt"][0]["text"], "go left");
         assert_eq!(flying.load(Ordering::Relaxed), 2);
     }
 }

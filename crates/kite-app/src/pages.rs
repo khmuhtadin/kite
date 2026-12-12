@@ -102,6 +102,25 @@ pub fn on_load_error(tab: TabId, frame: &Frame, code: Errorcode, text: &str, url
     }
 }
 
+/// A page's renderer died: reload it, at most three times a minute so a page that crashes at once doesn't loop.
+pub fn renderer_crashed(tab: TabId) {
+    thread_local!(static CRASHES: std::cell::RefCell<Vec<(TabId, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) });
+    let minute = std::time::Duration::from_secs(60);
+    let reload = CRASHES.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|(_, at)| at.elapsed() < minute);
+        c.push((tab, std::time::Instant::now()));
+        c.iter().filter(|(t, _)| *t == tab).count() <= 3
+    });
+    if reload {
+        crate::engine::run_after(std::time::Duration::from_millis(300), move || {
+            if let Some(browser) = crate::tabs::with(|t| t.browser(tab)).flatten() {
+                browser.reload();
+            }
+        });
+    }
+}
+
 /// The handlers tabs.rs's client hands CEF.
 pub fn request_handler(tab: TabId) -> RequestHandler {
     crate::adblock::KiteRequests::new(tab)
@@ -190,7 +209,12 @@ pub fn invoke(name: &str, arg: &Value) {
         "clear_downloads" => crate::downloads::clear(),
         "respond_dialog" => {
             if let Some(tab) = v["tab"].as_u64() {
-                crate::dialogs::respond(tab, v["accept"].as_bool().unwrap_or(false), v["text"].as_str().map(str::to_string));
+                crate::dialogs::respond(
+                    tab,
+                    v["accept"].as_bool().unwrap_or(false),
+                    v["text"].as_str().map(str::to_string),
+                    v["password"].as_str().map(str::to_string),
+                );
             }
         }
         "zoom_in" => crate::zoom::step_app(1),

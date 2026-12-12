@@ -1,7 +1,7 @@
 //! Codex: `codex app-server`, JSON-RPC over stdio (v2 protocol: thread/start, turn/start).
 //! Approval requests from the server become Event::Permission; respond() answers them.
 use crate::proc::{self, Proc};
-use crate::{action, Event, Session, SessionConfig};
+use crate::{action, AgentModel, Event, Session, SessionConfig};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +52,10 @@ impl CodexSession {
         let thread_id = res["thread"]["id"].as_str().unwrap_or("").to_string();
 
         let (tx, rx) = channel();
+        // The model the thread runs (Codex's default when none was asked for).
+        if let Some(m) = res["model"].as_str().filter(|m| !m.is_empty()) {
+            let _ = tx.send(Event::Model(m.to_string()));
+        }
         let pending: Pending = Arc::default();
         let active: Active = Arc::default();
         let (pend, w, act) = (pending.clone(), stdin.clone(), active.clone());
@@ -173,8 +177,8 @@ impl Drop for CodexSession {
     }
 }
 
-/// The models `codex app-server` offers (`model/list`), default first.
-pub fn models() -> anyhow::Result<Vec<String>> {
+/// The models `codex app-server` offers (`model/list`), default first, each with the efforts it takes.
+pub fn models() -> anyhow::Result<Vec<(AgentModel, Vec<String>)>> {
     let cmd = vec!["codex".to_string(), "app-server".into()];
     let home = PathBuf::from(std::env::var("HOME")?);
     let Proc { mut child, stdin, mut stdout, stderr } = proc::spawn(&cmd, &home, &[])?;
@@ -189,14 +193,25 @@ pub fn models() -> anyhow::Result<Vec<String>> {
     proc::kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
-    let mut list: Vec<(bool, String)> = result?["data"]
+    Ok(parse_models(&result?))
+}
+
+/// The `model/list` reply: `data[]` with `model`, `displayName`, `isDefault`, `supportedReasoningEfforts`.
+fn parse_models(reply: &Value) -> Vec<(AgentModel, Vec<String>)> {
+    let mut list: Vec<(bool, AgentModel, Vec<String>)> = reply["data"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|m| Some((!m["isDefault"].as_bool().unwrap_or(false), m["model"].as_str()?.to_string())))
+        .filter_map(|m| {
+            let id = m["model"].as_str()?.to_string();
+            let name = m["displayName"].as_str().unwrap_or(&id).to_string();
+            let efforts = m["supportedReasoningEfforts"].as_array().into_iter().flatten();
+            let efforts = efforts.filter_map(|e| e["reasoningEffort"].as_str().map(String::from)).collect();
+            Some((!m["isDefault"].as_bool().unwrap_or(false), AgentModel { id, name }, efforts))
+        })
         .collect();
-    list.sort_by_key(|(not_default, _)| *not_default);
-    Ok(list.into_iter().map(|(_, m)| m).collect())
+    list.sort_by_key(|(not_default, ..)| *not_default);
+    list.into_iter().map(|(_, m, e)| (m, e)).collect()
 }
 
 /// Ask for everything that is not a known-safe read; sandbox writes to the project.
@@ -222,9 +237,9 @@ pub fn thread_params(cfg: &SessionConfig) -> Value {
             "http_headers": {"Authorization": format!("Bearer {}", cfg.mcp_token)},
         }}});
     }
-    // Codex calls the top effort "xhigh".
+    // One of the model's `supportedReasoningEfforts` (Kite publishes Codex's own values).
     if let Some(e) = &cfg.effort {
-        p["config"]["model_reasoning_effort"] = json!(if e == "max" { "xhigh" } else { e.as_str() });
+        p["config"]["model_reasoning_effort"] = json!(e);
     }
     // The user's servers: Codex asks before their tools (an approval to Kite).
     for m in cfg.mcp_servers.iter().filter(|m| m.name != "kite") {
@@ -455,7 +470,22 @@ mod tests {
         assert!(p["config"]["model_reasoning_effort"].is_null());
         let p = thread_params(&SessionConfig { cwd: "/p".into(), effort: Some("low".into()), ..Default::default() });
         assert_eq!(p["config"]["model_reasoning_effort"], "low");
-        let p = thread_params(&SessionConfig { cwd: "/p".into(), effort: Some("max".into()), ..Default::default() });
-        assert_eq!(p["config"]["model_reasoning_effort"], "xhigh");
+        let p = thread_params(&SessionConfig { cwd: "/p".into(), effort: Some("ultra".into()), ..Default::default() });
+        assert_eq!(p["config"]["model_reasoning_effort"], "ultra");
+    }
+
+    #[test]
+    fn model_list_keeps_names_and_efforts_default_first() {
+        // Trimmed from codex 0.174 `model/list`.
+        let reply = json!({"data": [
+            {"model": "gpt-6.2-astra", "displayName": "GPT-6.2-Astra", "isDefault": false,
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "ultra"}]},
+            {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "isDefault": true,
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "xhigh"}, {"reasoningEffort": "max"}]},
+        ], "nextCursor": null});
+        let list = parse_models(&reply);
+        assert_eq!(list[0], (AgentModel { id: "gpt-6.2-sol".into(), name: "GPT-6.2-Sol".into() }, vec!["low".into(), "xhigh".into(), "max".into()]));
+        assert_eq!(list[1].0.name, "GPT-6.2-Astra");
+        assert_eq!(list[1].1, ["low", "ultra"]);
     }
 }

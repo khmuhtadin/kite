@@ -119,10 +119,10 @@ wrap_download_handler! {
             let name = suggested_name.map(|n| n.to_string()).unwrap_or_default();
             let path = unique_path(&downloads, &name);
             let ask = crate::browser_prefs::download_ask();
-            callback.cont(Some(&CefString::from(path.to_str().unwrap())), ask as i32);
+            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), ask as i32);
             let download = Download {
                 id: item.id(),
-                name: path.file_name().unwrap().to_string_lossy().to_string(),
+                name: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
                 path: path.to_string_lossy().to_string(),
                 url: CefString::from(&item.url()).to_string(),
                 received: 0,

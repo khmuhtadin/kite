@@ -425,7 +425,6 @@ impl Store {
     /// Apply the model's `reply` to `memory_distill_prompt` and mark `chat` distilled up to `upto`.
     /// Edits that cannot be applied (a path outside the folder, only secrets) are skipped. Returns how many were applied.
     pub fn memory_distill_apply(&self, dir: &Path, chat: i64, upto: i64, reply: &str) -> anyhow::Result<usize> {
-        self.set_distilled(chat, upto)?;
         let json = reply.find('[').zip(reply.rfind(']')).filter(|(a, b)| a < b).map(|(a, b)| &reply[a..=b]);
         let Some(json) = json else { anyhow::bail!("no JSON array in the reply") };
         let edits: Vec<Value> = serde_json::from_str(json)?;
@@ -438,6 +437,7 @@ impl Store {
                 Err(err) => eprintln!("kite: memory: {} {}: {err:#}", edit.op, edit.file),
             }
         }
+        self.set_distilled(chat, upto)?;
         Ok(applied)
     }
 }

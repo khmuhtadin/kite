@@ -11,7 +11,7 @@
 //! an agent; Stop stops the open chat and its subagents.
 use crate::{agentux, ai, approvals, composer, questions, external, library, loadouts, main_thread, mcp_host, mcp_servers, memory, orchestra, projects, providers, rich, steer, store_glue, tabs};
 use kite_agents::sessions::Sessions;
-use kite_agents::{AgentKind, Event, Installed, Session, SessionConfig};
+use kite_agents::{AcpOffer, AgentKind, AgentModel, Event, Installed, Session, SessionConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::{
@@ -19,7 +19,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, LazyLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zgx_script::{ScriptHost, Value};
 
@@ -128,8 +128,12 @@ struct State {
     /// Picked before any chat was open: the next new chat's folder.
     next_cwd: Option<PathBuf>,
     next_msg: u64,
-    /// What `codex app-server` lists (model/list), default first.
-    codex_models: Vec<String>,
+    /// What `codex app-server` lists (model/list), default first, with each model's efforts.
+    codex_models: Vec<(AgentModel, Vec<String>)>,
+    /// ACP agent id -> what its `session/new` offers, and when it was asked (D4: again after 10 minutes).
+    acp_offers: HashMap<String, (Instant, AcpOffer)>,
+    /// Chat id -> the model its agent says it runs (`kite.chat.model_used`).
+    models_used: HashMap<i64, String>,
     /// Chat id -> the model picked for it (none: the agent's default). Kept while Kite runs.
     chat_models: HashMap<i64, String>,
     /// Chat id -> the reasoning effort picked for it (a loadout or the slider). Kept while Kite runs.
@@ -209,6 +213,8 @@ pub fn install(host: &ScriptHost) {
                 next_cwd: None,
                 next_msg: 1,
                 codex_models: Vec::new(),
+                acp_offers: HashMap::new(),
+                models_used: HashMap::new(),
                 chat_models: HashMap::new(),
                 chat_efforts: HashMap::new(),
                 notices: 0,
@@ -238,6 +244,10 @@ pub fn install(host: &ScriptHost) {
     library::publish_browsers();
     external::publish();
     set_shared("kite.suggestions", json!([]));
+    std::thread::spawn(|| {
+        providers::refresh_all();
+        main_thread::run(publish_settings);
+    });
     std::thread::spawn(|| {
         let found = kite_agents::detect();
         let codex = found.iter().any(|i| i.kind == AgentKind::Codex);
@@ -340,8 +350,12 @@ pub fn invoke(name: &str, arg: &Value) {
         }),
         "save_provider" => {
             if let (Some(name), Some(base_url), Some(model)) = (s(&arg["name"]), s(&arg["base_url"]), s(&arg["model"])) {
-                providers::save(providers::Provider { name, base_url, model }, arg["api_key"].as_str());
+                providers::save(providers::Provider { name: name.clone(), base_url, model }, arg["api_key"].as_str());
                 publish_settings();
+                std::thread::spawn(move || {
+                    providers::refresh(&name);
+                    main_thread::run(publish_settings);
+                });
             }
         }
         "remove_provider" => {
@@ -645,6 +659,11 @@ fn set_folder(dir: PathBuf) {
 
 /// The open chat's model (None: the agent's default). The agent restarts with it at the next message.
 fn set_model(model: Option<String>) {
+    let model = model.filter(|m| !m.is_empty());
+    let agent = with(|st| st.open_chat().map(|c| c.agent.clone())).flatten().unwrap_or_default();
+    if !offered(&agent, model.as_deref()) {
+        return;
+    }
     with(|st| {
         let Some(id) = st.open else { return };
         if SESSIONS.working(id) {
@@ -652,7 +671,8 @@ fn set_model(model: Option<String>) {
             return;
         }
         SESSIONS.stop(id);
-        match model.filter(|m| !m.is_empty()) {
+        st.models_used.remove(&id);
+        match model {
             Some(m) => st.chat_models.insert(id, m),
             None => st.chat_models.remove(&id),
         };
@@ -664,6 +684,10 @@ fn set_model(model: Option<String>) {
 /// that agent). Another agent takes over the conversation from its transcript; the agent restarts with them at the
 /// next message.
 fn set_chat_model(agent: String, model: Option<String>, effort: Option<String>) {
+    let model = model.filter(|m| !m.is_empty());
+    if !offered(&agent, model.as_deref()) {
+        return;
+    }
     if open_id().is_none() {
         new_chat(agent.clone(), None);
     }
@@ -672,6 +696,8 @@ fn set_chat_model(agent: String, model: Option<String>, effort: Option<String>) 
         if SESSIONS.working(id) {
             return Some(true);
         }
+        let efforts = offer_for(st, &agent).1;
+        st.models_used.remove(&id);
         let c = st.chats.get_mut(&id)?;
         if c.agent != agent {
             SESSIONS.forget(id);
@@ -680,11 +706,11 @@ fn set_chat_model(agent: String, model: Option<String>, effort: Option<String>) 
         } else {
             SESSIONS.stop(id);
         }
-        match model.filter(|m| !m.is_empty()) {
+        match model {
             Some(m) => st.chat_models.insert(id, m),
             None => st.chat_models.remove(&id),
         };
-        match effort.filter(|e| loadouts::EFFORTS.contains(&e.as_str())) {
+        match effort.filter(|e| efforts.contains(e)) {
             Some(e) => st.chat_efforts.insert(id, e),
             None => st.chat_efforts.remove(&id),
         };
@@ -706,7 +732,8 @@ fn set_effort(effort: Option<String>) {
             return Some(true);
         }
         SESSIONS.stop(id);
-        match effort.filter(|e| loadouts::EFFORTS.contains(&e.as_str())) {
+        let efforts = offer_for(st, &st.chats.get(&id)?.agent).1;
+        match effort.filter(|e| efforts.contains(e)) {
             Some(e) => st.chat_efforts.insert(id, e),
             None => st.chat_efforts.remove(&id),
         };
@@ -905,6 +932,8 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::full_access(id),
             mcp_servers: mcp_servers::load(),
+            // Loadout instructions go in the first prompt (the preface), for every agent alike.
+            system_prompt: String::new(),
         };
         Some((kind, cfg, preface))
     })
@@ -1007,6 +1036,7 @@ fn deliver(chat: i64, event: Option<Event>) {
     if let Some(Event::ToolCall { name, input, .. }) = &event {
         crate::timeline::record(chat, name, &summary(input));
     }
+    let streaming = matches!(event, Some(Event::Text(_)));
     main_thread::run(move || {
         // More after a Done (a steer started another turn) for a chat that was put away.
         if event.is_some() && with(|st| st.chats.contains_key(&chat)) == Some(false) && SESSIONS.working(chat) {
@@ -1027,6 +1057,9 @@ fn deliver(chat: i64, event: Option<Event>) {
                     }
                 },
                 Some(Event::Thinking(_)) | Some(Event::Permission { .. }) => {}
+                Some(Event::Model(m)) => {
+                    st.models_used.insert(chat, m);
+                }
                 Some(Event::ToolCall { id, name, input, parent }) => {
                     c.agent_tab = steer::agent_tab(&input).or(c.agent_tab);
                     // A call of Claude Code's own subagent: listed under its `Agent` call, not as a row of its own.
@@ -1074,6 +1107,25 @@ fn deliver(chat: i64, event: Option<Event>) {
                 st.tidy();
             }
         });
+        if streaming {
+            publish_soon();
+        } else {
+            publish();
+        }
+    });
+}
+
+thread_local! {
+    static PUBLISH_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A streamed token: publish at most every 50 ms. Any other event publishes at once.
+fn publish_soon() {
+    if PUBLISH_PENDING.replace(true) {
+        return;
+    }
+    crate::engine::run_after(Duration::from_millis(50), || {
+        PUBLISH_PENDING.set(false);
         publish();
     });
 }
@@ -1196,10 +1248,10 @@ pub fn one_shot_agents() -> Vec<OneShotAgent> {
         let usable: Vec<&Installed> = st.agents.iter().filter(|i| i.signed_in != Some(false)).collect();
         let mut out = Vec::new();
         if usable.iter().any(|i| i.kind == AgentKind::ClaudeCode) {
-            out.push(OneShotAgent { id: "claude-code".into(), name: "Claude Code".into(), kind: AgentKind::ClaudeCode, api_key: None, model: Some("haiku".into()) });
+            out.push(OneShotAgent { id: "claude-code".into(), name: "Claude Code".into(), kind: AgentKind::ClaudeCode, api_key: None, model: Some("claude-haiku-5-5".into()) });
         }
         if usable.iter().any(|i| i.kind == AgentKind::Codex) {
-            let mini = st.codex_models.iter().find(|m| m.contains("mini")).cloned();
+            let mini = st.codex_models.iter().map(|(m, _)| &m.id).find(|m| m.contains("mini")).cloned();
             out.push(OneShotAgent { id: "codex".into(), name: "Codex".into(), kind: AgentKind::Codex, api_key: None, model: mini });
         }
         for p in providers::load() {
@@ -1410,6 +1462,7 @@ pub fn publish() {
                     "cwd": c.cwd.to_string_lossy(),
                     "model": st.chat_models.get(&c.id),
                     "effort": st.chat_efforts.get(&c.id),
+                    "model_used": st.models_used.get(&c.id),
                     "status": if waits { "waiting" } else { orchestra::status(c.id).unwrap_or(c.status) },
                     "messages": c.messages,
                     "pending": pending,
@@ -1525,8 +1578,80 @@ pub fn publish_chats() {
     set_shared("kite.chats", Json::Array(list));
 }
 
-/// `kite.agents`, `kite.providers`, `kite.write_in_project`, `kite.permission_mode`.
+/// The models (default first) and efforts agent `agent` (AgentInfo.id) offers: its `kite.agents[]` `models` and
+/// `efforts`.
+fn offer_for(st: &State, agent: &str) -> (Vec<AgentModel>, Vec<String>) {
+    if let Some(name) = agent.strip_prefix("openai:") {
+        let model = providers::load().into_iter().find(|p| p.name == name).map(|p| p.model);
+        return (model.into_iter().map(|m| AgentModel { id: m.clone(), name: m }).collect(), Vec::new());
+    }
+    match st.agents.iter().find(|i| agent_id(&i.kind) == agent).map(|i| &i.kind) {
+        Some(kind @ AgentKind::ClaudeCode) => (
+            kite_agents::CLAUDE_MODELS.iter().map(|(id, name)| AgentModel { id: id.to_string(), name: name.to_string() }).collect(),
+            kite_agents::efforts(kind).iter().map(|e| e.to_string()).collect(),
+        ),
+        // Codex's efforts are its default model's.
+        Some(AgentKind::Codex) => (
+            st.codex_models.iter().map(|(m, _)| m.clone()).collect(),
+            st.codex_models.first().map(|(_, e)| e.clone()).unwrap_or_default(),
+        ),
+        Some(AgentKind::Acp { .. }) => st.acp_offers.get(agent).map(|(_, o)| (o.models.clone(), o.efforts.clone())).unwrap_or_default(),
+        _ => Default::default(),
+    }
+}
+
+/// `model` (None: the agent's default) is one agent `agent` offers; else a notice says it is not.
+fn offered(agent: &str, model: Option<&str>) -> bool {
+    let Some(m) = model else { return true };
+    if with(|st| offer_for(st, agent).0.iter().any(|o| o.id == m)) == Some(true) {
+        return true;
+    }
+    let name = match agent {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "acp:agy" => "Antigravity",
+        a => a.split_once(':').map_or(a, |(_, n)| n),
+    };
+    notice(json!({"text": format!("{name} no longer offers {m}"), "kind": "info"}));
+    false
+}
+
+/// D4: ask each ACP agent what it offers (models, efforts) at launch and again when that is older than 10 minutes,
+/// each on its own thread; `kite.agents` shows it when it comes. A failed probe keeps the older offer.
+fn probe_acp_agents() {
+    let due: Vec<AgentKind> = with(|st| {
+        let mut due = Vec::new();
+        for i in st.agents.iter().filter(|i| matches!(i.kind, AgentKind::Acp { .. })) {
+            let id = agent_id(&i.kind);
+            if st.acp_offers.get(&id).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(600)) {
+                continue;
+            }
+            // Asked now: not again while this probe runs.
+            let offer = st.acp_offers.remove(&id).map(|(_, o)| o).unwrap_or_default();
+            st.acp_offers.insert(id, (Instant::now(), offer));
+            due.push(i.kind.clone());
+        }
+        due
+    })
+    .unwrap_or_default();
+    for kind in due {
+        std::thread::spawn(move || {
+            let AgentKind::Acp { name, command } = &kind else { return };
+            match kite_agents::acp_offer(name, command) {
+                Ok(offer) => main_thread::run(move || {
+                    with(|st| st.acp_offers.insert(agent_id(&kind), (Instant::now(), offer)));
+                    publish_settings();
+                }),
+                Err(e) => eprintln!("kite: {name} models: {e:#}"),
+            }
+        });
+    }
+}
+
+/// `kite.agents`, `kite.providers`, `kite.write_in_project`, `kite.permission_mode`. Also asks ACP agents for their
+/// models when due (`probe_acp_agents`).
 pub fn publish_settings() {
+    probe_acp_agents();
     let providers = providers::load();
     let agents = with(|st| {
         st
@@ -1539,24 +1664,20 @@ pub fn publish_settings() {
                     AgentKind::Acp { name, .. } => (name.clone(), "acp"),
                     AgentKind::OpenAi { .. } => (String::new(), "openai"),
                 };
-                let models = match &i.kind {
-                    AgentKind::ClaudeCode => vec!["opus".to_string(), "sonnet".into(), "haiku".into()],
-                    AgentKind::Codex => st.codex_models.clone(),
-                    _ => Vec::new(),
-                };
+                let (models, efforts) = offer_for(st, &agent_id(&i.kind));
                 json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models,
-                       "efforts": kite_agents::efforts(&i.kind)})
+                       "efforts": efforts})
             })
             .collect::<Vec<Json>>()
     });
     let mut agents = agents.unwrap_or_default();
     agents.extend(providers.iter().map(|p| {
-        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [p.model], "efforts": []})
+        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": providers::models(&p.name), "efforts": []})
     }));
     let ids: Vec<String> = agents.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
     let list: Vec<Json> = providers
         .iter()
-        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some()}))
+        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some(), "models": providers::models(&p.name)}))
         .collect();
     set_all(vec![
         ("kite.agents", Json::Array(agents)),

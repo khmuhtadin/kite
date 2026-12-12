@@ -4,7 +4,7 @@
 -- before allowing), and Allow once / Deny, Move to Bin instead for a plain rm, and Allow for session / project where
 -- kite-perm lets it be remembered. The card wears the accent line and glow; the destructive categories
 -- (categories.luau: pay, send, destructive shell, config writes, computer use) wear a solid red line and no glow.
--- It takes focus as it appears: Enter allows once, Escape denies.
+-- It takes focus as it appears: Enter allows once (not on a red card), Escape denies.
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -46,13 +46,15 @@ local function editable(id: string, r: contract.ApprovalRow): any
 	local st = ui.state("approval_edit:" .. id .. ":" .. (r.key :: string), r.value)
 	edits[r.key :: string] = st
 	local multiline = string.find(r.value, "\n") ~= nil or #r.value > 34
+	local _, breaks = string.gsub(r.value, "\n", "")
+	local lines = math.clamp(math.ceil(#r.value / 28) + breaks, 2, 8)
 	local props = {
 		label = r.label,
 		value = st,
 		grow = 1,
 		basis = 0,
 		min_w = 0,
-		h = if multiline then 50 else 32,
+		h = if multiline then lines * 18 + 14 else 32,
 		wrap = multiline,
 		bg = C.elevated,
 		border = 1,
@@ -127,6 +129,25 @@ local function preview(a: Approval): any
 	}
 end
 
+-- The exact values; a long list or command scrolls instead of pushing the answers off screen.
+local function valuesBox(rows: { any }, a: Approval): any
+	local size = 0
+	for _, r in a.rows do
+		size += #r.value
+	end
+	local column = ui.column {
+		gap = 4,
+		pl = 14,
+		pr = 6,
+		py = 10,
+		rounded = T.radius.md,
+		bg = C.inset,
+		selectable = true,
+		table.unpack(rows),
+	}
+	return if size > 400 or #rows > 6 then ui.scroll { max_h = 260, rounded = T.radius.md, column } else column
+end
+
 function Card.card(a: Approval): any
 	local cat = Cat.info(a.category)
 	local tint = Cat.tint(a.category)
@@ -178,7 +199,7 @@ function Card.card(a: Approval): any
 			el:focus()
 		end,
 		on_key = function(e: any)
-			if e.key == "Enter" and not e.editing then
+			if e.key == "Enter" and not e.editing and not danger then
 				answer(a, true, nil)
 				return true
 			elseif e.key == "Escape" then
@@ -219,16 +240,7 @@ function Card.card(a: Approval): any
 		-- Where it will click.
 		if a.preview then preview(a) else nil,
 		-- The exact values.
-		ui.column {
-			gap = 4,
-			pl = 14,
-			pr = 6,
-			py = 10,
-			rounded = T.radius.md,
-			bg = C.inset,
-			selectable = true,
-			table.unpack(rows),
-		},
+		valuesBox(rows, a),
 		if editableCount > 0
 			then ui.text { "The boxed values can be edited before you allow.", text_size = 12, color = C.text_muted, wrap = true }
 			else nil,
@@ -243,7 +255,7 @@ function Card.card(a: Approval): any
 					answer(a, true, nil)
 				end,
 				ui.text { if a.category == "tasks" then "Allow" else "Allow once" },
-				keyHint("↵", if danger then C.danger else C.on_accent),
+				if danger then nil else keyHint("↵", C.on_accent),
 			},
 			B.button {
 				tone = "secondary",

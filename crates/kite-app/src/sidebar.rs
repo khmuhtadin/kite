@@ -220,6 +220,9 @@ pub fn page_loaded() {
 
 /// Decode a PNG (CEF's decoder) and register it with the script host as `host:<name>` (main thread).
 pub fn register_png(name: &str, png: &[u8]) -> bool {
+    if !CEF_READY.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
     let Some(image) = image_create() else { return false };
     if image.add_png(1.0, Some(png)) == 0 {
         return false;
@@ -375,8 +378,12 @@ pub fn install(host: &ScriptHost) {
     agent_runner::set_shared("kite.bookmarks_height", json!(load_bookmarks_height(&bookmarks_height_path())));
 }
 
+/// CEF's image decoder crashes the process before `on_context_initialized`.
+pub static CEF_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// CEF is up (its image decoder too): bookmarks with their favicons, and extensions with their icons.
 pub fn cef_ready() {
+    CEF_READY.store(true, std::sync::atomic::Ordering::Release);
     publish_bookmarks();
     crate::extensions::publish();
 }

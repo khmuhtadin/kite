@@ -1,5 +1,5 @@
 //! One question, one answer, no tools: for small jobs like grouping tabs.
-//! Claude Code runs its cheapest model (`haiku`); an OpenAI-compatible
+//! Claude Code runs its cheapest model (`claude-haiku-5-5`); an OpenAI-compatible
 //! provider its configured model.
 use crate::{proc, AgentKind};
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ pub fn one_shot(kind: &AgentKind, api_key: Option<&str>, prompt: &str) -> anyhow
 }
 
 fn claude(prompt: &str) -> anyhow::Result<String> {
-    let cmd: Vec<String> = ["claude", "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--permission-mode", "default", "--output-format", "text"]
+    let cmd: Vec<String> = ["claude", "-p", "--model", "claude-haiku-5-5", "--tools", "", "--strict-mcp-config", "--permission-mode", "default", "--output-format", "text"]
         .map(String::from)
         .to_vec();
     let mut p = proc::spawn(&cmd, &std::env::temp_dir(), &[])?;

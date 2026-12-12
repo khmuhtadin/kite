@@ -292,12 +292,12 @@ end
 function Tabtools.header(narrow: () -> boolean): any
 	local over = ui.use_state(false)
 	return ui.row {
-		h = 20,
+		h = 24,
 		shrink = 0,
 		mx = Tabtools.PAD,
+		pl = 10,
 		pr = 4,
 		items = "center",
-		justify = "end",
 		rounded = T.radius.xs,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
@@ -319,6 +319,9 @@ function Tabtools.header(narrow: () -> boolean): any
 			over:set(false)
 			H.act("move_to_space", { tab = p.tab, space = H.space:peek() })
 		end,
+		-- Named like Bookmarks and Chats above it, so the tabs read as a section and Tidy as its action.
+		caps("TABS"),
+		ui.div { grow = 1 },
 		ui.show(function()
 			return not narrow() or H.tidying:get()
 		end, tidyButton),

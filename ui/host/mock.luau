@@ -115,12 +115,27 @@ return function(H: any): { [string]: any }
 	-- ── Sample data ─────────────────────────────────────────────────────────────────────────────────────────────
 	-- Names and versions as Rust publishes them: `--version`'s first line, raw.
 	H.agents:set({
-		{ id = "claude-code", name = "Claude Code", version = "2.1.337 (Claude Code)", signed_in = true, kind = "claude", models = { "opus", "sonnet", "haiku" } },
-		{ id = "codex", name = "Codex", version = "codex-cli 0.171.0", signed_in = true, kind = "codex", models = { "gpt-5-codex", "gpt-5", "gpt-5-mini" } },
+		{ id = "claude-code", name = "Claude Code", version = "2.1.337 (Claude Code)", signed_in = true, kind = "claude", models = {
+			{ id = "claude-fable-5-2", name = "Fable 5.2" },
+			{ id = "claude-opus-5-5", name = "Opus 5.5" },
+			{ id = "claude-sonnet-5-5", name = "Sonnet 5.5" },
+			{ id = "claude-haiku-5-5", name = "Haiku 5.5" },
+		} },
+		{ id = "codex", name = "Codex", version = "codex-cli 0.171.0", signed_in = true, kind = "codex", models = {
+			{ id = "gpt-5-codex", name = "GPT-5 Codex" },
+			{ id = "gpt-5", name = "GPT-5" },
+			{ id = "gpt-5-mini", name = "GPT-5 Mini" },
+		} },
+		{ id = "acp:agy", name = "agy", version = "1.5.25", signed_in = true, kind = "acp", models = {
+			{ id = "gemini-4-hydrogen-high", name = "Gemini 4 Hydrogen (High)" },
+			{ id = "gemini-4-hydrogen-xhigh", name = "Gemini 4 Hydrogen (XHigh)" },
+			{ id = "gemini-4-hydrogen-medium", name = "Gemini 4 Hydrogen (Medium)" },
+			{ id = "gemini-4-hydrogen-low", name = "Gemini 4 Hydrogen (Low)" },
+		} },
 		{ id = "acp:opencode", name = "opencode", version = "1.0.14", signed_in = true, kind = "acp", models = {} },
 		{ id = "acp:kimi", name = "kimi", version = "kimi, version 1.5", signed_in = true, kind = "acp", models = {} },
 		{ id = "acp:gemini", name = "gemini", version = "0.9.1", signed_in = false, kind = "acp", models = {} },
-		{ id = "openai:OpenRouter", name = "OpenRouter", version = "anthropic/claude-sonnet-4.5", signed_in = true, kind = "openai", models = { "anthropic/claude-sonnet-4.5" } },
+		{ id = "openai:OpenRouter", name = "OpenRouter", version = "anthropic/claude-sonnet-4.5", signed_in = true, kind = "openai", models = { { id = "anthropic/claude-sonnet-4.5", name = "anthropic/claude-sonnet-4.5" } } },
 	})
 	H.providers:set({
 		{ name = "OpenRouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", has_key = true },
@@ -518,6 +533,7 @@ return function(H: any): { [string]: any }
 	mock.set_model = function(model: string?)
 		edit(function(chat)
 			chat.model = model
+			chat.model_used = model
 		end)
 	end
 	local notices = 0

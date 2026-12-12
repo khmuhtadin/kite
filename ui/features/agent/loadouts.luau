@@ -2,10 +2,12 @@
 -- The composer's model pill and its popover: the loadouts (⌥1..⌥9, ⌥⇥ cycles), "Models ›" to search
 -- every agent's models, and the reasoning slider for agents that take an effort. A loadout is an agent, a model and
 -- an effort under a name (`kite.loadouts`, edited in Settings › Models).
---   Loadouts.pill()            the pill with its popover (the open chat's loadout, else its model and effort)
+--   Loadouts.pill()            the pill with its popover (the open chat's loadout, else its model and effort; the
+--                              tooltip names the model the agent runs, `model_used`)
 --   Loadouts.slider(props)     the reasoning bar { value = () -> string?, efforts = () -> {string}, on_pick }
 --   Loadouts.commands()        ⌥1..⌥9 and ⌥⇥
 --   Loadouts.open              the popover's state
+--   Loadouts.view              what it shows: "loadouts" | "models"
 local T = require("../../kit/tokens")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
@@ -21,9 +23,10 @@ local Loadouts = {}
 
 Loadouts.open = ui.state("loadouts_open", false)
 local view = ui.state("loadouts_view", "loadouts") -- "loadouts" | "models"
+Loadouts.view = view
 local query = ui.state("loadouts_query", "")
 
-local EFFORT_LABEL: { [string]: string } = { low = "Low", medium = "Medium", high = "High", max = "Max" }
+local EFFORT_LABEL: { [string]: string } = { low = "Low", medium = "Medium", high = "High", xhigh = "Extra High", max = "Max" }
 Loadouts.EFFORT_LABEL = EFFORT_LABEL
 
 function Loadouts.effortLabel(e: string?): string
@@ -88,7 +91,7 @@ function Loadouts.commands()
 	end }
 end
 
--- What the pill says: the loadout's name, else the model ("Opus", "GPT-5 Codex") or the agent's name.
+-- What the pill says: the loadout's name, else the model ("Opus 5.5", "GPT-5 Codex") or the agent's name.
 local function pillName(): string
 	local i = Loadouts.index()
 	if i then
@@ -96,9 +99,18 @@ local function pillName(): string
 	end
 	local agent, model = current()
 	if model then
-		return Names.model(model)
+		return Names.model(model, H.agent(agent))
 	end
 	return Names.name(H.agent(agent))
+end
+
+-- The pill's tooltip: the model the agent says it runs (`model_used`), when it said.
+local function pillTip(): string
+	local chat = H.chat:get() :: any
+	if chat and chat.model_used then
+		return "Running " .. chat.model_used
+	end
+	return "Model and reasoning"
 end
 
 local function caps(text: string, right: any?): any
@@ -112,12 +124,22 @@ local function caps(text: string, right: any?): any
 	}
 end
 
--- A row of the popover: lead, label, a muted detail, something at the right; `on` is the selected fill inside an accent stroke.
-local function row(props: { lead: any, label: string, detail: string?, right: any?, on: boolean?, on_click: () -> () }): any
+-- A row of the popover: lead, label, a muted detail (beside it, or under it as `sub`), something at the right; `on` is
+-- the selected fill inside an accent stroke.
+local function row(props: { lead: any, label: string, detail: string?, sub: string?, right: any?, on: boolean?, on_click: () -> () }): any
+	local label = ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight }
+	if props.sub then
+		label = ui.column {
+			shrink = 1,
+			min_w = 0,
+			label,
+			ui.text { props.sub, min_w = 0, truncate = true, color = C.text_muted, font = T.font.mono, text_size = 11 },
+		}
+	end
 	return B.pressable {
 		press_scale = 1,
 		w_full = true,
-		h = 36,
+		h = if props.sub then 44 else 36,
 		px = 10,
 		gap = 10,
 		min_w = 0,
@@ -133,7 +155,7 @@ local function row(props: { lead: any, label: string, detail: string?, right: an
 		focusable = true,
 		on_click = props.on_click,
 		props.lead,
-		ui.text { props.label, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight },
+		label,
 		if props.detail then ui.text { props.detail, shrink = 2, min_w = 0, truncate = true, color = C.text_muted, text_size = 13 } else nil,
 		ui.div { grow = 1 },
 		props.right,
@@ -349,7 +371,8 @@ local function loadoutsView(): any
 	return ui.column(items)
 end
 
--- Every agent's models, filtered by what was typed; an agent that lists none is one "Default" row.
+-- Every agent's models (its name, its id under it), filtered by what was typed; an agent that lists none is one
+-- "Default" row.
 local function modelsView(): any
 	local field = ui.ref()
 	local rows = ui.computed(function(): { any }
@@ -358,18 +381,16 @@ local function modelsView(): any
 		local out = {}
 		for _, a in H.agents:get() do
 			if a.signed_in ~= false then
-				local models: { string? } = if #a.models > 0 then table.clone(a.models) :: any else { nil }
+				local models: { { id: string?, name: string } } = if #a.models > 0 then a.models :: any else { { id = nil, name = "Default" } }
 				local head = false
-				for i = 1, math.max(#models, 1) do
-					local m = models[i]
-					local label = if m then Names.model(m) else "Default"
-					local hay = string.lower(Names.name(a) .. " " .. label .. " " .. (m or ""))
+				for _, m in models do
+					local hay = string.lower(Names.name(a) .. " " .. m.name .. " " .. (m.id or ""))
 					if q == "" or string.find(hay, q, 1, true) then
 						if not head then
 							table.insert(out, { head = Names.name(a), key = "h:" .. a.id })
 							head = true
 						end
-						table.insert(out, { agent = a.id, model = m, label = label, raw = m, on = a.id == agent and m == model, key = a.id .. ":" .. (m or "") })
+						table.insert(out, { agent = a.id, model = m.id, label = m.name, on = a.id == agent and m.id == model, key = a.id .. ":" .. (m.id or "") })
 					end
 				end
 			end
@@ -446,7 +467,7 @@ local function modelsView(): any
 					return row {
 						lead = tile(r.agent),
 						label = r.label,
-						detail = if r.raw and r.raw ~= string.lower(r.label) then r.raw else nil,
+						sub = r.model,
 						on = r.on,
 						right = if r.on then ui.div { w = 8, h = 8, shrink = 0, bg = C.accent } else nil,
 						on_click = function()
@@ -476,7 +497,7 @@ function Loadouts.pill(): any
 		label = "Loadouts",
 		w = 264,
 		placement = { side = "top", align = "end", offset = 8 },
-		anchor = B.pressable(Tip.add({
+		anchor = B.pressable({
 			h = 28,
 			px = 6,
 			gap = 6,
@@ -486,6 +507,8 @@ function Loadouts.pill(): any
 			hover = { bg = C.raised },
 			role = "button",
 			label = "Model",
+			tooltip = Tip.card(pillTip, "⌥⇥"),
+			tooltip_delay = M.tooltip_delay,
 			on_click = function()
 				Loadouts.open:set(not Loadouts.open:peek())
 			end,
@@ -510,7 +533,7 @@ function Loadouts.pill(): any
 					text_size = 13,
 				}
 			end),
-		}, "Model and reasoning", "⌥⇥")),
+		}),
 		build = function()
 			return ui.presence(view, function(v: string)
 				return if v == "models" then modelsView() else loadoutsView()

@@ -29,6 +29,7 @@ local form = {
 	instructions = ui.state("models_instructions", ""),
 }
 Models.editing = editing
+local modelOpen = ui.state("models_model_open", false) -- the model select's menu
 
 local function save(list: { any })
 	H.act("save_loadouts", list)
@@ -61,9 +62,10 @@ local function agentOf(id: string): any
 	return H.agent(id) or { id = id, name = id, kind = "acp", models = {} }
 end
 
--- "Opus · High", "Default model · Default reasoning".
+-- "Claude Code · Opus 5.5 · High", "Codex · Default".
 local function describe(l: any): string
-	local parts = { Names.name(agentOf(l.agent)), Names.model(l.model) }
+	local a = agentOf(l.agent)
+	local parts = { Names.name(a), Names.model(l.model, a) }
 	if l.effort then
 		table.insert(parts, Loadouts.effortLabel(l.effort))
 	end
@@ -157,21 +159,55 @@ local function agentSelect(): any
 	}
 end
 
+-- The agent's models (name, its id at the right); a saved model the agent no longer lists gets a warning under it
+-- and "Pick another" opens the list.
 local function modelSelect(id: string): any
+	local a = agentOf(id)
 	local options: { { any } } = { { "", "Default" } }
-	for _, m in agentOf(id).models do
-		table.insert(options, { m, Names.model(m) })
+	for _, m in a.models do
+		table.insert(options, { m.id, m.name, m.id })
 	end
-	return K.select {
-		label = "Loadout model",
-		w = 300,
-		value = function()
-			return form.model:get()
-		end,
-		options = options,
-		on_pick = function(m: any)
-			form.model:set(m)
-		end,
+	local function offered(m: string): boolean
+		for _, o in options do
+			if o[1] == m then
+				return true
+			end
+		end
+		return false
+	end
+	return ui.column {
+		gap = 6,
+		items = "start",
+		K.select {
+			label = "Loadout model",
+			open = modelOpen,
+			w = 360,
+			value = function()
+				return form.model:get()
+			end,
+			options = options,
+			on_pick = function(m: any)
+				form.model:set(m)
+			end,
+		},
+		ui.show(function()
+			return not offered(form.model:get())
+		end, function()
+			return ui.row {
+				gap = 8,
+				items = "center",
+				ui.text {
+					function()
+						return "Not offered by " .. Names.name(a) .. ": " .. form.model:get()
+					end,
+					color = C.danger,
+					text_size = T.type.small.size + 0.5,
+				},
+				K.action { label = "Pick another", tone = "ghost", on_click = function()
+					modelOpen:set(true)
+				end },
+			}
+		end),
 	}
 end
 

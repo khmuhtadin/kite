@@ -220,7 +220,6 @@ fn main() {
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             tabs::start_sleep_timer();
             store_glue::start_session_timer();
-            extension_bridge::start();
             let menus = serve_menus(&host, cx);
             debug::start(&host, cx);
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());

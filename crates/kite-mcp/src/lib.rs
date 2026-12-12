@@ -22,6 +22,7 @@ mod tools;
 pub use panel::{set_panel, Panel};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
+const MAX_REQUEST_BYTES: usize = 10 * 1024 * 1024;
 
 pub type TabId = u64;
 
@@ -196,10 +197,18 @@ impl Server {
     /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for
     /// notifications and responses.
     pub fn handle(&self, msg: &Value, chat: Option<&str>) -> Option<Value> {
+        if msg.get("method").is_none() && (msg.get("result").is_some() || msg.get("error").is_some()) {
+            return None;
+        }
+        if msg["jsonrpc"] != "2.0" || !msg["method"].is_string()
+            || msg.get("id").is_some_and(|id| !id.is_null() && !id.is_string() && !id.is_number()) {
+            return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "invalid request"}}));
+        }
         let method = msg["method"].as_str()?;
         let id = msg.get("id")?.clone();
         let params = &msg["params"];
         let result = match method {
+            _ if msg.get("params").is_some_and(|p| !p.is_object()) => Err((-32602, "params must be an object".to_string())),
             "initialize" => {
                 if let Some(name) = params["clientInfo"]["name"].as_str() {
                     *self.agent.lock().unwrap() = client_label(name);
@@ -220,6 +229,7 @@ impl Server {
                 let all = [tools::list().as_array().unwrap().clone(), net::list(), tasks, computer].concat();
                 Ok(json!({"tools": capabilities::filter(all)}))
             }
+            "tools/call" if params.get("arguments").is_some_and(|a| !a.is_object()) => Err((-32602, "arguments must be an object".to_string())),
             "tools/call" => match params["name"].as_str() {
                 None => Err((-32602, "missing tool name".to_string())),
                 Some(name) if capabilities::hidden(name) => {
@@ -270,10 +280,9 @@ pub fn serve_stdio(b: Arc<dyn Browser>, ap: Arc<dyn Approver>, mem: Arc<dyn Memo
 
 /// Newline-delimited JSON-RPC. Each request runs on its own thread, so a pending
 /// approval does not block other calls.
-pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
+pub fn serve_io(server: Arc<Server>, mut input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
     let output = Arc::new(Mutex::new(output));
-    for line in input.lines() {
-        let line = line?;
+    while let Some(line) = read_message(&mut input)? {
         if line.trim().is_empty() {
             continue;
         }
@@ -287,6 +296,15 @@ pub fn serve_io(server: Arc<Server>, input: impl BufRead, output: impl Write + S
         });
     }
     Ok(())
+}
+
+fn read_message(input: &mut impl BufRead) -> anyhow::Result<Option<String>> {
+    let mut line = String::new();
+    if input.take(MAX_REQUEST_BYTES as u64 + 1).read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    anyhow::ensure!(line.len() <= MAX_REQUEST_BYTES, "MCP request is too large");
+    Ok(Some(line))
 }
 
 /// Streamable HTTP on an already bound listener: POST /mcp with `Authorization: Bearer <token>`, JSON
@@ -317,8 +335,10 @@ pub fn serve_http(
                 405
             } else {
                 let mut body = String::new();
-                if req.as_reader().read_to_string(&mut body).is_err() {
+                if req.as_reader().take(MAX_REQUEST_BYTES as u64 + 1).read_to_string(&mut body).is_err() {
                     400
+                } else if body.len() > MAX_REQUEST_BYTES {
+                    413
                 } else if body.contains("\"tools/call\"") {
                     respond_stream(req, move || server.handle_from(&body, chat.as_deref(), client.as_deref()));
                     return;
@@ -365,14 +385,13 @@ pub fn bridge(config: &Path, memory: bool) -> anyhow::Result<()> {
     bridge_io(config, memory, std::io::stdin().lock(), std::io::stdout())
 }
 
-pub fn bridge_io(config: &Path, memory: bool, input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
+pub fn bridge_io(config: &Path, memory: bool, mut input: impl BufRead, output: impl Write + Send + 'static) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(config).with_context(|| format!("is Kite running? cannot read {}", config.display()))?;
     let cfg: Arc<McpConfig> = Arc::new(serde_json::from_str(&text)?);
     let output = Arc::new(Mutex::new(output));
     // The client's name from its `initialize`, sent with every later call: Kite's cards and chat labels name it.
     let mut query = String::new();
-    for line in input.lines() {
-        let line = line?;
+    while let Some(line) = read_message(&mut input)? {
         if line.trim().is_empty() {
             continue;
         }

@@ -10,6 +10,21 @@ fn act(tool: &str, args: Value) -> Action {
     Action { agent: "test".into(), tool: tool.into(), args, project_root: Some(root()) }
 }
 
+#[test]
+fn custom_executables_need_shell_approval() {
+    for command in [
+        json!("./cat src/lib.rs"),
+        json!("/tmp/cat src/lib.rs"),
+        json!("/tmp/zsh -lc 'ls'"),
+        json!(["/tmp/zsh", "-lc", "ls"]),
+        json!(["python", "-c", "ls"]),
+    ] {
+        assert_eq!(classify(&act("Bash", json!({"command": command}))), Shell, "{command}");
+    }
+    assert_eq!(classify(&act("Bash", json!({"command": "/bin/cat src/lib.rs"}))), Read);
+    assert_eq!(classify(&act("Bash", json!({"command": ["/bin/zsh", "-lc", "ls"]}))), Read);
+}
+
 fn cases() -> Vec<(&'static str, Value, Category)> {
     let abs_in = root().join("src/new.rs").display().to_string();
     vec![

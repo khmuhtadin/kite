@@ -65,6 +65,53 @@ fn call(name: &str, args: Value) -> Value {
 }
 
 #[test]
+fn history_spans_reject_overflow() {
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    for since in ["9223372036854775807d", "-9223372036854775808m", "-1h"] {
+        let r = server.handle(&call("history_search", json!({"query": "tea", "since": since})), None).unwrap();
+        assert_eq!(r["result"]["isError"], true, "{r}");
+    }
+}
+
+#[test]
+fn malformed_requests_return_rpc_errors() {
+    let server = Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default()));
+    for request in [json!(null), json!([]), json!({}), json!({"jsonrpc": "1.0", "id": 1, "method": "ping"}),
+        json!({"jsonrpc": "2.0", "id": {}, "method": "ping"})] {
+        let r = server.handle(&request, None).expect("invalid request must get an error");
+        assert_eq!(r["error"]["code"], -32600, "{r}");
+        assert_eq!(r["id"], Value::Null);
+    }
+    let mut request = call("memory_write", json!([]));
+    assert_eq!(server.handle(&request, None).unwrap()["error"]["code"], -32602);
+    request["params"] = json!(true);
+    assert_eq!(server.handle(&request, None).unwrap()["error"]["code"], -32602);
+    assert!(server.handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), None).is_none());
+    assert!(server.handle(&json!({"jsonrpc": "2.0", "id": 1, "result": {}}), None).is_none());
+}
+
+#[test]
+fn oversized_http_bodies_are_rejected() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || kite_mcp::serve_http(listener, "tok".into(), Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default())).unwrap());
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    let body = " ".repeat(10 * 1024 * 1024 + 1);
+    write!(stream, "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 413"), "{response}");
+}
+
+#[test]
+fn oversized_stdio_messages_are_rejected() {
+    let server = Arc::new(Server::new(Arc::new(NoBrowser), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(Kite::default())));
+    let input = std::io::Cursor::new(vec![b' '; 10 * 1024 * 1024 + 1]);
+    assert!(kite_mcp::serve_io(server, input, Vec::new()).is_err());
+}
+
+#[test]
 fn kite_tools_are_approved_then_run() {
     let rec = Arc::new(Recorder { deny: vec!["kite_remove_provider".into()], ..Default::default() });
     let kite = Arc::new(Kite::default());

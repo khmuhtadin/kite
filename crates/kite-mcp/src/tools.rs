@@ -192,7 +192,10 @@ fn since(v: &Value) -> anyhow::Result<i64> {
         _ => bail!("`since`: unix seconds, or a span like 6h, 2d or 30m"),
     };
     let n: i64 = s[..s.len() - 1].trim().parse().context("`since`: a span like 6h, 2d or 30m")?;
-    Ok(now - n * unit)
+    if n < 0 {
+        bail!("`since`: the span must be nonnegative");
+    }
+    n.checked_mul(unit).and_then(|span| now.checked_sub(span)).context("`since`: span is too large")
 }
 
 pub(crate) fn text(t: impl Into<String>) -> Value {

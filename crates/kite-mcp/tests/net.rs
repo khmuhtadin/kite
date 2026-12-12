@@ -90,6 +90,14 @@ fn request_network_web_read() {
     // Network: start, let the page fetch, collect.
     let first = call(&s, "network", json!({"seconds": 0}));
     assert!(first.starts_with("0 calls"), "{first}");
+    // Reading an empty log does not remove the recorder. Private verification
+    // must be refused before either the permission check or the panel.
+    let verify = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"verify_in_tab","arguments":{"tab":browser.tabs()[0].id}}});
+    let blocked = s.handle(&verify, Some("2")).unwrap();
+    assert_eq!(blocked["result"]["isError"], true);
+    assert!(blocked["result"]["content"][0]["text"].as_str().unwrap().contains("fresh tab"), "{blocked}");
+    assert!(!approver.seen.lock().unwrap().iter().any(|a| a.tool == "verify_in_tab"));
     call(&s, "eval", json!({"expression": "document.querySelector('button').click()"}));
     let log = body(&call(&s, "network", json!({"seconds": 1})));
     let e = log.as_array().unwrap().iter().find(|e| e["url"] == format!("{base}/api/echo")).unwrap_or_else(|| panic!("{log}"));

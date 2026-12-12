@@ -34,7 +34,7 @@ pub struct TabCdp {
 
 impl kite_automation::Cdp for TabCdp {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value> {
-        self.call(method, params, true)
+        self.call(method, params, true, None)
     }
 
     /// The listener runs on the main thread, under a CEF callback: it must not block, nor touch zgx or the tabs.
@@ -63,7 +63,12 @@ pub fn post(tab: TabId, method: &str, params: Value) {
 }
 
 impl TabCdp {
-    fn call(&self, method: &str, params: Value, first: bool) -> anyhow::Result<Value> {
+    /// An extension's scoped capture must not wake a sleeping target or run after a tab switch.
+    pub fn capture_if(&self, params: Value, guard: impl FnOnce() -> bool + Send + 'static) -> anyhow::Result<Value> {
+        self.call("Page.captureScreenshot", params, false, Some(Box::new(guard)))
+    }
+
+    fn call(&self, method: &str, params: Value, first: bool, guard: Option<Box<dyn FnOnce() -> bool + Send>>) -> anyhow::Result<Value> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         PENDING.lock().unwrap().insert(id, self.tab, tx);
@@ -74,6 +79,9 @@ impl TabCdp {
                 return; // Timed out, closed, or its renderer stopped while still queued.
             }
             let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else {
+                if guard.is_some() {
+                    return reply(id, Err("capture target unavailable".into()));
+                }
                 // A sleeping tab: open its page again (not shown) for the agent's next call.
                 let woke = tabs::with(|t| {
                     let woke = t.wake(tab);
@@ -91,6 +99,9 @@ impl TabCdp {
                 reply(id, Err(format!("tab {tab}: DevTools unavailable")));
                 return;
             };
+            if guard.is_some_and(|allowed| !allowed()) {
+                return reply(id, Err("capture no longer authorized".into()));
+            }
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                 reply(id, Err("CEF refused the DevTools message".into()));
             }
@@ -116,7 +127,7 @@ impl TabCdp {
             // Woken just now (see above): give the page a moment, then once more.
             Ok(Err(e)) if e.contains("was asleep") && first => {
                 std::thread::sleep(Duration::from_secs(2));
-                self.call(method, params, false)
+                self.call(method, params, false, None)
             }
             Ok(Err(e)) => anyhow::bail!("{method}: {e}"),
             Err(_) => match crate::dialogs::open_dialog(tab) {
@@ -139,6 +150,7 @@ pub fn cancel_pending(tab: TabId, reason: &str) {
 
 /// A closed tab's observer goes with it (main thread).
 pub fn forget(tab: TabId) {
+    crate::extension_bridge::revoke(tab);
     cancel_pending(tab, "closed or put to sleep");
     OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
     LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
@@ -165,7 +177,7 @@ wrap_dev_tools_message_observer! {
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extension_bridge::BINDING {
-                crate::extension_bridge::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
+                crate::extension_bridge::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""), msg["params"]["executionContextId"].as_i64());
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::login::LOGIN_BINDING {
                 // Saved logins (vault.rs). The payload can hold what the user typed as a password: never logged.
                 crate::vault::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));

@@ -124,21 +124,56 @@ impl<'a> Page<'a> {
         }
         let nodes = tree["nodes"].as_array().context("no AX nodes")?;
         let url = self.js("location.href")?;
-        let passwords = self.password_inputs()?;
+        let passwords = self.private_inputs(nodes);
         Ok(format!("url: {}\n{}", display_url(url.as_str().unwrap_or("")), snapshot::render(nodes, &passwords)))
     }
 
-    /// Backend IDs of password, one-time code and private payment fields.
-    fn password_inputs(&self) -> anyhow::Result<HashSet<i64>> {
-        let doc = self.cdp.send("DOM.getDocument", json!({"depth": 0}))?;
-        let root = doc["root"]["nodeId"].as_i64().context("no document node")?;
-        let found = self.cdp.send("DOM.querySelectorAll", json!({"nodeId": root, "selector": PRIVATE_FIELDS}))?;
-        let mut out = HashSet::new();
-        for id in found["nodeIds"].as_array().into_iter().flatten() {
-            let node = self.cdp.send("DOM.describeNode", json!({"nodeId": id}))?;
-            out.insert(node["node"]["backendNodeId"].as_i64().context("no backend node id")?);
+    /// A document selector cannot reach a closed shadow root. Ask Chrome
+    /// about the exact AX backend IDs instead. No page JS or DOM mutation.
+    fn private_inputs(&self, nodes: &[Value]) -> HashSet<i64> {
+        let mut masked = HashSet::new();
+        let mut checked = HashSet::new();
+        for node in nodes {
+            if !snapshot::field_candidate(node) {
+                continue;
+            }
+            // An AX node without a backend ID is withheld by the renderer.
+            let Some(id) = node["backendDOMNodeId"].as_i64() else { continue };
+            if !checked.insert(id) {
+                continue;
+            }
+            // Bound per-snapshot CDP work on huge forms. Unknown/stale fields
+            // are withheld, not assumed safe. Never echo DOM attributes.
+            if checked.len() > 64 || self.private_field(id) != Some(false) {
+                masked.insert(id);
+            }
         }
-        Ok(out)
+        masked
+    }
+
+    fn private_field(&self, id: i64) -> Option<bool> {
+        let result = self.cdp.send("DOM.describeNode", json!({"backendNodeId": id, "depth": 0})).ok()?;
+        let node = &result["node"];
+        if node["backendNodeId"].as_i64()? != id || node["nodeType"] != 1 {
+            return None;
+        }
+        let attrs = node["attributes"].as_array()?;
+        let (pairs, rest) = attrs.as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        for pair in pairs {
+            let (name, value) = (pair[0].as_str()?, pair[1].as_str()?);
+            if name.eq_ignore_ascii_case("type") && value.eq_ignore_ascii_case("password") {
+                return Some(true);
+            }
+            if name.eq_ignore_ascii_case("autocomplete") && value.split_ascii_whitespace().any(|token| {
+                matches!(token.to_ascii_lowercase().as_str(), "one-time-code" | "current-password" | "new-password" | "cc-csc" | "cc-number")
+            }) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     /// Accessible name of a ref ("Place order"), or of the focused element when `r` is None.
@@ -605,6 +640,14 @@ mod wait_tests {
                 bail!("tab connection lost")
             }
         }
+    }
+
+    #[test]
+    fn stale_private_field_never_falls_back_to_plaintext() {
+        let nodes = [json!({"nodeId":"1","backendDOMNodeId":12,"role":{"value":"textbox"},
+            "name":{"value":"Field"},"value":{"value":"private-fixture"}})];
+        let ids = Page::new(&Broken).private_inputs(&nodes);
+        assert!(!snapshot::render(&nodes, &ids).contains("private-fixture"));
     }
 
     #[test]

@@ -7,7 +7,7 @@ import test from 'node:test';
 const source = readFileSync(new URL('../../crates/kite-app/src/extension_bridge.rs', import.meta.url), 'utf8');
 const bridge = source.match(/pub const BRIDGE_JS: &str = r#"([\s\S]*?)"#;/)[1];
 
-function fixture() {
+function fixture({granted = true, worker = false} = {}) {
   const calls = [], timers = new Map();
   let next = 0;
   const page = {
@@ -19,7 +19,13 @@ function fixture() {
     clearTimeout(id) {timers.delete(id);},
   };
   page.window = page;
-  vm.runInNewContext(bridge, page);
+  if (worker) {
+    delete page.kitePopup;
+    delete page.kiteExtension;
+    page.chrome.runtime = {sendMessage: (...args) => calls.push(args)};
+  }
+  const script = granted ? bridge.replace('/*KITE_CAPTURE*/ null', '"fixture-capability"') : bridge;
+  vm.runInNewContext(script, page);
   return {page, calls, timers};
 }
 
@@ -52,4 +58,22 @@ test('a burst and dropped replies cannot accumulate pending captures or strand c
   page.kiteShot(calls.at(-1).shot, 'fresh');
   assert.equal(await next, 'fresh');
   assert.equal(timers.size, 0);
+});
+
+test('workers and popups without a scoped grant return no image without a request', async () => {
+  for (const options of [{granted: false}, {worker: true, granted: false}, {worker: true}]) {
+    const {page, calls, timers} = fixture(options);
+    const result = page.chrome.tabs.captureVisibleTab();
+    assert.equal(calls.length, 0);
+    assert.equal(timers.size, 0);
+    assert.equal(await result, undefined);
+  }
+});
+
+test('a popup request uses its own grant, never a caller-selected profile or target', async () => {
+  const {page, calls} = fixture();
+  const result = page.chrome.tabs.captureVisibleTab({format: 'png', profile: 'ignored', tab: 123});
+  assert.deepEqual(calls, [{shot: 1, format: 'png', capture: 'fixture-capability'}]);
+  page.kiteShot(1, 'authorized');
+  assert.equal(await result, 'authorized');
 });

@@ -7,7 +7,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub mod agents;
 pub mod capabilities;
@@ -157,7 +157,7 @@ Every action returns what changed (url, title, new text, dialogs, element gone),
 To sign in, use `autofill` (the user's saved login, typed in for you); never ask the user for a password. \
 Use `new_password` only for an explicitly requested sign-up or reset after the user verifies the account. \
 For a one-time code sent by email, read it from the user's mail in a tab; sent by SMS, use `sms_codes`. \
-Never solve a CAPTCHA or other human check yourself: ask the user to solve it in the tab with `ask_user`, then continue. \
+Never solve a CAPTCHA or other human check yourself. Use a fresh tab without network recording for private verification. \
 For private verification, account selection, CAPTCHA or when the user wants to handle a code in the tab, use `verify_in_tab`. \
 That private path never reads messages or asks for a secret in chat. Never switch browser profiles yourself. \
 Use `web_read` for public text; for authorized bulk reads prefer same-origin `request` over repeated clicks. \
@@ -184,6 +184,38 @@ fn client_label(name: &str) -> String {
     }
 }
 
+// Kite builds chat prompts outside the MCP server. Hide the entire tab
+// there while the user verifies, including its title, URL and active state.
+static VERIFYING: LazyLock<Mutex<HashSet<TabId>>> = LazyLock::new(Mutex::default);
+
+/// For non-MCP capture paths. Check before starting a capture and before
+/// forwarding its result; a user may have entered verification in between.
+pub fn is_verifying(tab: TabId) -> bool {
+    VERIFYING.lock().unwrap().contains(&tab)
+}
+
+struct PrivateHandoff(TabId);
+
+impl PrivateHandoff {
+    fn start(tab: TabId) -> anyhow::Result<Self> {
+        anyhow::ensure!(VERIFYING.lock().unwrap().insert(tab), "verification already in progress");
+        Ok(Self(tab))
+    }
+}
+
+impl Drop for PrivateHandoff {
+    fn drop(&mut self) {
+        VERIFYING.lock().unwrap().remove(&self.0);
+    }
+}
+
+/// Call directly on the live snapshot. Copy eligible entries while the
+/// handoff registry is locked; never copy private metadata then filter later.
+pub fn tabs_for_prompt(snapshot: &[TabInfo], profile: &str) -> Vec<TabInfo> {
+    let private = VERIFYING.lock().unwrap();
+    snapshot.iter().filter(|t| t.profile == profile && !private.contains(&t.id)).cloned().collect()
+}
+
 /// Tool calls run on independent threads. Keep cursor glide, input and the
 /// user's private handoff exclusive within one tab, not the whole browser.
 struct TabLease<'a>(&'a Mutex<HashSet<TabId>>, TabId);
@@ -203,12 +235,15 @@ pub struct Server {
     // them; keep only recent cursors rather than retaining every chat ID.
     current: Mutex<VecDeque<(String, TabId)>>,
     busy: Mutex<HashSet<TabId>>,
+    // The app assigns monotonically increasing tab IDs. Remember only IDs,
+    // never URLs or capture contents. Clearing a log does not uninstall hooks.
+    recorded: Mutex<HashSet<TabId>>,
     agent: Mutex<String>,
 }
 
 impl Server {
     pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>, control: Arc<dyn KiteControl>) -> Server {
-        Server { browser, approver, memory, control, current: Mutex::default(), busy: Mutex::default(), agent: Mutex::new("agent".into()) }
+        Server { browser, approver, memory, control, current: Mutex::default(), busy: Mutex::default(), recorded: Mutex::default(), agent: Mutex::new("agent".into()) }
     }
 
     /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for

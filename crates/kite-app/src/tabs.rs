@@ -332,7 +332,7 @@ impl Tabs {
             Ev::Title(id, title) => {
                 self.update(id, |t| t.title = title);
                 // The visit was recorded at load end, maybe before its title came.
-                if let Some(t) = self.tabs.iter().find(|t| t.id == id && !t.loading && !crate::private::is_private(t.id)) {
+                if let Some(t) = self.tabs.iter().find(|t| t.id == id && !t.loading && !crate::private::is_private(t.id) && !kite_mcp::is_verifying(t.id)) {
                     crate::store_glue::visit_title(&t.url, &t.title);
                 }
             }
@@ -384,7 +384,7 @@ impl Tabs {
                         t.shot_shown = false;
                     }
                 });
-                if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading && !crate::private::is_private(t.id)) {
+                if let Some(t) = self.tabs.iter().find(|t| t.id == tab && !loading && !crate::private::is_private(t.id) && !kite_mcp::is_verifying(t.id)) {
                     crate::store_glue::visit(&t.url, &t.title);
                 }
                 if !loading {
@@ -713,6 +713,9 @@ impl Tabs {
             }
         }
         let previous = self.active.replace(id);
+        if let Some(old) = previous.filter(|&old| old != id) {
+            crate::extension_bridge::revoke(old);
+        }
         let now = Instant::now();
         for tab in &mut self.tabs {
             if tab.id == id || Some(tab.id) == previous {
@@ -1179,6 +1182,7 @@ impl Tabs {
     pub fn close_peek(&mut self) {
         self.popup = None;
         let Some(peek) = self.peek.take() else { return };
+        crate::extension_bridge::revoke(peek.id);
         PEEK.store(0, Ordering::Release);
         crate::cdp::forget(peek.id);
         crate::dialogs::forget(peek.id);
@@ -1194,6 +1198,7 @@ impl Tabs {
     /// The peek becomes a tab of its own, browser and all.
     pub fn peek_to_tab(&mut self) {
         let Some(peek) = self.peek.take() else { return };
+        crate::extension_bridge::revoke(peek.id);
         // A popup becomes a whole tab: its page fills it again.
         if self.popup.take().is_some() {
             if let Some(host) = peek.live.as_ref().and_then(|l| l.browser.host()) {

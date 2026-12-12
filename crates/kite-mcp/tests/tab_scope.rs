@@ -114,17 +114,26 @@ fn private_handoff_is_exclusive_and_never_echoes_a_code_or_link() {
         let worker = server.clone();
         let step = std::thread::spawn(move || call(&worker, "1", "verify_in_tab", json!({"tab":2})));
         let q = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let prompt_ids = || kite_mcp::tabs_for_prompt(&tabs.tabs(), "default").iter().map(|t| t.id).collect::<Vec<_>>();
+        assert!(kite_mcp::is_verifying(2));
+        assert!(!kite_mcp::is_verifying(1));
+        assert_eq!(prompt_ids(), [1], "no private or other-profile metadata in a parallel chat prompt");
         assert_eq!(q[0]["allow_text"], false);
         assert_eq!(q[0]["options"], json!(["Done","Stop"]));
         assert!(!q.to_string().contains("fixture-private"));
         assert!(q.to_string().contains("https://test2.example"));
         assert_eq!(call(&server, "2", "dialog", json!({"tab":2}))["isError"], true);
+        let recording = call(&server, "2", "network", json!({"tab":2, "seconds":0}));
+        assert_eq!(recording["isError"], true);
+        assert!(recording.to_string().contains("tab is busy"));
         assert_ne!(call(&server, "2", "dialog", json!({"tab":1}))["isError"], true);
         if redirect {
             tabs.0.lock().unwrap()[1].url = "https://other.example/".into();
         }
         tx.send(answer.map(String::from)).unwrap();
         let r = step.join().unwrap();
+        assert!(!kite_mcp::is_verifying(2));
+        assert_eq!(prompt_ids(), [1, 2], "release privacy guard on completion, cancel or redirect");
         assert_eq!(r["isError"] == true, answer != Some("Done") || redirect);
         assert!(!r.to_string().contains("fixture-private"));
     }

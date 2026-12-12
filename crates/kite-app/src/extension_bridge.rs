@@ -9,7 +9,9 @@
 //! it to `address`'s server on 127.0.0.1.
 use crate::{cdp, main_thread, tabs, tabs::TabId};
 use serde_json::{json, Value as Json};
-use std::{io::Read, sync::OnceLock, time::Duration};
+use std::{io::Read, sync::{atomic::AtomicUsize, OnceLock}, time::Duration};
+
+static CAPTURES: AtomicUsize = AtomicUsize::new(0);
 
 pub const BINDING: &str = "kiteExtension";
 pub const BRIDGE_JS: &str = r#"(() => {
@@ -75,16 +77,25 @@ pub const BRIDGE_JS: &str = r#"(() => {
     const shots = new Map();
     let next = 0;
     globalThis.kiteShot = (id, url) => {
-      shots.get(id)(url || undefined);
+      const pending = shots.get(id);
+      if (!pending) return; // Late or duplicate reply after timeout.
       shots.delete(id);
+      clearTimeout(pending.timer);
+      pending.ok(url || undefined);
     };
     chrome.tabs.captureVisibleTab = (a, b, c) => {
       const done = [a, b, c].find((x) => typeof x === 'function');
       const o = [a, b].find((x) => x && typeof x === 'object') || {};
       return answer(new Promise((ok) => {
-        next += 1;
-        shots.set(next, ok);
-        kite({ shot: next, format: o.format || 'jpeg', quality: o.quality });
+        if (shots.size >= 4) return ok(undefined);
+        const id = ++next;
+        const timer = setTimeout(() => globalThis.kiteShot(id), 40000);
+        shots.set(id, {ok, timer});
+        try {
+          kite({ shot: id, format: o.format || 'jpeg', quality: o.quality });
+        } catch {
+          globalThis.kiteShot(id);
+        }
       }), done);
     };
 
@@ -116,7 +127,7 @@ pub const BRIDGE_JS: &str = r#"(() => {
 /// Take tab `tab` (opened blank) to extension page `url`, with BRIDGE_JS in place first.
 pub fn go(tab: TabId, url: String, popup: bool) {
     use kite_automation::Cdp;
-    std::thread::spawn(move || {
+    let spawned = std::thread::Builder::new().spawn(move || {
         let cdp = cdp::TabCdp { tab };
         // Start-up scripts only run with the Page domain on.
         let went = (|| {
@@ -125,8 +136,29 @@ pub fn go(tab: TabId, url: String, popup: bool) {
             cdp.send("Runtime.addBinding", json!({"name": BINDING}))?;
             cdp.send("Page.navigate", json!({"url": url}))
         })();
-        if let Err(e) = went {
-            eprintln!("kite: extension page {url}: {e:#}");
+        if !matches!(went, Ok(ref result) if result["errorText"].as_str().unwrap_or_default().is_empty()) {
+            failed(tab, popup);
+        }
+    });
+    if spawned.is_err() {
+        failed(tab, popup);
+    }
+}
+
+/// Replacing a popup cancels its in-flight navigation. Only a failure of the current one is actionable.
+fn failed(tab: TabId, popup: bool) {
+    main_thread::run(move || {
+        let current = tabs::with(|t| {
+            if popup && t.peek_id() != Some(tab) || t.browser(tab).is_none() {
+                return false;
+            }
+            if popup {
+                t.close_peek();
+            }
+            true
+        });
+        if current == Some(true) {
+            crate::agent_runner::notice(json!({"text": "Could not open the extension page. Try again.", "kind": "error"}));
         }
     });
 }
@@ -141,12 +173,23 @@ pub fn called(tab: TabId, payload: &str) {
             tabs::with(|t| if t.peek_id() == Some(tab) { t.close_peek() });
         });
     } else if let Some(id) = m["shot"].as_i64() {
-        std::thread::spawn(move || {
-            let url = shot(&m);
-            let expression = format!("globalThis.kiteShot({id}, {})", json!(url));
-            main_thread::run(move || cdp::post(tab, "Runtime.evaluate", json!({"expression": expression})));
-        });
+        let Some(permit) = crate::lifecycle::CapturePermit::acquire(&CAPTURES) else {
+            return shot_reply(tab, id, None);
+        };
+        if std::thread::Builder::new().spawn(move || {
+            let _permit = permit;
+            shot_reply(tab, id, shot(&m));
+        }).is_err() {
+            shot_reply(tab, id, None);
+        }
     }
+}
+
+fn shot_reply(tab: TabId, id: i64, url: Option<String>) {
+    main_thread::run(move || {
+        let expression = format!("globalThis.kiteShot?.({id}, {})", json!(url));
+        cdp::post(tab, "Runtime.evaluate", json!({"expression": expression}));
+    });
 }
 
 /// A tab for `url` (its own pages and the web), in the profile of the asking page `from`. The popup closes, as
@@ -157,9 +200,9 @@ fn open(from: TabId, url: &str) {
         return;
     }
     let url = url.to_string();
+    let profile = crate::profiles::of_tab(from);
     main_thread::run(move || {
-        let profile = crate::profiles::of_tab(from);
-        tabs::with(|t| t.close_peek());
+        tabs::with(|t| if t.peek_id() == Some(from) { t.close_peek() });
         if !own {
             return crate::profiles::open(&profile, &url);
         }

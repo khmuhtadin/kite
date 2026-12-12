@@ -257,7 +257,10 @@ fn subject(a: &Action, c: Category) -> String {
     match c {
         // Its own rules: an allowed "Sign in" click never allows filling a saved login.
         Category::Signin if matches!(tool_name(&a.tool), "autofill" | "new_password") => {
-            format!("{} {}", tool_name(&a.tool), origin(&str_field(&a.args, &["url"]).unwrap_or_default()))
+            // These grants are session-only. Never let an approval for one
+            // identity authorize a different account at the same origin.
+            format!("{} {} {} {}", tool_name(&a.tool), origin(&str_field(&a.args, &["url"]).unwrap_or_default()),
+                a.args["profile"], a.args["username"])
         }
         Category::Signin if tool_name(&a.tool) == "sms_codes" => "sms_codes".to_string(),
         // One card on one site: clicking the site's Pay button still asks every time.
@@ -372,7 +375,7 @@ pub fn classify(a: &Action) -> Category {
         // Chats started and steered from outside Kite (kite-mcp tasks.rs).
         "run_task" | "session_status" | "session_steer" | "session_queue" | "session_stop" | "session_list" => Category::Tasks,
         // Kite's panel: a rich answer block; an automation the user still confirms in Kite.
-        "show" | "automation_propose" | "ask_user" | "ask_form" => Category::Read,
+        "show" | "automation_propose" | "ask_user" | "ask_form" | "verify_in_tab" => Category::Read,
         // Saved cards: listing them shows no number; adding one is the user typing it into Kite's own form.
         "cards" | "card_add" => Category::Read,
         // A saved card typed into a checkout: a payment (kite-app puts the card's name and expiry in args).
@@ -1018,7 +1021,11 @@ pub fn describe(a: &Action) -> Card {
     if tool == "new_password" {
         let site = origin(&str_field(&a.args, &["url"]).unwrap_or_default());
         let user = str_field(&a.args, &["username"]).unwrap_or_default();
-        return Card { headline, rows: vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), site), ("Username".to_string(), user)] };
+        let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), site), ("Username".to_string(), user)];
+        if let Some(profile) = str_field(&a.args, &["profile"]) {
+            rows.push(("Profile".to_string(), profile));
+        }
+        return Card { headline, rows };
     }
     if tool == "sms_codes" {
         let minutes = field(&a.args, "minutes").and_then(Value::as_i64).unwrap_or(10).clamp(1, 30);
@@ -1026,7 +1033,10 @@ pub fn describe(a: &Action) -> Card {
     }
     if tool == "autofill" {
         let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Site".to_string(), origin(&str_field(&a.args, &["url"]).unwrap_or_default()))];
-        rows.push(("Username".to_string(), a.args["username"].as_str().unwrap_or("(none saved)").to_string()));
+        rows.push(("Username".to_string(), a.args["username"].as_str().unwrap_or("(choose in tab)").to_string()));
+        if let Some(profile) = str_field(&a.args, &["profile"]) {
+            rows.push(("Profile".to_string(), profile));
+        }
         return Card { headline, rows };
     }
     let mut rows = vec![("Agent".to_string(), a.agent.clone()), ("Tool".to_string(), a.tool.clone())];

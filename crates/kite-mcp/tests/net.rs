@@ -30,6 +30,8 @@ fn site() -> u16 {
                     .with_header(header("Content-Type", "text/html"))
                     .with_header(header("Set-Cookie", "sid=abc123; Path=/")),
                 "/" => tiny_http::Response::from_string(PAGE).with_header(header("Content-Type", "text/html")),
+                "/large" => tiny_http::Response::from_string(format!("{}🌿tail", "a".repeat(99_999))),
+                "/exact" => tiny_http::Response::from_string("a".repeat(100_000)),
                 "/article" => tiny_http::Response::from_string(ARTICLE.replace("COOKIE", &cookie)).with_header(header("Content-Type", "text/html")),
                 _ => {
                     let echo = json!({"method": req.method().as_str(), "path": req.url(), "cookie": cookie,
@@ -96,7 +98,7 @@ fn request_network_web_read() {
     assert_eq!(e["type"], "fetch");
     assert_eq!(e["request_body"], r#"{"hello":"world"}"#);
     assert_eq!(e["request_headers"]["authorization"], "[redacted]");
-    assert_eq!(e["request_headers"]["x-csrf"], "tok");
+    assert_eq!(e["request_headers"]["x-csrf"], "[redacted]");
     assert!(e["response"].as_str().unwrap().contains("\"hello\":\"world\""), "{e}");
 
     // Reload catches the page's load-time fetch.
@@ -121,4 +123,31 @@ impl kite_mcp::KiteControl for NoControl {
     fn run(&self, tool: &str, _args: &serde_json::Value) -> anyhow::Result<String> {
         anyhow::bail!("no kite control in this test: {tool}")
     }
+}
+
+#[test]
+fn direct_reads_are_bounded_and_stay_on_the_explicit_origin() {
+    let Some(browser) = ChromeBrowser::launch() else { return };
+    let browser = Arc::new(browser);
+    let server = Server::new(browser.clone(), Arc::new(Recorder::default()), Arc::new(Notes::default()), Arc::new(NoControl));
+    let base = format!("http://127.0.0.1:{}", site());
+    call(&server, "open", json!({"url": format!("{base}/")}));
+    let tab = browser.tabs()[0].id;
+    // A replacement fetch in the page cannot intercept the authorized read.
+    call(&server, "eval", json!({"expression": "window.fetch = () => { throw Error('wrong world') }; true"}));
+    let read = |path: &str, mode: &str| body(&call(&server, "request", json!({"url": format!("{base}/{path}"), "tab": tab, "as": mode})));
+    let exact = read("exact", "text");
+    assert_eq!(exact["body"].as_str().unwrap().len(), 100_000);
+    assert_eq!(exact["truncated"], false);
+    let large = read("large", "text");
+    assert_eq!(large["truncated"], true);
+    assert_eq!(large["body"].as_str().unwrap(), "a".repeat(99_999));
+    let binary = read("large", "base64");
+    assert_eq!(binary["truncated"], true);
+    assert_eq!(binary["body"].as_str().unwrap().len(), 133_336);
+    let other = base.replace("127.0.0.1", "localhost");
+    let args = json!({"url": format!("{other}/api/me"), "tab": tab});
+    let r = server.handle(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request","arguments":args}}), None).unwrap();
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(browser.tabs().len(), 1);
 }

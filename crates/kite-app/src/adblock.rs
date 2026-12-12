@@ -168,8 +168,10 @@ wrap_request_handler! {
             Some(KiteResources::new(self.tab))
         }
 
-        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: i32, _error_string: Option<&CefString>) {
-            crate::pages::renderer_crashed(self.tab);
+        fn on_render_process_terminated(&self, browser: Option<&mut Browser>, status: TerminationStatus, error_code: i32, _error_string: Option<&CefString>) {
+            if let Some(browser) = browser {
+                crate::pages::renderer_crashed(self.tab, browser.identifier(), status, error_code);
+            }
         }
 
         // IO thread. Kite's own sign-in sheet (dialogs.rs), not CEF's window.

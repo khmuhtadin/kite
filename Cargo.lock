@@ -2183,7 +2183,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kite-agents"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "kite-perm",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "kite-app"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "adblock",
  "anyhow",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "kite-automation"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2237,7 +2237,7 @@ dependencies = [
 
 [[package]]
 name = "kite-mcp"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "kite-perm"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "serde",
@@ -2261,7 +2261,7 @@ dependencies = [
 
 [[package]]
 name = "kite-store"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "ring",

@@ -165,14 +165,14 @@ fn fetch_favicon(host: &str, https: bool) {
         }
         return;
     }
-    let Some(browser) = tabs::with(|t| t.any_browser()).flatten() else {
+    let Some(browser_host) = tabs::with(|t| t.any_browser()).flatten().and_then(|b| b.host()) else {
         // No page yet: asked again once one shows its own favicon.
         ASKED.with(|a| a.borrow_mut().remove(host));
         return;
     };
     let url = format!("{}://{host}/favicon.ico", if https { "https" } else { "http" });
     let mut callback = BookmarkIcon::new(host.to_string());
-    browser.host().unwrap().download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut callback));
+    browser_host.download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut callback));
 }
 
 wrap_download_image_callback! {
@@ -272,7 +272,7 @@ fn publish_site_info() {
         agent_runner::set_shared("kite.site_info", Json::Null);
         return;
     };
-    let host = browser.host().unwrap();
+    let Some(host) = browser.host() else { return };
     let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
     agent_runner::set_shared(
         "kite.site_info",
@@ -290,7 +290,7 @@ fn publish_site_info() {
 
 fn open_devtools() {
     let Some(browser) = crate::pages::active_browser() else { return };
-    let host = browser.host().unwrap();
+    let Some(host) = browser.host() else { return };
     // A window of its own (no parent): Chrome style, as CEF makes it.
     host.show_dev_tools(Some(&WindowInfo::default()), None, Some(&BrowserSettings::default()), None);
     publish_site_info();

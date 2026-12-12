@@ -958,7 +958,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
     })
     .flatten();
     if let Some((kind, cfg, preface)) = turn {
-        let prompt = format!("{}{}{preface}{attached}{prompt}", context(), projects::context(id));
+        let prompt = format!("{}{}{preface}{attached}{prompt}", context(id), projects::context(id));
         if let Err(e) = SESSIONS.send(id, kind, cfg, prompt) {
             eprintln!("kite: chat {id}: {e:#}");
         }
@@ -1311,8 +1311,10 @@ server's `agents_start` with one self-contained task each, then `agents_wait` fo
 can watch; tell each to browse with Kite's tools (`open`, `text`) in its own tabs. Never use another subagent tool.\n\n";
 
 /// The browser as the agent should know it, put before each prompt.
-pub(crate) fn context() -> String {
-    let tabs = tabs::SNAPSHOT.lock().unwrap().clone();
+pub(crate) fn context(chat: i64) -> String {
+    let profile = crate::profiles::of_chat(chat);
+    let mut tabs = tabs::SNAPSHOT.lock().unwrap().clone();
+    tabs.retain(|t| t.profile == profile && !kite_store::secret_in_url(&t.url));
     let mut s = String::from(
         "<kite_context>\nYou run inside Kite, a web browser. For web pages use the `kite` MCP browser tools \
          (open, snapshot, text, click, ...).\n",
@@ -1390,7 +1392,7 @@ pub(crate) fn step_kind(name: &str) -> &'static str {
         "bash" | "shell" | "commandexecution" | "execute" | "eval" => "code",
         "open" | "navigate" | "click" | "type" | "fill" | "select" | "press" | "hover" | "scroll" | "wait" | "back" | "forward"
         | "tabs" | "request" | "upload" | "autofill" | "new_password" | "autofill_card" | "close" | "dialog" => "browse",
-        "sms_codes" => "read",
+        "sms_codes" | "verify_in_tab" => "read",
         _ => "other",
     }
 }

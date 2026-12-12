@@ -12,9 +12,14 @@ return function(H: any): { [string]: any }
 	local mock: { [string]: any } = {}
 	local now = os.time()
 
-	-- The app's fonts (Rust registers them when live).
+	-- Rust registers these when live. A headless host has no font registry;
+	-- allow its system fallback, but surface missing or broken assets.
 	for _, name in { "Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf" } do
-		ui.load_font("assets/fonts/" .. name)
+		ui.load_font("assets/fonts/" .. name):after(nil, function(err)
+			if not string.find(err.message, "no fonts are added here", 1, true) then
+				error(err.message)
+			end
+		end)
 	end
 
 	-- ── Tabs ────────────────────────────────────────────────────────────────────────────────────────────────────

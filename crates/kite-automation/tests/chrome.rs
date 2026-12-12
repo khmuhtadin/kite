@@ -431,3 +431,49 @@ fn capture_skips_pages_with_a_password_field_in_use() {
     let r = page.capture().unwrap().expect("captured");
     assert!(!r.text.contains("hunter2") && !r.text.contains("ana"), "{}", r.text);
 }
+
+#[test]
+fn only_press_a_live_exposed_target_even_after_hover() {
+    let Some((_chrome, cdp)) = setup("safe-actions.html") else { return };
+    let page = Page::new(&cdp);
+    let snap = page.snapshot().unwrap();
+    let button = |name| find(&snap, "button", name);
+    for name in ["Disabled", "Unavailable"] {
+        assert!(page.click(&button(name)).is_err());
+    }
+    let stale = button("Was here");
+    page.eval("document.querySelector('#stale').remove()").unwrap();
+    assert!(page.click(&stale).is_err());
+    page.wait(&Wait { gone: Some(stale), ms: Some(500), ..Default::default() }).unwrap();
+    // Hover opens a layer between the cursor move and the press.
+    assert!(page.click(&button("Menu")).is_err());
+    assert_eq!(page.eval("document.querySelector('#cover').hidden").unwrap(), false);
+    // A page's own hit-test implementation must not choose where Kite clicks.
+    page.eval("document.elementFromPoint = () => document.querySelector('#target'); true").unwrap();
+    assert!(page.click(&button("Choose")).is_err());
+    assert_eq!(page.eval("presses").unwrap(), serde_json::json!([]));
+    // Only the middle is covered; a visible point on the same button works.
+    page.eval("document.querySelector('#cover').style.inset = '0 auto auto 75px'; document.querySelector('#cover').style.cssText += 'width:50px;height:90px'").unwrap();
+    let result = page.click(&button("Choose")).unwrap();
+    assert!(result.contains("chosen, trusted=true"), "{result}");
+    assert_eq!(page.eval("presses").unwrap(), serde_json::json!(["target"]));
+}
+
+#[test]
+fn private_fields_and_wait_errors_do_not_echo_values() {
+    let Some((_chrome, cdp)) = setup("safe-actions.html") else { return };
+    let page = Page::new(&cdp);
+    let snap = page.snapshot().unwrap();
+    assert!(!snap.contains("private-test-"));
+    let field = find(&snap, "textbox", "Verification");
+    let note = page.type_text(&field, "x").unwrap();
+    assert!(!note.contains("private-test-"));
+    assert!(!page.label(None).unwrap().contains("private-test-"));
+    let err = page.wait(&Wait { text: Some("private-test-value".into()), ms: Some(0), ..Default::default() }).unwrap_err();
+    assert!(!err.to_string().contains("private-test-"));
+    for text in [None, Some("never".into())] {
+        assert!(page.wait(&Wait { text, ms: Some(u64::MAX), ..Default::default() }).is_err());
+    }
+    page.eval("document.querySelector('input').style.visibility = 'hidden'").unwrap();
+    page.wait(&Wait { load: true, gone: Some(field), text: Some("Choose".into()), text_gone: Some("absent".into()), ms: Some(500) }).unwrap();
+}

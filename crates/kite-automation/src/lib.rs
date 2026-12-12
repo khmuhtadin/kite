@@ -80,6 +80,22 @@ const STATE_JS: &str = r#"JSON.stringify({url: location.href, title: document.ti
   text: document.body ? document.body.innerText.slice(0, 200000) : ''})"#;
 
 const MAX_TEXT: usize = 50_000;
+// Some sites reveal a password by changing the input type to text. Keep
+// masking when the autocomplete hint still identifies the private field.
+const PRIVATE_FIELDS: &str = r#"input[type=password], [autocomplete~="one-time-code" i], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="cc-csc" i], [autocomplete~="cc-number" i]"#;
+
+/// Keep ordinary URLs useful, but do not disclose a callback code, reset
+/// token or session parameter in snapshots, action feedback or tab lists.
+pub fn display_url(url: &str) -> &str {
+    let Some(at) = url.find(['?', '#']) else { return url };
+    let sensitive = url[at + 1..].split(['&', '#', ';', '?']).any(|part| {
+        let Some((name, value)) = part.split_once('=') else { return false };
+        let key = name.to_ascii_lowercase();
+        !value.is_empty() && (matches!(key.as_str(), "code" | "otp" | "key" | "auth" | "sid" | "ticket" | "sig" | "pin")
+            || ["token", "password", "passwd", "secret", "session", "signature", "credential", "api_key", "api-key", "apikey"].iter().any(|k| key.contains(k)))
+    });
+    if sensitive { &url[..at] } else { url }
+}
 
 pub fn parse_ref(r: &str) -> anyhow::Result<i64> {
     r.strip_prefix('e').and_then(|n| n.parse().ok()).with_context(|| format!("bad ref {r:?}, expected like e12"))
@@ -109,14 +125,14 @@ impl<'a> Page<'a> {
         let nodes = tree["nodes"].as_array().context("no AX nodes")?;
         let url = self.js("location.href")?;
         let passwords = self.password_inputs()?;
-        Ok(format!("url: {}\n{}", url.as_str().unwrap_or(""), snapshot::render(nodes, &passwords)))
+        Ok(format!("url: {}\n{}", display_url(url.as_str().unwrap_or("")), snapshot::render(nodes, &passwords)))
     }
 
-    /// Backend node ids of the document's password inputs (their values are never shown).
+    /// Backend IDs of password, one-time code and private payment fields.
     fn password_inputs(&self) -> anyhow::Result<HashSet<i64>> {
         let doc = self.cdp.send("DOM.getDocument", json!({"depth": 0}))?;
         let root = doc["root"]["nodeId"].as_i64().context("no document node")?;
-        let found = self.cdp.send("DOM.querySelectorAll", json!({"nodeId": root, "selector": "input[type=password]"}))?;
+        let found = self.cdp.send("DOM.querySelectorAll", json!({"nodeId": root, "selector": PRIVATE_FIELDS}))?;
         let mut out = HashSet::new();
         for id in found["nodeIds"].as_array().into_iter().flatten() {
             let node = self.cdp.send("DOM.describeNode", json!({"nodeId": id}))?;
@@ -129,7 +145,7 @@ impl<'a> Page<'a> {
     /// Used to describe actions for permission checks.
     pub fn label(&self, r: Option<&str>) -> anyhow::Result<String> {
         let Some(r) = r else {
-            let v = self.js("(e => e ? (e.getAttribute('aria-label') || e.innerText || (e.type === 'password' ? '' : e.value) || '') : '')(document.activeElement)")?;
+            let v = self.js("(e => e ? (e.getAttribute('aria-label') || e.innerText || '') : '')(document.activeElement)")?;
             return Ok(snapshot::clip(v.as_str().unwrap_or("").trim(), 100));
         };
         let t = self.cdp.send("Accessibility.getPartialAXTree", json!({"backendNodeId": parse_ref(r)?, "fetchRelatives": false}))?;
@@ -137,15 +153,11 @@ impl<'a> Page<'a> {
         Ok(snapshot::clip(name.unwrap_or("").trim(), 100))
     }
 
-    /// Trusted mouse click at the element's center.
+    /// Trusted click on an exposed point of this ref, never on a covering element.
     pub fn click(&self, r: &str) -> anyhow::Result<String> {
         let id = parse_ref(r)?;
         let before = self.state()?;
-        let (x, y) = self.center(id)?;
-        let _ = self.cursor_to((x, y), true);
-        self.mouse("mouseMoved", x, y)?;
-        self.mouse("mousePressed", x, y)?;
-        self.mouse("mouseReleased", x, y)?;
+        self.point_at(id, true)?;
         self.changes(&format!("clicked {r}"), &before, Some(id))
     }
 
@@ -277,40 +289,41 @@ impl<'a> Page<'a> {
     pub fn hover(&self, r: &str) -> anyhow::Result<String> {
         let id = parse_ref(r)?;
         let before = self.state()?;
-        let (x, y) = self.center(id)?;
-        let _ = self.cursor_to((x, y), false);
-        self.mouse("mouseMoved", x, y)?;
+        self.point_at(id, false)?;
         self.changes(&format!("hovering {r}"), &before, Some(id))
     }
 
     pub fn wait(&self, w: &Wait) -> anyhow::Result<String> {
+        // Reject, don't silently shorten, waits from a mistaken client. A giant
+        // timeout can otherwise overflow Instant or pin a worker indefinitely.
+        anyhow::ensure!(w.ms.is_none_or(|ms| ms <= 60_000), "wait accepts at most 60000 ms");
         if w.text.is_none() && w.text_gone.is_none() && w.gone.is_none() && !w.load {
             std::thread::sleep(Duration::from_millis(w.ms.unwrap_or(1000)));
             return Ok("waited".into());
         }
         let deadline = Instant::now() + Duration::from_millis(w.ms.unwrap_or(10_000));
         let gone = w.gone.as_deref().map(parse_ref).transpose()?;
+        // Test in the renderer: only a boolean crosses CDP, not the whole page
+        // every 100 ms. A missing execution context is not proof text vanished.
+        let condition = format!(
+            r#"((want, gone, load) => {{
+                if (load && document.readyState !== 'complete') return false;
+                if (want === null && gone === null) return true;
+                if (!document.body) return false;
+                const text = document.body.innerText;
+                return (want === null || text.includes(want)) && (gone === null || !text.includes(gone));
+            }})({}, {}, {})"#,
+            json!(w.text), json!(w.text_gone), w.load
+        );
         loop {
-            let mut ok = true;
-            if w.text.is_some() || w.text_gone.is_some() {
-                let text = self.js("document.body ? document.body.innerText : ''").unwrap_or_default();
-                let text = text.as_str().unwrap_or("");
-                ok &= w.text.as_deref().is_none_or(|t| text.contains(t));
-                ok &= w.text_gone.as_deref().is_none_or(|t| !text.contains(t));
-            }
-            if let Some(id) = gone {
-                ok &= !self.visible(id);
-            }
-            if w.load {
-                ok &= self.js("document.readyState").ok() == Some(json!("complete"));
-            }
-            if ok {
+            if self.js(&condition).ok() == Some(Value::Bool(true)) && gone.is_none_or(|id| self.gone(id)) {
                 return Ok("done".into());
             }
-            if Instant::now() > deadline {
-                bail!("timed out waiting for {w:?}");
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                bail!("timed out waiting for page conditions");
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(remaining.min(Duration::from_millis(100)));
         }
     }
 
@@ -321,8 +334,8 @@ impl<'a> Page<'a> {
 
     /// Readable text of the page (title, url, innerText), capped.
     pub fn text(&self) -> anyhow::Result<String> {
-        let t = self.js("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')")?;
-        let mut t = t.as_str().unwrap_or("").to_string();
+        let parts = self.js(&format!("[document.title, location.href, document.body ? document.body.innerText.slice(0, {}) : '']", MAX_TEXT + 1))?;
+        let mut t = format!("{}\n{}\n\n{}", parts[0].as_str().unwrap_or(""), display_url(parts[1].as_str().unwrap_or("")), parts[2].as_str().unwrap_or(""));
         if t.len() > MAX_TEXT {
             let mut cut = MAX_TEXT;
             while !t.is_char_boundary(cut) {
@@ -410,15 +423,51 @@ impl<'a> Page<'a> {
     fn call_on(&self, id: i64, function: &str, arg: Value) -> anyhow::Result<Value> {
         let obj = self.cdp.send("DOM.resolveNode", json!({"backendNodeId": id}))?;
         let object_id = obj["object"]["objectId"].as_str().context("node has no object")?;
-        let r = self.cdp.send(
+        let result = self.cdp.send(
             "Runtime.callFunctionOn",
             json!({"objectId": object_id, "functionDeclaration": function, "arguments": [{"value": arg}],
                    "returnByValue": true, "awaitPromise": true}),
-        )?;
+        );
+        let _ = self.cdp.send("Runtime.releaseObject", json!({"objectId": object_id}));
+        let r = result?;
         if let Some(ex) = r.get("exceptionDetails") {
             bail!("{}", ex["exception"]["description"].as_str().unwrap_or("exception"));
         }
         Ok(r["result"]["value"].clone())
+    }
+
+    /// Resolve in an isolated world, using one object through the entire
+    /// action. A detached target or a navigation invalidates the check.
+    fn point_at(&self, id: i64, click: bool) -> anyhow::Result<()> {
+        self.cdp.send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": id}))?;
+        let world = self.cursor_world()?;
+        let obj = self.cdp.send("DOM.resolveNode", json!({"backendNodeId": id, "executionContextId": world}))?;
+        let object_id = obj["object"]["objectId"].as_str().context("target is stale; refresh the snapshot")?;
+        let hit = |point: Value| -> anyhow::Result<(f64, f64)> {
+            let r = self.cdp.send("Runtime.callFunctionOn", json!({
+                "objectId": object_id, "functionDeclaration": include_str!("hit_test.js"),
+                "arguments": [{"value": point}], "returnByValue": true
+            }))?;
+            let value = &r["result"]["value"];
+            value[0].as_f64().zip(value[1].as_f64())
+                .context("target is covered, disabled or moved; refresh the snapshot")
+        };
+        let result = (|| {
+            let (x, y) = hit(Value::Null)?;
+            let _ = self.cursor_to((x, y), click);
+            hit(json!([x, y]))?;
+            self.mouse("mouseMoved", x, y)?;
+            if click {
+                // Hover can open a menu. Never retry a press (even on a lost
+                // reply) or silently retarget it to the new topmost node.
+                hit(json!([x, y]))?;
+                self.mouse("mousePressed", x, y)?;
+                self.mouse("mouseReleased", x, y)?;
+            }
+            Ok(())
+        })();
+        let _ = self.cdp.send("Runtime.releaseObject", json!({"objectId": object_id}));
+        result
     }
 
     fn center(&self, id: i64) -> anyhow::Result<(f64, f64)> {
@@ -447,15 +496,21 @@ impl<'a> Page<'a> {
         Ok(())
     }
 
-    fn visible(&self, id: i64) -> bool {
-        self.call_on(id, "function(){ return this.isConnected && this.getClientRects().length > 0 }", json!(null))
-            .map(|v| v == json!(true))
-            .unwrap_or(false)
+    fn gone(&self, id: i64) -> bool {
+        match self.call_on(id, "function(){ return !this.isConnected || !this.checkVisibility({checkVisibilityCSS:true}) }", json!(null)) {
+            Ok(v) => v == true,
+            Err(e) => {
+                // Lost transport/context is not proof of removal. Chromium
+                // drops the backend id altogether for a destroyed element.
+                let message = e.to_string();
+                message.contains("No node with given id") || message.contains("Could not find node with given id")
+            }
+        }
     }
 
     fn value_note(&self, id: i64) -> String {
-        let f = "function(){ return this.type === 'password' ? '••••' : 'value' in this ? this.value : this.textContent }";
-        match self.call_on(id, f, json!(null)) {
+        let f = "function(privateFields){ return this.matches(privateFields) ? '••••' : 'value' in this ? this.value : this.textContent }";
+        match self.call_on(id, f, json!(PRIVATE_FIELDS)) {
             Ok(Value::String(v)) => format!(", value now {:?}", snapshot::clip(&v, 100)),
             _ => String::new(),
         }
@@ -507,7 +562,7 @@ impl<'a> Page<'a> {
         let after = self.state()?;
         let mut out = vec![what.to_string()];
         if after.url != before.url {
-            out.push(format!("url: {} -> {}", before.url, after.url));
+            out.push(format!("url: {} -> {}", display_url(&before.url), display_url(&after.url)));
         }
         if after.title != before.title {
             out.push(format!("title: {:?}", after.title));
@@ -518,7 +573,7 @@ impl<'a> Page<'a> {
             out.push("a dialog closed".into());
         }
         if let Some(id) = target {
-            if after.url == before.url && !self.visible(id) {
+            if after.url == before.url && self.gone(id) {
                 out.push(format!("e{id} is gone"));
             }
         }
@@ -533,5 +588,28 @@ impl<'a> Page<'a> {
             out.push("no visible change".into());
         }
         Ok(out.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    struct Broken;
+
+    impl Cdp for Broken {
+        fn send(&self, method: &str, _: Value) -> anyhow::Result<Value> {
+            if method == "Runtime.evaluate" {
+                Ok(json!({"result":{"value":true}}))
+            } else {
+                bail!("tab connection lost")
+            }
+        }
+    }
+
+    #[test]
+    fn lost_connection_does_not_count_as_a_removed_element() {
+        let w = Wait { gone: Some("e12".into()), ms: Some(0), ..Default::default() };
+        assert!(Page::new(&Broken).wait(&w).is_err());
     }
 }

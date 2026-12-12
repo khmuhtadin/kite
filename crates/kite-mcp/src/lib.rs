@@ -3,6 +3,7 @@
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -154,9 +155,12 @@ const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot`
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
 To sign in, use `autofill` (the user's saved login, typed in for you); never ask the user for a password. \
-When signing up or resetting a password, use `new_password` (a strong password typed in and saved to the vault for you). \
+Use `new_password` only for an explicitly requested sign-up or reset after the user verifies the account. \
 For a one-time code sent by email, read it from the user's mail in a tab; sent by SMS, use `sms_codes`. \
 Never solve a CAPTCHA or other human check yourself: ask the user to solve it in the tab with `ask_user`, then continue. \
+For private verification, account selection, CAPTCHA or when the user wants to handle a code in the tab, use `verify_in_tab`. \
+That private path never reads messages or asks for a secret in chat. Never switch browser profiles yourself. \
+Use `web_read` for public text; for authorized bulk reads prefer same-origin `request` over repeated clicks. \
 `memory_search` searches what Kite remembers about the user (Markdown files: preferences, people, projects, sites, what was done on which day): \
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \
@@ -180,18 +184,31 @@ fn client_label(name: &str) -> String {
     }
 }
 
+/// Tool calls run on independent threads. Keep cursor glide, input and the
+/// user's private handoff exclusive within one tab, not the whole browser.
+struct TabLease<'a>(&'a Mutex<HashSet<TabId>>, TabId);
+
+impl Drop for TabLease<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
 pub struct Server {
     browser: Arc<dyn Browser>,
     approver: Arc<dyn Approver>,
     memory: Arc<dyn Memory>,
     control: Arc<dyn KiteControl>,
-    current: Mutex<Option<TabId>>,
+    // One server serves parallel chats. Never share an implicit tab between
+    // them; keep only recent cursors rather than retaining every chat ID.
+    current: Mutex<VecDeque<(String, TabId)>>,
+    busy: Mutex<HashSet<TabId>>,
     agent: Mutex<String>,
 }
 
 impl Server {
     pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>, control: Arc<dyn KiteControl>) -> Server {
-        Server { browser, approver, memory, control, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
+        Server { browser, approver, memory, control, current: Mutex::default(), busy: Mutex::default(), agent: Mutex::new("agent".into()) }
     }
 
     /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for
@@ -269,8 +286,29 @@ impl Server {
         CLIENT.with(|c| c.borrow().clone()).unwrap_or_else(|| self.agent.lock().unwrap().clone())
     }
 
-    fn set_current(&self, tab: TabId) {
-        *self.current.lock().unwrap() = Some(tab);
+    fn lease(&self, tab: TabId) -> anyhow::Result<TabLease<'_>> {
+        anyhow::ensure!(self.busy.lock().unwrap().insert(tab), "tab is busy; let the current step finish before acting");
+        Ok(TabLease(&self.busy, tab))
+    }
+
+    fn scope(chat: Option<&str>) -> String {
+        match chat {
+            Some(id) => format!("chat:{id}"),
+            None => CLIENT.with(|c| format!("external:{}", c.borrow().as_deref().unwrap_or(""))),
+        }
+    }
+
+    fn current_tab(&self, chat: Option<&str>) -> Option<TabId> {
+        let key = Self::scope(chat);
+        self.current.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
+    }
+
+    fn set_current(&self, chat: Option<&str>, tab: TabId) {
+        let key = Self::scope(chat);
+        let mut cursors = self.current.lock().unwrap();
+        cursors.retain(|(k, _)| *k != key);
+        cursors.push_front((key, tab));
+        cursors.truncate(256);
     }
 }
 

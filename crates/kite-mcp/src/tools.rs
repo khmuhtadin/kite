@@ -1,5 +1,5 @@
 //! Tool definitions (what agents see) and dispatch.
-use crate::{Server, TabId};
+use crate::Server;
 use anyhow::{bail, Context};
 use base64::Engine;
 use kite_automation::{Page, Wait};
@@ -32,7 +32,7 @@ pub fn list() -> Value {
 fn browser_tools() -> Value {
     let r = json!({"type": "string", "description": REF});
     json!([
-        tool("tabs", "List open tabs (id, url, title, profile: whose cookies the tab has). Other tools act on the tab you last opened or used unless you pass `tab`.",
+        tool("tabs", "List open tabs in this chat's profile (id, url, title, profile). Other tools act on the tab you last opened or used unless you pass `tab`.",
             json!({"mine": {"type": "boolean", "description": "Only the tabs you opened in this chat."}}), &[], true),
         tool("open", "Open a URL in a new tab, in this chat's profile (its cookies and sign-ins), and make it the current tab. Waits for load and returns the page snapshot, so no separate snapshot call is needed.",
             json!({"url": {"type": "string", "description": "Absolute URL, e.g. https://example.com"}}), &["url"], false),
@@ -62,11 +62,11 @@ fn browser_tools() -> Value {
                 "text_gone": {"type": "string", "description": "Wait until this text is gone."},
                 "ref": {"type": "string", "description": "Wait until this element is removed or hidden."},
                 "load": {"type": "boolean", "description": "Wait for the document to finish loading."},
-                "ms": {"type": "integer", "description": "Timeout, or sleep length with no condition."}
+                "ms": {"type": "integer", "minimum": 0, "maximum": 60000, "description": "Timeout, or sleep length with no condition. Maximum 60000 ms."}
             }), &[], true),
         tool("eval", "Run a JavaScript expression in the page and return its JSON value. Promises are awaited. Prefer the other tools for clicking and typing: they use real input events.",
             json!({"expression": {"type": "string"}}), &["expression"], false),
-        tool("autofill", "Fill the user's saved login (Kite's password vault) for the tab's site into the page's login form: the username and password fields get typed in. You never see the username or the password, and the user approves. Then submit the form as usual (click its button). Fails when nothing is saved for the site.",
+        tool("autofill", "Fill the user's saved login (Kite's password vault) for the tab's site into the page's login form: the username and password fields get typed in. You never see the username or the password, and the user approves. Then submit the form as usual (click its button). When there is no single saved login in this profile use verify_in_tab for private account selection.",
             json!({"ref": {"type": "string", "description": "Optional: a field or button of the login form, when the page has more than one form."}}), &[], false),
         tool("new_password", "For a sign-up or a password reset: Kite makes a strong random password, types it into the password fields you pass (the new password and its confirmation; not a field for the current password) and saves it in the user's password vault as the login of `username` for the tab's site (replacing the saved password of that username). You never see the password, and the user approves. Then submit the form as usual. Later sign-ins: `autofill`.",
             json!({
@@ -75,6 +75,8 @@ fn browser_tools() -> Value {
             }), &["refs", "username"], false),
         tool("sms_codes", "Incoming text messages (SMS forwarded from the user's iPhone to Messages on this Mac) of the last minutes that hold a one-time code of 4 to 8 digits, newest first, with sender and time. Use right after a site says it sent a code by SMS; call again after a short `wait` if it has not arrived. The user approves. Use the code only for the site that asked for it.",
             json!({"minutes": {"type": "integer", "description": "How far back to look. Default 10, at most 30."}}), &[], true),
+        tool("verify_in_tab", "Pause for the user to complete verification in the selected tab (MFA, sign-in, account switch, password reset or CAPTCHA). Never request or read the code, link or password. Wait for Done, then check the page before continuing. Stop if cancelled.",
+            json!({}), &["tab"], false),
         tool("cards", "The user's saved payment cards in Kite's vault: id, name, brand, last 4 digits and expiry (never the number or CVC). Pick one for `autofill_card`; with none (or none the user wants), call `card_add`.",
             json!({}), &[], true),
         tool("autofill_card", "Fill a saved card (id from `cards`) into the page's checkout form: pass the refs of the card fields the page has. A field may be an iframe of the payment provider (Stripe, CyberSource, Adyen...): pass the iframe's ref and Kite types into the field inside it. Expiry in one field: `expiry` (typed MM/YY); in two: `exp_month` and `exp_year` (selects work). You never see the number or the CVC, and the user approves the card for this site. Then check the page and click its pay button (asked again).",
@@ -232,10 +234,22 @@ impl Server {
         }
         if name == "tabs" {
             self.check(name, args.clone(), chat)?;
-            let mut tabs = self.browser.tabs();
+            let mut tabs = self.profile_tabs(chat);
             if args["mine"].as_bool() == Some(true) {
                 tabs.retain(|t| crate::agents::mine(chat, t.id));
             }
+            // Never put a private verification challenge's URL or title
+            // into another worker's tab list while the user is completing it.
+            let busy = self.busy.lock().unwrap();
+            for tab in &mut tabs {
+                if busy.contains(&tab.id) {
+                    tab.title = "(busy)".into();
+                    tab.url = crate::net::origin(&tab.url);
+                } else {
+                    tab.url = kite_automation::display_url(&tab.url).into();
+                }
+            }
+            drop(busy);
             return Ok(text(serde_json::to_string_pretty(&tabs)?));
         }
         if name == "memory_search" {
@@ -286,6 +300,20 @@ impl Server {
                 unfence(&self.browser.sms_codes(minutes)?)
             )));
         }
+        if name == "verify_in_tab" {
+            anyhow::ensure!(args.get("tab").is_some(), "choose a tab from tabs for private verification");
+            let tab = self.tab(&args, chat)?;
+            let _lease = self.lease(tab.id)?;
+            let site = crate::net::origin(&tab.url);
+            anyhow::ensure!(!site.is_empty(), "verification needs an http(s) tab");
+            self.check(name, json!({"tab": tab.id, "url": site, "profile": tab.profile}), chat)?;
+            crate::panel::verify(chat, tab.id, &site)?;
+            let live = self.profile_tabs(chat).into_iter().find(|t| t.id == tab.id)
+                .context("the verification tab closed or changed profile; stop and check with the user")?;
+            anyhow::ensure!(crate::net::origin(&live.url) == site, "site changed during verification; stop and check with the user");
+            self.set_current(chat, tab.id);
+            return Ok(text(format!("The user chose Done in tab {}. Check the page before continuing; this is not approval for another action.", tab.id)));
+        }
         if name == "cards" {
             self.check(name, args.clone(), chat)?;
             return Ok(text(self.browser.cards()?));
@@ -313,8 +341,9 @@ impl Server {
             self.check(name, args.clone(), chat)?;
             let profile = self.browser.chat_profile(chat);
             let tab = self.browser.open("about:blank", &profile)?;
+            let _lease = self.lease(tab)?;
             crate::agents::opened(chat, tab);
-            self.set_current(tab);
+            self.set_current(chat, tab);
             let cdp = self.browser.cdp(tab)?;
             let page = Page::new(cdp.as_ref());
             // A URL that can't load leaves no blank tab behind (a slow page or a dialog keeps its tab).
@@ -333,7 +362,11 @@ impl Server {
             return Ok(text(self.browser.scrub(tab, out)));
         }
 
-        let tab = self.tab(&args)?;
+        let target = self.tab(&args, chat)?;
+        let tab = target.id;
+        args["profile"] = json!(target.profile);
+        args["tab"] = json!(tab);
+        let _lease = self.lease(tab)?;
         let cdp = self.browser.cdp(tab)?;
         let page = Page::new(cdp.as_ref());
         let r = args["ref"].as_str().map(str::to_string);
@@ -351,13 +384,12 @@ impl Server {
         // The page's url: remembered browser rules match its site, not what the agent says.
         // Always the tab's: an agent-supplied url would pick another site's rules (only navigate names its target).
         if name != "navigate" || args.get("url").is_none() {
-            let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
-            args["url"] = json!(url);
+            args["url"] = json!(target.url);
         }
         // Show where it will act: outline the element, and a cropped screenshot for the card.
         let mut outlined = false;
         if let (Some(r), true) = (r, matches!(name, "click" | "press" | "type" | "fill" | "select" | "hover" | "upload")) {
-            if self.approver.preview(chat, &self.action(name, args.clone())) && page.highlight(r).is_ok() {
+            if self.approver.preview(chat, &self.action(name, args.clone())) && self.browser.screenshot_allowed(tab).is_ok() && page.highlight(r).is_ok() {
                 outlined = true;
                 if let Ok(jpeg) = page.capture_around(r, 80.0) {
                     args["preview"] = json!(base64::engine::general_purpose::STANDARD.encode(jpeg));
@@ -370,6 +402,14 @@ impl Server {
         }
         // The user may have edited the text to type.
         let mut args = checked?;
+        self.recheck(&target, chat)?;
+        if matches!(name, "click" | "press") {
+            let label = page.label(r).context("target is stale; refresh the snapshot")?;
+            let submits = page.submits(r, name == "press" && args["key"] == "Enter");
+            anyhow::ensure!(args["label"] == label && args["submits"] == submits,
+                "target changed during approval; refresh the snapshot");
+        }
+        self.set_current(chat, tab);
 
         if name == "screenshot" {
             self.browser.screenshot_allowed(tab)?;
@@ -389,7 +429,7 @@ impl Server {
             "hover" => page.hover(s(&args, "ref")?)?,
             "upload" => page.upload(s(&args, "ref")?, &upload_paths(&args)?)?,
             "wait" => {
-                args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label" && k != "url");
+                args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label" && k != "url" && k != "profile");
                 page.wait(&serde_json::from_value::<Wait>(args)?)?
             }
             "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
@@ -450,21 +490,31 @@ impl Server {
         }
     }
 
-    pub(crate) fn tab(&self, args: &Value) -> anyhow::Result<TabId> {
-        if let Some(t) = args["tab"].as_u64() {
-            self.set_current(t);
-            return Ok(t);
+    pub(crate) fn profile_tabs(&self, chat: Option<&str>) -> Vec<crate::TabInfo> {
+        let profile = self.browser.chat_profile(chat);
+        self.browser.tabs().into_iter().filter(|t| t.profile == profile).collect()
+    }
+
+    // The active tab is a first-use default, not a fallback for a closed or
+    // wrong-profile tab. A stale ref could identify another account's control.
+    pub(crate) fn tab(&self, args: &Value, chat: Option<&str>) -> anyhow::Result<crate::TabInfo> {
+        let tabs = self.profile_tabs(chat);
+        let id = match args.get("tab") {
+            Some(value) => Some(value.as_u64().context("tab must be a nonnegative integer")?),
+            None => self.current_tab(chat),
+        };
+        if let Some(id) = id {
+            return tabs.into_iter().find(|t| t.id == id)
+                .context("tab unavailable in this profile; list tabs and choose one explicitly or open a new tab");
         }
-        let tabs = self.browser.tabs();
-        let current = *self.current.lock().unwrap();
-        let tab = tabs
-            .iter()
-            .find(|t| Some(t.id) == current)
-            .or_else(|| tabs.iter().find(|t| t.active))
-            .or(tabs.first())
-            .context("no tabs open; call open first")?
-            .id;
-        self.set_current(tab);
-        Ok(tab)
+        tabs.iter().find(|t| t.active).or_else(|| tabs.iter().find(|t| crate::agents::mine(chat, t.id)))
+            .or(tabs.first()).cloned().context("no tabs in this profile; call open first")
+    }
+
+    /// Approval can stay open while the user changes accounts or navigates.
+    pub(crate) fn recheck(&self, target: &crate::TabInfo, chat: Option<&str>) -> anyhow::Result<()> {
+        anyhow::ensure!(self.profile_tabs(chat).iter().any(|t| t.id == target.id && t.profile == target.profile && t.url == target.url),
+            "tab changed during approval; refresh the snapshot and check the account");
+        Ok(())
     }
 }

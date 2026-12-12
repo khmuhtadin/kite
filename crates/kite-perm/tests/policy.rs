@@ -598,3 +598,17 @@ fn page_scripts_where_a_password_is_saved_always_ask() {
     assert_eq!(p.decide(&get), (Category::Script, Decision::Ask));
     assert!(describe(&guarded).rows.iter().any(|(k, _)| k == "Saved password"));
 }
+
+#[test]
+fn login_grants_do_not_cross_accounts_or_profiles() {
+    for tool in ["autofill", "new_password"] {
+        let mut p = Policy::default();
+        let login = |profile, username| act(tool, json!({"url":"https://site.example/signin","profile":profile,"username":username}));
+        let allowed = login("work", "a");
+        p.remember(&allowed, true, Scope::Session);
+        assert_eq!(p.decide(&allowed).1, Decision::Allow);
+        assert_eq!(p.decide(&login("work", "b")).1, Decision::Ask);
+        assert_eq!(p.decide(&login("default", "a")).1, Decision::Ask);
+        assert!(describe(&allowed).rows.contains(&("Profile".into(), "work".into())));
+    }
+}

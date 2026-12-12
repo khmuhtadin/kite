@@ -1,12 +1,12 @@
 --!strict
 -- Kite design tokens. Every color, radius, size, duration and ease the shell uses comes from here; components
 -- never write a literal. Kite's look is the Mokapin brand (design.figcraft): a neutral ink ground, one magenta
--- accent, Urbanist, a grid of squares lit from the top-left corner (kit/lightgrid), and two-layer shadows: a
+-- accent, an Urbanist wordmark, a grid of squares lit from the top-left corner (kit/lightgrid), and two-layer shadows: a
 -- black one for elevation and a magenta glow under the one most important thing in a view.
 local T = {}
 
 -- Reduce motion (System Settings › Accessibility): durations halve, presses keep still.
-local reduced = ui.prefers.reduced_motion:peek()
+local reduced = ui ~= nil and ui.prefers.reduced_motion:peek() -- no UI host in standalone token tests
 
 -- Colors are written in OKLCH (lightness 0..1, chroma, hue in degrees) and converted once to hex here, so the
 -- palette stays perceptually even.
@@ -154,6 +154,11 @@ T.preview = {
 }
 T.dark = true
 
+-- Both zgx-script's font prop and the theme parser recognize these generic names. The renderer
+-- resolves them to the Mac's UI font and Menlo. Urbanist belongs to the wordmark, not tab labels.
+local sans = "sans-serif"
+T.font = { sans = sans, display = sans, mono = "monospace", brand = "Urbanist" }
+
 -- zgx's own widgets (markdown, toasts, menus, scrollbars, selection) style themselves from these, set on the root.
 local C = T.color
 T.theme = {}
@@ -189,23 +194,24 @@ local function theme()
 	T.theme.backdrop = C.scrim -- behind a modal
 	T.theme["popover.bg"] = C.elevated
 	T.theme["input.bg"] = C.field
-	T.theme["font.sans"] = "Urbanist"
+	T.theme["font.sans"] = T.font.sans
+	T.theme["font.mono"] = T.font.mono
 end
 theme()
 
--- Urbanist for the interface and for titles (bold, tracked -2%); Menlo for code.
-T.font = { sans = "Urbanist", display = "Urbanist", mono = "Menlo" }
+-- Body, controls and tabs share the size shown under Appearance. Use weight, not a size
+-- or family change, to mark an active tab; keep longer conversations a step larger.
 local TYPE = {
 	hero = { size = 64, weight = 700 }, -- the new tab wordmark, the welcome headline (line 76, tracking -2%)
-	display = { size = 32, weight = 700 }, -- a settings page title, empty states (line 40, tracking -2%)
-	heading = { size = 24, weight = 700 }, -- a dialog title
+	display = { size = 26, weight = 700 }, -- a settings page title, empty states (line 40, tracking -2%)
+	heading = { size = 22, weight = 700 }, -- a dialog title
 	title = { size = 16, weight = 700 }, -- a card title
-	body = { size = 14, weight = 400 }, -- line 20
+	body = { size = 13, weight = 400 }, -- line 20
 	chat = { size = 15, weight = 400 }, -- the conversation: the user bubble and the agent's reply (line 22)
-	tab = { size = 14, weight = 400 }, -- the sidebar's tab, bookmark and chat rows
-	label = { size = 14, weight = 600 },
+	tab = { size = 13, weight = 400 }, -- the sidebar's tab, bookmark and chat rows
+	label = { size = 13, weight = 600 },
 	note = { size = 13, weight = 400 }, -- a popover's secondary line, a small button's label, a split cell's title
-	small = { size = 12.5, weight = 400 },
+	small = { size = 12, weight = 400 },
 	mono = { size = 12.5, weight = 400 },
 	caps = { size = 11, weight = 600 }, -- section eyebrows: uppercase, tracked 8%, muted
 }
@@ -310,7 +316,7 @@ function T.apply(a: { kind: string, density: string?, text_size: number?, reduce
 	shadows()
 	local scale = (a.text_size or 13) / 13
 	for k, v in TYPE do
-		T.type[k].size = math.floor(v.size * scale * 2 + 0.5) / 2
+		T.type[k].size = math.max(10, math.floor(v.size * scale * 2 + 0.5) / 2)
 	end
 	for k, v in SIZE do
 		(T.size :: any)[k] = v

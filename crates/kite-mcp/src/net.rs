@@ -16,11 +16,11 @@ pub fn list() -> Vec<Value> {
     vec![
         json!({
             "name": "request",
-            "description": "Call a site's HTTP endpoint directly with the user's signed-in session: runs fetch() with credentials inside a tab on that site, so cookies and the session apply. Use it for APIs you found with `network` (JSON lists, search, pagination, exports) instead of clicking through many pages. GET/HEAD are allowed; other methods ask the user. Returns status, final url, headers and body (cut at 100 KB, `truncated` says so).",
+            "description": "Call a site's HTTP endpoint directly with the user's signed-in session: runs a same-origin fetch() inside a tab in this chat's profile, so cookies and the session apply. Use it for APIs you found with `network` (JSON lists, search, pagination, exports) instead of clicking through many pages. GET/HEAD are allowed; other methods ask the user. Returns status, final url, headers and body (cut at 100 KB, `truncated` says so; 15 second timeout).",
             "inputSchema": {"type": "object", "properties": {
                 "url": {"type": "string", "description": "Absolute URL of the endpoint."},
                 "method": {"type": "string", "description": "GET (default), POST, PUT, PATCH, DELETE, HEAD."},
-                "headers": {"type": "object", "description": "Extra request headers, e.g. a CSRF token seen in `network`.", "additionalProperties": {"type": "string"}},
+                "headers": {"type": "object", "description": "Extra non-secret request headers.", "additionalProperties": {"type": "string"}},
                 "body": {"description": "A string is sent as is; an object or array is sent as JSON."},
                 "as": {"type": "string", "enum": ["text", "json", "base64"], "description": "How to return the body. Default: json for JSON responses, else text."},
                 "tab": tab,
@@ -29,7 +29,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": "network",
-            "description": "Log the tab's fetch/XHR calls (method, url, status, request headers and body, response preview) to discover the site's API, then replay it with `request`. The first call starts capturing; do your action (click, scroll, search), then call `network` again to get what the page sent. `reload: true` reloads the page to catch its load-time calls. Authorization and Cookie values are redacted. Returns and clears the log.",
+            "description": "Log the tab's fetch/XHR calls (method, url, status, request headers and body, response preview) to discover the site's API, then replay it with `request`. The first call starts capturing; do your action (click, scroll, search), then call `network` again to get what the page sent. `reload: true` reloads the page to catch its load-time calls. Auth, cookie and common token headers are redacted. Do not capture private verification or checkout flows. Returns and clears the log.",
             "inputSchema": {"type": "object", "properties": {
                 "seconds": {"type": "number", "description": "Seconds to keep listening before returning. Default 2, max 60."},
                 "reload": {"type": "boolean", "description": "Reload the page first and capture its load-time calls."},
@@ -53,9 +53,18 @@ fn text(t: impl Into<String>) -> Value {
 }
 
 /// `https://a.com/x?y` -> `https://a.com`.
-fn origin(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else { return String::new() };
-    format!("{}://{}", scheme.to_lowercase(), rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase())
+pub(crate) fn origin(url: &str) -> String {
+    let Ok(uri) = url.parse::<ureq::http::Uri>() else { return String::new() };
+    let Some(scheme @ ("http" | "https")) = uri.scheme_str() else { return String::new() };
+    let Some(authority) = uri.authority() else { return String::new() };
+    if authority.as_str().contains(['@', '%', '\\']) || authority.host().is_empty() {
+        return String::new();
+    }
+    let host = authority.host().to_ascii_lowercase();
+    match (scheme, authority.port_u16()) {
+        ("http", Some(80)) | ("https", Some(443)) | (_, None) => format!("{scheme}://{host}"),
+        (_, Some(port)) => format!("{scheme}://{host}:{port}"),
+    }
 }
 
 impl Server {
@@ -66,10 +75,14 @@ impl Server {
                 Ok(text(web_read(args["url"].as_str().context("missing string argument `url`")?)?))
             }
             "network" => {
-                let tab = self.tab(&args)?;
+                let target = self.tab(&args, chat)?;
+                let tab = target.id;
+                let _lease = self.lease(tab)?;
                 // Always the tab's: rules (and the saved-password guard) match the page that is listened to.
-                args["url"] = json!(self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default());
+                args["url"] = json!(target.url);
                 self.check(name, args.clone(), chat)?;
+                self.recheck(&target, chat)?;
+                self.set_current(chat, tab);
                 let cdp = self.browser.cdp(tab)?;
                 let log = Page::new(cdp.as_ref())
                     .network(args["seconds"].as_f64().unwrap_or(2.0), args["reload"] == true)
@@ -78,14 +91,17 @@ impl Server {
                 Ok(text(self.browser.scrub(tab, out)))
             }
             "request" => {
-                let tab_arg = args["tab"].as_u64();
+                let tab_arg = args.get("tab").map(|v| v.as_u64().context("tab must be a nonnegative integer")).transpose()?;
+                let profile = self.browser.chat_profile(chat);
                 args.as_object_mut().unwrap().remove("tab");
                 let mut r: Request = serde_json::from_value(args.clone())?;
                 let method = r.method.as_deref().unwrap_or("GET").to_uppercase();
                 args["method"] = json!(method);
                 r.method = Some(method);
                 self.check(name, args, chat)?;
+                anyhow::ensure!(profile == self.browser.chat_profile(chat), "profile changed during approval; check the account");
                 let tab = self.request_tab(tab_arg, &r.url, chat)?;
+                let _lease = self.lease(tab)?;
                 let cdp = self.browser.cdp(tab)?;
                 let out = Page::new(cdp.as_ref())
                     .request(&r)
@@ -99,23 +115,26 @@ impl Server {
     /// The given tab, else the current or any tab on the url's site in the chat's profile, else a new one
     /// on that site in that profile.
     fn request_tab(&self, tab: Option<TabId>, url: &str, chat: Option<&str>) -> anyhow::Result<TabId> {
-        if let Some(t) = tab {
-            return Ok(t);
-        }
         let site = origin(url);
-        if !site.starts_with("http") {
-            bail!("request needs an absolute http(s) url, got {url:?}");
+        anyhow::ensure!(!site.is_empty(), "request needs an absolute http(s) URL without embedded credentials");
+        if let Some(id) = tab {
+            let t = self.tab(&json!({"tab": id}), chat)?;
+            anyhow::ensure!(origin(&t.url) == site, "request needs a tab on the same origin");
+            return Ok(t.id);
         }
         let tabs = self.browser.tabs();
-        let current = *self.current.lock().unwrap();
+        let current = self.current_tab(chat);
         let profile = self.browser.chat_profile(chat);
         let on_site = |t: &&crate::TabInfo| origin(&t.url) == site && t.profile == profile;
         if let Some(t) = tabs.iter().filter(on_site).find(|t| Some(t.id) == current).or(tabs.iter().find(on_site)) {
             return Ok(t.id);
         }
         let t = self.browser.open("about:blank", &profile)?;
-        let cdp = self.browser.cdp(t)?;
-        Page::new(cdp.as_ref()).navigate(&format!("{site}/"))?;
+        if let Err(e) = self.browser.cdp(t).and_then(|cdp| Page::new(cdp.as_ref()).navigate(&format!("{site}/"))) {
+            let _ = self.browser.close(t);
+            return Err(e);
+        }
+        crate::agents::opened(chat, t);
         Ok(t)
     }
 }
@@ -131,7 +150,7 @@ pub fn watch_text(browser: &dyn crate::Browser, url: &str, selector: Option<&str
     if !site.starts_with("http") {
         bail!("needs an absolute http(s) url, got {url:?}");
     }
-    let found = browser.tabs().into_iter().find(|t| origin(&t.url) == site).map(|t| t.id);
+    let found = browser.tabs().into_iter().find(|t| t.profile == "default" && origin(&t.url) == site).map(|t| t.id);
     let tab = match found {
         Some(t) => t,
         None => {

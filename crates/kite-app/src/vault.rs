@@ -8,8 +8,8 @@
 //! Pages: kite-automation's login watch runs in an isolated world after each load (`page_loaded`); its binding
 //! calls (cdp.rs → `called`) say whether a password field shows and what a person submitted. Filling types into
 //! the focused fields with CDP `Input.insertText`, after checking the frame is still on the login's origin.
-//! Private tabs: autofill works, nothing is saved. Agents: `autofill` (kite-mcp, asked as `signin`) fills the most
-//! recently used login of the tab's site; `scrub` masks that site's passwords (and any filled into the tab) in
+//! Private tabs: autofill works, nothing is saved. Agents: `autofill` (kite-mcp, asked as `signin`) fills a single
+//! unambiguous login in the tab's profile; `scrub` masks that site's passwords (and any filled into the tab) in
 //! everything a page tool returns.
 //!
 //! Keys (contract.luau "Passwords"): `kite.autofill`, `kite.save_login`, `kite.passwords`, `kite.password_revealed`.
@@ -310,21 +310,24 @@ fn answer(choice: &str) {
 
 // ---------------------------------------------------------------- agents
 
-/// kite-mcp `autofill` (already approved): the most recently used login of the tab's site. The agent is told the
-/// site only.
+/// Use the same selection for the approval card and the action. When
+/// multiple accounts match, the user must choose in the browser instead of
+/// silently using the last one. Never borrow the default profile's login.
+fn agent_login(origin: &str, profile: &str) -> Option<VaultEntry> {
+    let mut matching = store_glue::with(|s| s.vault_matching(origin))?.into_iter().filter(|e| e.profile == profile);
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first)
+}
+
+/// kite-mcp `autofill` (already approved). The agent is told the site only.
 pub fn agent_fill(tab: TabId, within: Option<&str>, approved_url: &str) -> anyhow::Result<String> {
     anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
     anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
     let profile = crate::profiles::of_tab(tab);
-    // Never another profile's sign-in (the default profile's are shared).
-    let entry = store_glue::with(|s| s.vault_matching_in(&origin, &profile))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| e.profile == profile || e.profile == crate::profiles::DEFAULT)
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("no login is saved for {origin}; ask the user to sign in themselves"))?;
+    let entry = agent_login(&origin, &profile)
+        .ok_or_else(|| anyhow::anyhow!("no unique saved login in this profile; use verify_in_tab to let the user sign in"))?;
     let pw = secret(entry.id)?;
     kite_automation::Page::new(&TabCdp { tab }).fill_login(&origin, within, &entry.username, &pw)?;
     main_thread::run(move || filled(tab, entry.id));
@@ -341,11 +344,18 @@ pub fn agent_new_password(tab: TabId, refs: &[&str], username: &str, approved_ur
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
     anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
+    // vault_find is not profile scoped, and vault_add creates a default
+    // entry. Refuse incompatible writes before even changing the form.
+    let profile = crate::profiles::of_tab(tab);
+    let existing = store_glue::with(|s| s.vault_find(&origin, username))
+        .ok_or_else(|| anyhow::anyhow!("could not check the saved account"))?;
+    let same_profile = existing.as_ref().map_or(profile == crate::profiles::DEFAULT, |e| e.profile == profile);
+    anyhow::ensure!(same_profile, "account profile mismatch; use verify_in_tab for a manual password change");
     let key = key()?;
     let pw = vault::generate_password();
     // Typed first: nothing is saved for a form that did not take it.
     kite_automation::Page::new(&TabCdp { tab }).fill_new_password(&origin, refs, &pw)?;
-    let id = match store_glue::with(|s| s.vault_find(&origin, username)).flatten() {
+    let id = match existing {
         Some(e) => store_glue::with(|s| s.vault_update(&key, e.id, &e.origin, &e.username, Some(&pw), &e.note)).map(|_| e.id),
         None => store_glue::with(|s| s.vault_add(&key, &origin, username, &pw, "")),
     }
@@ -487,9 +497,8 @@ pub fn sms_codes(minutes: i64) -> anyhow::Result<String> {
 }
 
 /// The username the agent's `autofill` would fill on `url`, for its approval card.
-pub fn username_for(url: &str) -> Option<String> {
-    let origin = vault::origin_of(url)?;
-    store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().into_iter().next().map(|e| e.username)
+pub fn username_for(url: &str, profile: &str) -> Option<String> {
+    agent_login(&vault::origin_of(url)?, profile).map(|e| e.username)
 }
 
 /// Whether a saved password can be on a page of `url`: its site has a saved login, or one was filled there.

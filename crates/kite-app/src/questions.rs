@@ -48,6 +48,10 @@ fn wait(chat: Option<i64>, questions: Json, form: Json, shown: impl FnOnce()) ->
 
 /// `kite.chat.question`: `{id, questions}` the chat waits on (its oldest), or None.
 pub fn pending(chat: i64) -> Option<Json> {
+    // Distinct native request ID and action. Never register it with answer_question.
+    if let Some(card) = crate::secure_input::pending(chat) {
+        return Some(card);
+    }
     WAITING.lock().unwrap().iter().find(|w| w.chat == Some(chat)).map(|w| {
         let mut v = json!({"id": w.id, "questions": w.questions});
         if !w.form.is_null() {
@@ -59,7 +63,7 @@ pub fn pending(chat: i64) -> Option<Json> {
 
 /// Whether `chat` waits for an answer.
 pub fn waiting(chat: i64) -> bool {
-    WAITING.lock().unwrap().iter().any(|w| w.chat == Some(chat))
+    crate::secure_input::pending(chat).is_some() || WAITING.lock().unwrap().iter().any(|w| w.chat == Some(chat))
 }
 
 /// The user's answers to question card `id` (`answer_question`); an empty or missing one is a skip. `save`: a form's
@@ -74,6 +78,7 @@ pub fn answer(id: &str, answers: Vec<Option<String>>, save: bool) {
 
 /// The chats were stopped: what they asked goes unanswered.
 pub fn cancel(chats: &[i64]) {
+    crate::secure_input::cancel(Some(chats));
     WAITING.lock().unwrap().retain(|w| match w.chat {
         Some(c) if chats.contains(&c) => {
             let _ = w.answer.send(None);
@@ -85,6 +90,7 @@ pub fn cancel(chats: &[i64]) {
 
 /// Kite quits or AI was turned off.
 pub fn cancel_all() {
+    crate::secure_input::cancel(None);
     for w in WAITING.lock().unwrap().drain(..) {
         let _ = w.answer.send(None);
     }

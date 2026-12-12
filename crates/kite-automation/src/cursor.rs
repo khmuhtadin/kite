@@ -107,7 +107,7 @@ impl Page<'_> {
     }
 
     /// The execution context of Kite's isolated world in the main frame (the same world each time).
-    fn cursor_world(&self) -> anyhow::Result<Value> {
+    pub(super) fn cursor_world(&self) -> anyhow::Result<Value> {
         let tree = self.cdp.send("Page.getFrameTree", json!({}))?;
         let frame = tree["frameTree"]["frame"]["id"].as_str().context("no main frame")?;
         let world = self.cdp.send("Page.createIsolatedWorld", json!({"frameId": frame, "worldName": "kite"}))?;

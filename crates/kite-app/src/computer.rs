@@ -369,6 +369,7 @@ pub struct KiteComputer;
 
 impl cu::Computer for KiteComputer {
     fn ready(&self) -> anyhow::Result<()> {
+        let _private = crate::secure_target::computer_access()?;
         anyhow::ensure!(enabled(), "computer use is off; the user can turn it on in Kite's Settings › Computer Use");
         anyhow::ensure!(mac::accessibility(), "Kite has no Accessibility permission; the user grants it in Kite's Settings › Computer Use");
         Ok(())
@@ -389,6 +390,7 @@ impl cu::Computer for KiteComputer {
     }
 
     fn target(&self, tool: &str, args: &Json) -> anyhow::Result<Target> {
+        let _private = crate::secure_target::computer_access()?;
         objc2::rc::autoreleasepool(|_| {
             if tool == "computer_open_app" {
                 let (bundle_id, name) = (args["bundle_id"].as_str(), args["name"].as_str());
@@ -438,6 +440,7 @@ impl cu::Computer for KiteComputer {
     }
 
     fn run(&self, chat: i64, tool: &str, args: &Json) -> anyhow::Result<Output> {
+        let _private = crate::secure_target::computer_access()?;
         objc2::rc::autoreleasepool(|_| {
             // Read before the status: a Stop from here on is seen by `go_on`.
             let (gen, chat_gen) = (GEN.load(Ordering::SeqCst), stops(chat));

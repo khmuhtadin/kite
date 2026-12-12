@@ -3,10 +3,11 @@
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub mod agents;
 pub mod capabilities;
@@ -19,7 +20,7 @@ mod panel;
 pub mod tasks;
 mod tools;
 
-pub use panel::{set_panel, Panel};
+pub use panel::{set_panel, Panel, SecureRequest, SecureStatus};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_REQUEST_BYTES: usize = 10 * 1024 * 1024;
@@ -154,9 +155,12 @@ const INSTRUCTIONS: &str = "Kite browser tools. Start with `open` (or `snapshot`
 Snapshots list elements as `role \"name\" [ref=e12]`; pass refs to click, type, fill, select, press and hover. \
 Every action returns what changed (url, title, new text, dialogs, element gone), so you don't need a new snapshot after each step. \
 To sign in, use `autofill` (the user's saved login, typed in for you); never ask the user for a password. \
-When signing up or resetting a password, use `new_password` (a strong password typed in and saved to the vault for you). \
-For a one-time code sent by email, read it from the user's mail in a tab; sent by SMS, use `sms_codes`. \
-Never solve a CAPTCHA or other human check yourself: ask the user to solve it in the tab with `ask_user`, then continue. \
+Use `new_password` only for an explicitly requested sign-up or reset after the user verifies the account. \
+For a private field, use `secure_input` from an interactive Kite chat on a clean tab. The user chooses any Gmail code privately. Never read codes, search mail, request secrets, or submit a private field. \
+Never solve a CAPTCHA or other human check yourself. Use a fresh tab without network recording for private verification. \
+For private verification, account selection, CAPTCHA or when the user wants to handle a code in the tab, use `verify_in_tab`. \
+That private path never reads messages or asks for a secret in chat. Never switch browser profiles yourself. \
+Use `web_read` for public text; for authorized bulk reads prefer same-origin `request` over repeated clicks. \
 `memory_search` searches what Kite remembers about the user (Markdown files: preferences, people, projects, sites, what was done on which day): \
 search it before tasks that depend on the user's preferences, and save new lasting facts with `memory_write`. \
 The `kite_*` tools look at and change Kite itself (status, providers, imports, settings); read the `kite` skill before using them. \
@@ -180,18 +184,111 @@ fn client_label(name: &str) -> String {
     }
 }
 
+// Kite builds chat prompts outside the MCP server. Hide the entire tab
+// there while the user verifies, including its title, URL and active state.
+static VERIFYING: LazyLock<Mutex<HashSet<TabId>>> = LazyLock::new(Mutex::default);
+
+/// For non-MCP capture paths. Check before starting a capture and before
+/// forwarding its result; a user may have entered verification in between.
+pub fn is_verifying(tab: TabId) -> bool {
+    VERIFYING.lock().unwrap().contains(&tab)
+}
+
+// The app reserves both secure tabs through the same gate as all network
+// recorders and browser actions. Never try to "unrecord" an instrumented page.
+static HTTP_SERVER: std::sync::OnceLock<std::sync::Weak<Server>> = std::sync::OnceLock::new();
+
+pub struct SecureLease {
+    server: Arc<Server>,
+    _private: PrivateHandoff,
+}
+
+pub fn secure_lease(tab: TabId) -> anyhow::Result<SecureLease> {
+    let server = HTTP_SERVER.get().and_then(std::sync::Weak::upgrade).context("browser unavailable")?;
+    let private = acquire_private(tab, &server.busy, &server.recorded)?;
+    Ok(SecureLease { server, _private: private })
+}
+
+fn acquire_private(tab: TabId, busy: &Mutex<HashSet<TabId>>, recorded: &Mutex<HashSet<TabId>>) -> anyhow::Result<PrivateHandoff> {
+    let mut busy = busy.lock().unwrap();
+    anyhow::ensure!(!busy.contains(&tab), "tab is busy");
+    anyhow::ensure!(!recorded.lock().unwrap().contains(&tab), "use a fresh tab without recording or injected scripts");
+    let private = PrivateHandoff::start(tab)?;
+    busy.insert(tab);
+    Ok(private)
+}
+
+#[test]
+fn a_busy_or_instrumented_tab_cannot_be_reserved() {
+    let tab = 901;
+    let busy = Mutex::new(HashSet::from([tab]));
+    let recorded = Mutex::default();
+    assert!(acquire_private(tab, &busy, &recorded).is_err());
+    assert!(!is_verifying(tab));
+    busy.lock().unwrap().clear();
+    recorded.lock().unwrap().insert(tab);
+    assert!(acquire_private(tab, &busy, &recorded).is_err());
+    assert!(!is_verifying(tab));
+    assert!(busy.lock().unwrap().is_empty());
+}
+
+impl Drop for SecureLease {
+    fn drop(&mut self) {
+        self.server.busy.lock().unwrap().remove(&self._private.0);
+    }
+}
+
+struct PrivateHandoff(TabId);
+
+impl PrivateHandoff {
+    fn start(tab: TabId) -> anyhow::Result<Self> {
+        anyhow::ensure!(VERIFYING.lock().unwrap().insert(tab), "verification already in progress");
+        Ok(Self(tab))
+    }
+}
+
+impl Drop for PrivateHandoff {
+    fn drop(&mut self) {
+        VERIFYING.lock().unwrap().remove(&self.0);
+    }
+}
+
+/// Call directly on the live snapshot. Copy eligible entries while the
+/// handoff registry is locked; never copy private metadata then filter later.
+pub fn tabs_for_prompt(snapshot: &[TabInfo], profile: &str) -> Vec<TabInfo> {
+    let private = VERIFYING.lock().unwrap();
+    snapshot.iter().filter(|t| t.profile == profile && !private.contains(&t.id)).cloned().collect()
+}
+
+/// Tool calls run on independent threads. Keep cursor glide, input and the
+/// user's private handoff exclusive within one tab, not the whole browser.
+struct TabLease<'a>(&'a Mutex<HashSet<TabId>>, TabId);
+
+impl Drop for TabLease<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
 pub struct Server {
     browser: Arc<dyn Browser>,
     approver: Arc<dyn Approver>,
     memory: Arc<dyn Memory>,
     control: Arc<dyn KiteControl>,
-    current: Mutex<Option<TabId>>,
+    // One server serves parallel chats. Never share an implicit tab between
+    // them; keep only recent cursors rather than retaining every chat ID.
+    current: Mutex<VecDeque<(String, TabId)>>,
+    busy: Mutex<HashSet<TabId>>,
+    // The app assigns monotonically increasing tab IDs. Remember only IDs,
+    // never URLs or capture contents. Neither clearing a log nor finishing
+    // an arbitrary eval proves that page hooks are no longer installed.
+    recorded: Mutex<HashSet<TabId>>,
     agent: Mutex<String>,
 }
 
 impl Server {
     pub fn new(browser: Arc<dyn Browser>, approver: Arc<dyn Approver>, memory: Arc<dyn Memory>, control: Arc<dyn KiteControl>) -> Server {
-        Server { browser, approver, memory, control, current: Mutex::new(None), agent: Mutex::new("agent".into()) }
+        Server { browser, approver, memory, control, current: Mutex::default(), busy: Mutex::default(), recorded: Mutex::default(), agent: Mutex::new("agent".into()) }
     }
 
     /// Handle one JSON-RPC message from an agent of `chat`. Returns the response, or None for
@@ -269,8 +366,29 @@ impl Server {
         CLIENT.with(|c| c.borrow().clone()).unwrap_or_else(|| self.agent.lock().unwrap().clone())
     }
 
-    fn set_current(&self, tab: TabId) {
-        *self.current.lock().unwrap() = Some(tab);
+    fn lease(&self, tab: TabId) -> anyhow::Result<TabLease<'_>> {
+        anyhow::ensure!(self.busy.lock().unwrap().insert(tab), "tab is busy; let the current step finish before acting");
+        Ok(TabLease(&self.busy, tab))
+    }
+
+    fn scope(chat: Option<&str>) -> String {
+        match chat {
+            Some(id) => format!("chat:{id}"),
+            None => CLIENT.with(|c| format!("external:{}", c.borrow().as_deref().unwrap_or(""))),
+        }
+    }
+
+    fn current_tab(&self, chat: Option<&str>) -> Option<TabId> {
+        let key = Self::scope(chat);
+        self.current.lock().unwrap().iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
+    }
+
+    fn set_current(&self, chat: Option<&str>, tab: TabId) {
+        let key = Self::scope(chat);
+        let mut cursors = self.current.lock().unwrap();
+        cursors.retain(|(k, _)| *k != key);
+        cursors.push_front((key, tab));
+        cursors.truncate(256);
     }
 }
 
@@ -307,6 +425,24 @@ fn read_message(input: &mut impl BufRead) -> anyhow::Result<Option<String>> {
     Ok(Some(line))
 }
 
+// The bearer in mcp.json identifies an outside client. A query parameter
+// alone must never turn it into a trusted in-app chat. Mint separate random
+// capabilities in-process, never on an HTTP request.
+static CHAT_TOKENS: LazyLock<Mutex<std::collections::HashMap<String, String>>> = LazyLock::new(Mutex::default);
+
+pub fn chat_token(chat: i64) -> std::io::Result<String> {
+    let mut tokens = CHAT_TOKENS.lock().unwrap();
+    let key = chat.to_string();
+    if let Some(token) = tokens.get(&key) {
+        return Ok(token.clone());
+    }
+    let mut bytes = [0; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    tokens.insert(key, token.clone());
+    Ok(token)
+}
+
 /// Streamable HTTP on an already bound listener: POST /mcp with `Authorization: Bearer <token>`, JSON
 /// responses. `/mcp?chat=<id>` tells the Approver which chat the agent works for; `/mcp?client=<name>`
 /// names an outside caller (the bridge passes its client's name, the CLI says "CLI").
@@ -320,6 +456,7 @@ pub fn serve_http(
 ) -> anyhow::Result<()> {
     let http = tiny_http::Server::from_listener(listener, None).map_err(|e| anyhow::anyhow!("mcp http server: {e}"))?;
     let server = Arc::new(Server::new(b, ap, mem, kite));
+    let _ = HTTP_SERVER.set(Arc::downgrade(&server));
     let auth = format!("Bearer {token}");
     for mut req in http.incoming_requests() {
         let (server, auth) = (server.clone(), auth.clone());
@@ -327,9 +464,19 @@ pub fn serve_http(
             let (path, query) = req.url().split_once('?').unwrap_or((req.url(), ""));
             let param = |key: &str| query.split('&').find_map(|kv| kv.strip_prefix(key)).map(str::to_string);
             let (chat, client) = (param("chat="), param("client="));
+            let authorized = req.headers().iter().any(|h| {
+                if !h.field.equiv("Authorization") {
+                    return false;
+                }
+                match &chat {
+                    None => h.value.as_str() == auth,
+                    Some(id) => client.is_none() && CHAT_TOKENS.lock().unwrap().get(id)
+                        .is_some_and(|t| h.value.as_str().strip_prefix("Bearer ") == Some(t.as_str())),
+                }
+            });
             let status = if path != "/mcp" {
                 404
-            } else if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
+            } else if !authorized {
                 401
             } else if *req.method() != tiny_http::Method::Post {
                 405

@@ -938,7 +938,7 @@ local function takenOver(): any
 end
 
 -- `size`: the send button's (32 in the panel, the default; 40 full screen).
-function Composer.view(size: number?): any
+local function ordinary(size: number?): any
 	return ui.presence(function()
 		local chat = H.chat:get()
 		return if chat and chat.taken_over then "taken" else "compose"
@@ -949,6 +949,17 @@ function Composer.view(size: number?): any
 		enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
 		exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 	})
+end
+
+-- Keep the per-tab draft but remove both chat textboxes immediately during
+-- private input. This covers the sidebar and the full-screen composer.
+function Composer.view(size: number?): any
+	return ui.show(function()
+		local chat = H.chat:get() :: any
+		return not (chat and chat.question and chat.question.secure)
+	end, function()
+		return ordinary(size)
+	end)
 end
 
 return Composer

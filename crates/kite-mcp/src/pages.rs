@@ -27,11 +27,14 @@ impl Server {
     pub(crate) fn page_tool(&self, name: &str, args: &Value, chat: Option<&str>) -> anyhow::Result<Option<Value>> {
         match name {
             "dialog" => {
-                let tab = self.tab(args)?;
+                let target = self.tab(args, chat)?;
+                let tab = target.id;
+                let _lease = self.lease(tab)?;
                 let mut checked = args.clone();
-                let url = self.browser.tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
-                checked["url"] = json!(url);
+                checked["url"] = json!(target.url);
                 self.check(name, checked, chat)?;
+                self.recheck(&target, chat)?;
+                self.set_current(chat, tab);
                 let Some(dialog) = self.browser.dialog(tab).map(|d| self.browser.scrub(tab, d)) else {
                     return Ok(Some(text("No dialog is open.")));
                 };

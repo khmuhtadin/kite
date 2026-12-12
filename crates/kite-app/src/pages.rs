@@ -3,13 +3,14 @@
 //! tab previews. tabs.rs calls the hooks below from its CEF handlers; each
 //! feature lives in its own file. Keys and actions: ui/host/contract.luau
 //! "Pages".
-use crate::tabs::TabId;
+use crate::{lifecycle::{Recovery, Retry}, tabs::TabId};
 use cef::*;
 use serde_json::json;
 use std::cell::RefCell;
 use zgx_script::{ScriptHost, Value};
 
 thread_local! {
+    static RECOVERY: RefCell<Recovery> = RefCell::new(Recovery::default());
     static HOST: RefCell<Option<ScriptHost>> = const { RefCell::new(None) };
 }
 
@@ -68,6 +69,9 @@ pub fn on_load_start(tab: TabId, browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    crate::secure_target::navigating(tab, &CefString::from(&frame.url()).to_string());
+    crate::extension_bridge::navigating(tab);
+    RECOVERY.with(|r| r.borrow_mut().navigating(browser.identifier()));
     crate::permissions::forget_tab(tab);
     crate::zoom::apply(browser, &CefString::from(&frame.url()).to_string());
 }
@@ -76,6 +80,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    if kite_mcp::is_verifying(tab) { return; }
     if crate::errors::show(tab, frame) {
         return;
     }
@@ -89,6 +94,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
         js.push_str(&crate::boosts::style_js("kite-adblock", &css));
     }
     if let Some(boost) = crate::boosts::lookup(&crate::boosts::dir(), &site(&url)).filter(|b| b.enabled) {
+        crate::secure_target::scripted(tab);
         js.push_str(&crate::boosts::script(&boost));
     }
     if !js.is_empty() {
@@ -97,28 +103,49 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
 }
 
 pub fn on_load_error(tab: TabId, frame: &Frame, code: Errorcode, text: &str, url: &str) {
+    if crate::secure_target::protected(tab) { crate::secure_target::invalidate(tab); return; }
     if frame.is_main() == 1 {
         crate::errors::failed(tab, frame, *code.as_ref() as i32, text, url);
     }
 }
 
-/// A page's renderer died: reload it, at most three times a minute so a page that crashes at once doesn't loop.
-pub fn renderer_crashed(tab: TabId) {
-    thread_local!(static CRASHES: std::cell::RefCell<Vec<(TabId, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) });
-    let minute = std::time::Duration::from_secs(60);
-    let reload = CRASHES.with(|c| {
-        let mut c = c.borrow_mut();
-        c.retain(|(_, at)| at.elapsed() < minute);
-        c.push((tab, std::time::Instant::now()));
-        c.iter().filter(|(t, _)| *t == tab).count() <= 3
-    });
-    if reload {
-        crate::engine::run_after(std::time::Duration::from_millis(300), move || {
-            if let Some(browser) = crate::tabs::with(|t| t.browser(tab)).flatten() {
-                browser.reload();
-            }
-        });
+/// A page's renderer died. Never borrow the tab model from the CEF callback or its raw timer:
+/// a nested run loop can fire while a previous tab operation still owns it.
+pub fn renderer_crashed(tab: TabId, id: i32, status: TerminationStatus, code: i32) {
+    use std::time::{Duration, Instant};
+    crate::secure_target::invalidate(tab);
+    let retry = RECOVERY.with(|r| r.borrow_mut().crash(id, Instant::now()));
+    if retry == Retry::AlreadyScheduled {
+        return;
     }
+    // No URLs, page titles, or renderer-provided error strings in the diagnostic.
+    eprintln!("kite: tab {tab} renderer {status:?} (code {code}), recovery: {retry:?}");
+    crate::main_thread::run(move || {
+        if crate::tabs::with(|t| t.browser(tab)).flatten().is_none_or(|b| b.identifier() != id) {
+            return;
+        }
+        crate::cdp::cancel_pending(tab, "renderer stopped");
+        if retry == Retry::Exhausted {
+            crate::agent_runner::notice(json!({"text": "A page repeatedly stopped. Automatic reload paused. Reload it manually to retry.", "kind": "error"}));
+            return;
+        }
+        let Retry::Schedule(ticket) = retry else { return };
+        crate::engine::run_after(Duration::from_millis(300), move || {
+            crate::main_thread::run(move || {
+                let browser = crate::tabs::with(|t| t.browser(tab)).flatten();
+                let current = browser.as_ref().map(|b| b.identifier());
+                if RECOVERY.with(|r| r.borrow_mut().take(id, ticket, current, Instant::now())) {
+                    if let Some(browser) = browser {
+                        browser.reload();
+                    }
+                }
+            });
+        });
+    });
+}
+
+pub fn browser_closed(id: i32) {
+    RECOVERY.with(|r| r.borrow_mut().closed(id));
 }
 
 /// The handlers tabs.rs's client hands CEF.

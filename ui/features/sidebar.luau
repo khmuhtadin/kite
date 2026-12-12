@@ -35,11 +35,19 @@ type Tab = contract.Tab
 
 local C, S, M = T.color, T.size, T.motion
 local PAD = Tabtools.PAD
-local GAP = 16 -- between the sidebar's sections: twice a row's inner spacing, so each section reads as a group
+local GAP = 16 -- between sections
+local BUTTON_GAP = 3 -- keep adjacent hover targets distinct, including the title bar buttons
+
+local function rowGap(): number
+	return if S.tab_row > 36 then 5 else 3
+end
 local Sidebar = {}
 
 -- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
 Sidebar.peek = ui.state("sidebar_peek", false)
+local edgeHot, sidebarHot = false, false
+local omniboxFocused = ui.state("omnibox_focused", false)
+local cancelHide: (() -> ())? = nil
 
 -- The width: the drag's while one goes on (never under the minimum: narrower, the sidebar slides off instead),
 -- else `kite.sidebar_width` (tracked).
@@ -61,14 +69,37 @@ local collapsing = ui.computed(function()
 end)
 Sidebar.dragging, Sidebar.dragWidth = dragging, dragWidth
 
+-- Only one delayed hide can be pending. A field opened with ⌘L stays put while the user
+-- types, even if the pointer crosses the edge. Losing focus gives the hover its say again.
+local function hoverChanged()
+	if cancelHide then
+		cancelHide()
+		cancelHide = nil
+	end
+	if edgeHot then
+		Sidebar.peek:set(true)
+	elseif Sidebar.peek:peek() and not sidebarHot then
+		cancelHide = ui.after(220, function()
+			cancelHide = nil
+			if not edgeHot and not sidebarHot and not dragging:peek() and not omniboxFocused:peek() then
+				Sidebar.peek:set(false)
+			end
+		end)
+	end
+end
+
 -- The page card eases wider as the sidebar folds away (the strip above it taking some height), and back. A page
 -- resized every frame lays itself out again each time, so the pages take the larger size now and one resize after.
 function Sidebar.toggle()
+	edgeHot, sidebarHot = false, false
 	Sidebar.peek:set(false)
-	if H.sidebar:peek() then
-		H.act("hold_pages", { w = Sidebar.width() - S.gap, h = 0 })
-	else
-		H.act("hold_pages", { w = 0, h = S.titlebar - S.gap })
+	hoverChanged()
+	if not M.reduced then
+		local hiding = H.sidebar:peek()
+		H.act("hold_pages", {
+			w = if hiding then Sidebar.width() - S.gap else 0,
+			h = if hiding then 0 else S.titlebar - S.gap,
+		})
 	end
 	H.act("toggle_sidebar")
 end
@@ -98,7 +129,7 @@ end
 
 -- Room for back, forward and reload; narrower, they go into ⋯.
 local function navShown(): boolean
-	return stripRoom() >= 3 * S.icon_button
+	return stripRoom() >= 3 * (S.icon_button + BUTTON_GAP)
 end
 
 -- Back, forward and reload (stop while loading); the sidebar's strip and the page's own while it's hidden.
@@ -198,10 +229,14 @@ local function toolbar()
 		pr = PAD - 5, -- the last button's glyph ends on the sidebar's padding
 		pl = Sidebar.lightsInset,
 		ui.div { grow = 1 },
-		Sidebar.toggleButton(),
-		ui.show(navShown, function()
-			return ui.row { items = "center", Sidebar.navButtons() }
-		end, moreMenu),
+		ui.row {
+			gap = BUTTON_GAP,
+			items = "center",
+			Sidebar.toggleButton(),
+			ui.show(navShown, function()
+				return ui.row { gap = BUTTON_GAP, items = "center", Sidebar.navButtons() }
+			end, moreMenu),
+		},
 	}
 end
 
@@ -284,7 +319,7 @@ end
 
 local function omnibox()
 	local text = ui.state("omnibox_text", "")
-	local focused = ui.state("omnibox_focused", false)
+	local focused = omniboxFocused
 	local sel = ui.state("omnibox_sel", 0)
 	local shown = ui.state("omnibox_suggest", false)
 	-- Ask for suggestions as the text changes while editing (not when it follows the tab's URL).
@@ -303,6 +338,7 @@ local function omnibox()
 	end)
 	local function go(url: string)
 		focused:set(false)
+		hoverChanged()
 		shown:set(false)
 		H.act("navigate", url)
 	end
@@ -409,6 +445,7 @@ local function omnibox()
 			end,
 			on_blur = function()
 				focused:set(false)
+				hoverChanged()
 				text:set(display(activeUrl()))
 				-- After a press on a suggestion lands.
 				ui.after(150, function()
@@ -448,8 +485,8 @@ local function omnibox()
 		ui.show(function()
 			return Sidebar.width() >= 240
 		end, Pages.chips),
-		-- The star and the site controls, their glyphs 10 apart and the last one on the field's padding.
-		ui.row { shrink = 0, mx = -5, items = "center",
+		-- The star and the site controls, the last glyph on the field's padding.
+		ui.row { shrink = 0, mx = -5, gap = BUTTON_GAP, items = "center",
 		-- The star: bookmark the page (⌘D), or remove its bookmark. A narrow sidebar leaves its place to the address.
 		ui.show(function()
 			local t = H.active()
@@ -787,6 +824,15 @@ local function tabRow(id: number)
 	local function rowWidth(): number
 		return Sidebar.width() - PAD - left()
 	end
+	-- Keep the newly active tab reachable when upper sections or a short window leave few rows.
+	ui.effect(function()
+		if active:get() and not Tabtools.dragging:peek() then
+			local el = ref:get()
+			if el then
+				el:scroll_into_view({ block = "nearest", animate = false })
+			end
+		end
+	end)
 	-- The hover card is on the button, not on this row: a row with one doesn't slide as the list reorders.
 	return ui.row {
 		relative = true,
@@ -808,10 +854,8 @@ local function tabRow(id: number)
 		layout_ease = M.ease.move,
 		h = S.tab_row,
 		w = rowWidth,
-		-- The bar (a group's, or the active row's) takes the first 3 points, the icon 10 after it.
-		pl = function()
-			return if bar:get() or active:get() then 13 else 10
-		end,
+		-- Reserve the same inset with or without a selection bar. Switching tabs must not shift the favicon.
+		pl = 10,
 		pr = 5,
 		gap = 10,
 		relative = true,
@@ -861,7 +905,7 @@ local function tabRow(id: number)
 				rounded = T.radius.md,
 				bg = C.selected,
 				shadow = T.shadow.row,
-				layout_id = "tab_selection",
+				layout_id = if M.reduced then nil else "tab_selection",
 				ui.div { absolute = true, left = 0, top = 9, bottom = 9, w = 3, rounded = 2, bg = C.accent },
 			}
 		end),
@@ -1128,7 +1172,7 @@ local function splitCell(id: number, width: () -> number): any
 				border = 1.5,
 				border_color = C.accent,
 				shadow = T.shadow.glow,
-				layout_id = "tab_selection",
+				layout_id = if M.reduced then nil else "tab_selection",
 			}
 		end),
 		favicon(tab, id, 12, true),
@@ -1275,7 +1319,8 @@ local function gridColumns(): number
 end
 local function tileWidth(): number
 	local n = gridColumns()
-	return (Sidebar.width() - 2 * PAD - GRID_GAP * (n - 1)) / n
+	-- Fractional tiles may round up and push a third pin onto its own line.
+	return math.floor((Sidebar.width() - 2 * PAD - GRID_GAP * (n - 1)) / n)
 end
 
 -- A pinned tab in the grid: just its icon on a card, lit while active.
@@ -1488,8 +1533,8 @@ local function pinnedGrid(): any
 			gap = GRID_GAP,
 			-- The tiles slide aside live as a tab moves over the grid (reduce motion: they jump).
 			animate = if M.reduced then nil else { spring = T.reorderSpring() },
-			enter = { opacity = { 0, 1 }, scale = { 0.9, 1 }, duration = M.medium, ease = M.ease.enter },
-			exit = { opacity = { 1, 0 }, scale = { 1, 0.9 }, duration = M.exit, ease = M.ease.exit },
+			enter = if M.reduced then nil else { opacity = { 0, 1 }, scale = { 0.96, 1 }, duration = M.base, ease = M.ease.out },
+			exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 		}),
 	}
 end
@@ -1566,6 +1611,19 @@ local function when(t: number): string
 end
 
 local function chatRow(c: any): any
+	-- A title or timestamp change is not a new chat. Update its labels without replaying the
+	-- enter/exit animation (especially on a busy chat with frequent activity updates).
+	local function current(): any
+		for _, item in recentChats:get() do
+			if item.id == c.id then
+				return item
+			end
+		end
+		return c
+	end
+	local function title(): string
+		return current().title
+	end
 	local running = ui.computed(function(): string?
 		for _, r in H.running:get() do
 			if r.chat == c.id then
@@ -1589,12 +1647,12 @@ local function chatRow(c: any): any
 			return if running:get() then C.text else C.text_muted
 		end,
 		hover = { bg = C.field, color = C.text },
-		label = c.title,
+		label = title,
 		on_click = function()
 			H.act("open_chat", c.id)
 		end,
 		Logos.mark(c.agent, S.icon),
-		ui.text { c.title, grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size },
+		ui.text { title, grow = 1, min_w = 0, truncate = true, text_size = T.type.tab.size },
 		ui.show(function()
 			return running:get() ~= nil
 		end, function()
@@ -1602,15 +1660,16 @@ local function chatRow(c: any): any
 				return (C :: any)[running:get() or "idle"] or C.idle
 			end)
 		end),
-		ui.text { when(c.updated), shrink = 0, color = C.text_muted, text_size = T.type.small.size, tabular = true },
+		ui.text { function() return when(current().updated) end, shrink = 0, color = C.text_muted, text_size = T.type.small.size, tabular = true },
 	}
 end
 
 local function chats(): any
 	return ui.show(H.ai_enabled, function()
 		return ui.column {
+			gap = rowGap(),
 			ui.row {
-				h = 24,
+				h = S.icon_button,
 				mx = PAD,
 				pl = 4,
 				pr = 3,
@@ -1630,16 +1689,21 @@ local function chats(): any
 					Tabtools.caps("CHATS"),
 				},
 				ui.div { grow = 1 },
-				Activity.button(),
-				B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", size = 14, on_click = Header.newChat },
+				ui.row {
+					items = "center",
+					gap = BUTTON_GAP,
+					Activity.button(),
+					B.icon { icon = "compose", tooltip = "New chat", keys = "⌘⇧E", size = 14, on_click = Header.newChat },
+				},
 			},
 			ui.show(chatsOpen, function()
 				return ui.each(recentChats, chatRow, {
+					gap = rowGap(),
 					key = function(c: any)
-						return c.id .. c.title .. c.updated .. c.agent
+						return c.id .. ":" .. c.agent
 					end,
-					enter = { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
-					exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+					enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
+					exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 				})
 			end),
 		}
@@ -1817,6 +1881,7 @@ end
 -- The sidebar's content, as tall as its column: its sections GAP apart, 12 in from its sides.
 local height = ui.state("sidebar_height", 800)
 function Sidebar.view(): any
+	local upper = ui.use_state(240)
 	return ui.column {
 		w = Sidebar.width,
 		shrink = 0,
@@ -1827,15 +1892,36 @@ function Sidebar.view(): any
 		end,
 		toolbar(),
 		ui.column { shrink = 0, gap = 4, omnibox() },
-		pinnedGrid(),
-		Bookmarks.section(Sidebar.width, function()
-			return height:get()
+		-- Only scroll the upper sections if space runs out. A full bookmarks list and recent chats
+		-- must not squeeze the actual tabs out of the window at its minimum height.
+		ui.show(function()
+			return H.ai_enabled:get() or #H.bookmarks:get() > 0 or #Tabtools.pinned:get() > 0
+		end, function()
+			return ui.scroll {
+				h = function()
+					return math.min(upper:get(), math.floor(height:get() * 0.45))
+				end,
+				min_h = 0,
+				shrink = 1,
+				ui.column {
+					gap = GAP,
+					on_resize = function(size: any)
+						upper:set(size.h)
+					end,
+					pinnedGrid(),
+					Bookmarks.section(Sidebar.width, function()
+						return height:get()
+					end, rowGap()),
+					chats(),
+				},
+			}
 		end),
-		chats(),
-		-- Tidy, New Tab and the space's rows are one section.
+		-- Tidy, New Tab and at least two tab rows. The rest of the room is for the tab list.
 		ui.column {
 			grow = 1,
-			min_h = 0,
+			basis = 0,
+			min_h = 24 + 3 * (S.tab_row + rowGap()),
+			gap = rowGap(),
 			Tabtools.header(Sidebar.narrow),
 			newTabRow(),
 			ui.scroll {
@@ -1856,12 +1942,14 @@ function Sidebar.view(): any
 					key = function(id: any)
 						return id
 					end,
+					gap = rowGap(),
 					-- Room under the last row for the active row's shadow.
 					pb = 16,
 					-- Rows slide on a spring as the list moves, live while a tab is dragged over it (reduce motion: they jump).
 					animate = if M.reduced then nil else { spring = T.reorderSpring() },
-					enter = { opacity = { 0, 1 }, y = { -6, 0 }, duration = M.medium, ease = M.ease.enter },
-					exit = { opacity = { 1, 0 }, y = { 0, -4 }, duration = M.exit, ease = M.ease.exit },
+					-- The reorder spring already moves the rows. Do not pull new rows in a second direction.
+					enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.base, ease = M.ease.out },
+					exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 				}),
 			},
 		},
@@ -1889,20 +1977,6 @@ function Sidebar.view(): any
 	}
 end
 
--- The pointer on the left edge or over the peeking sidebar; it goes a moment after the pointer leaves both.
-local edgeHot, sidebarHot = false, false
-local function hoverChanged()
-	if edgeHot then
-		Sidebar.peek:set(true)
-	elseif not sidebarHot then
-		ui.after(220, function()
-			if not edgeHot and not sidebarHot and not dragging:peek() then
-				Sidebar.peek:set(false)
-			end
-		end)
-	end
-end
-
 -- A drag let go: the width eases to `to` on the release spring, then `done` runs.
 local function settle(to: number, done: () -> ())
 	if M.reduced or dragWidth:peek() == to then
@@ -1923,9 +1997,13 @@ local function dropped(w: number)
 			end
 			Sidebar.peek:set(false)
 			-- Held off the edge until the fold's slide has taken over.
-			ui.after(M.sidebar, function()
+			if M.reduced then
 				dragging:set(false)
-			end)
+			else
+				ui.after(M.sidebar, function()
+					dragging:set(false)
+				end)
+			end
 		end)
 		return
 	end
@@ -1938,6 +2016,15 @@ local function dropped(w: number)
 		end
 		dragging:set(false)
 	end)
+end
+
+-- One clock and curve for the sidebar, the space it reserves and the page's title strip. Numeric
+-- targets retarget in zgx from the current position on a quick reversal; no frame loop in Luau.
+function Sidebar.fold(target: () -> number): any
+	if M.reduced then
+		return target
+	end
+	return ui.tween(ui.computed(target), { duration = M.sidebar, ease = M.ease.out })
 end
 
 -- The sidebar in the window: a spacer whose width folds between the sidebar's and nothing (the page reflows with
@@ -1963,12 +2050,9 @@ function Sidebar.dock(): (any, any, any)
 		}
 	end, function()
 		return ui.div {
-			w = function()
+			w = Sidebar.fold(function()
 				return if H.sidebar:get() then Sidebar.width() else 0
-			end,
-			layout = "width",
-			layout_duration = M.sidebar,
-			layout_ease = M.ease.move,
+			end),
 			shrink = 0,
 			h_full = true,
 		}
@@ -2003,7 +2087,11 @@ function Sidebar.dock(): (any, any, any)
 			h_full = true,
 			w = Sidebar.width,
 			hit = "target",
-			x = ui.tween(shown, { from = -S.sidebar_max - 32, to = 0, duration = M.sidebar, ease = M.ease.enter }),
+			-- Slide exactly the width that was reserved, even after a resize. Travelling the maximum
+			-- width left compact sidebars off screen for part of the fold.
+			x = Sidebar.fold(function()
+				return if shown:get() then 0 else -H.sidebar_width:get()
+			end),
 			-- Docked it sits on the window's ground with no fill of its own (the focused split pane's glow reaches
 			-- its edge); peeking, a raised card over the page, hairlined.
 			relative = true,
@@ -2014,7 +2102,7 @@ function Sidebar.dock(): (any, any, any)
 				return if H.sidebar:get() then 0 else T.radius.lg
 			end,
 			shadow = function()
-				return if H.sidebar:get() then false else T.shadow.raised
+				return if not H.sidebar:get() and Sidebar.peek:get() then T.shadow.raised else false
 			end,
 			on_hover = function(inside: boolean)
 				sidebarHot = inside

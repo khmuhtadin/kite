@@ -506,7 +506,7 @@ pub fn run_now(id: u64) {
     publish();
     agent_runner::publish_chats();
     notice(format!("Automation \"{}\" is running", a.name), "info");
-    let (mcp_url, mcp_token) = mcp_host::endpoint();
+    let (mcp_url, mcp_token) = mcp_host::endpoint(chat);
     let cfg = SessionConfig {
         cwd: cwd.clone(),
         mcp_url: format!("{mcp_url}?chat={chat}"),
@@ -514,7 +514,7 @@ pub fn run_now(id: u64) {
         api_key,
         plugin_dir: Some(library::plugin_dir()),
         session_dir: crate::data_dir().join("sessions").join(chat.to_string()),
-        full_access: approvals::permission_mode() == "full",
+        full_access: approvals::launch_full_access(None),
         mcp_servers: mcp_servers::load(),
         ..Default::default()
     };

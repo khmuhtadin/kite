@@ -8,11 +8,14 @@
 //! Pages: kite-automation's login watch runs in an isolated world after each load (`page_loaded`); its binding
 //! calls (cdp.rs → `called`) say whether a password field shows and what a person submitted. Filling types into
 //! the focused fields with CDP `Input.insertText`, after checking the frame is still on the login's origin.
-//! Private tabs: autofill works, nothing is saved. Agents: `autofill` (kite-mcp, asked as `signin`) fills the most
-//! recently used login of the tab's site; `scrub` masks that site's passwords (and any filled into the tab) in
+//! Private tabs: autofill works, nothing is saved. Agents: `autofill` (kite-mcp, asked as `signin`) fills a single
+//! unambiguous login in the tab's profile; `scrub` masks that site's passwords (and any filled into the tab) in
 //! everything a page tool returns.
 //!
 //! Keys (contract.luau "Passwords"): `kite.autofill`, `kite.save_login`, `kite.passwords`, `kite.password_revealed`.
+mod secure;
+pub(crate) use secure::{credential_origin, credential_save, credential_use, credentials, CredentialKind};
+
 use crate::{agent_runner, cdp::TabCdp, main_thread, pages, private, store_glue, tabs, tabs::TabId};
 use block2::RcBlock;
 use kite_store::vault::{self, VaultEntry, VaultKey};
@@ -151,7 +154,7 @@ pub fn page_loaded(tab: TabId, url: &str) {
     FORMS.lock().unwrap().remove(&tab);
     FILLED_PAGE.lock().unwrap().remove(&tab);
     publish_autofill();
-    if vault::origin_of(url).is_none() {
+    if crate::secure_target::protected(tab) || vault::origin_of(url).is_none() {
         return;
     }
     std::thread::spawn(move || {
@@ -176,6 +179,10 @@ pub fn agent_used(tab: TabId) {
 /// The login watch's binding was called (cdp.rs, CEF's UI thread): `{kind: "form", present}` or
 /// `{kind: "submit", username, password}`.
 pub fn called(tab: TabId, payload: &str) {
+    // A native secure fill must never create an offer in the exportable login vault.
+    if crate::secure_target::protected(tab) {
+        return;
+    }
     let Ok(v) = serde_json::from_str::<Json>(payload) else { return };
     match v["kind"].as_str() {
         Some("form") => {
@@ -197,6 +204,9 @@ fn publish_autofill() {
     let forms: Vec<TabId> = FORMS.lock().unwrap().iter().filter(|(_, &on)| on).map(|(&t, _)| t).collect();
     let mut list = Vec::new();
     for tab in forms {
+        if crate::secure_target::protected(tab) {
+            continue;
+        }
         let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { continue };
         let profile = crate::profiles::of_tab(tab);
         let logins = store_glue::with(|s| s.vault_matching_in(&origin, &profile)).unwrap_or_default();
@@ -211,6 +221,9 @@ fn publish_autofill() {
 
 /// `autofill_fill` {tab, id}: the user picked a login for the tab (Touch ID first when on).
 fn fill(tab: TabId, id: i64) {
+    if crate::secure_target::protected(tab) {
+        return;
+    }
     let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { return };
     let Some(entry) = store_glue::with(|s| s.vault_entry(id)).flatten() else { return };
     if !vault::origin_matches(&entry.origin, &origin) {
@@ -218,6 +231,9 @@ fn fill(tab: TabId, id: i64) {
     }
     let go = move || {
         std::thread::spawn(move || {
+            if crate::secure_target::protected(tab) {
+                return;
+            }
             let result = secret(id).and_then(|pw| kite_automation::Page::new(&TabCdp { tab }).fill_login(&origin, None, &entry.username, &pw));
             main_thread::run(move || match result {
                 Ok(()) => filled(tab, id),
@@ -246,7 +262,7 @@ fn filled(tab: TabId, id: i64) {
 
 /// What a person submitted on `tab` (main thread): offer to save it, or to update the saved password.
 fn submitted(tab: TabId, from: &str, username: String, password: String) {
-    if password.is_empty() || private::is_private(tab) || !crate::privacy::offer_save_logins() {
+    if password.is_empty() || private::is_private(tab) || crate::secure_target::protected(tab) || !crate::privacy::offer_save_logins() {
         return;
     }
     if AGENT_USED.lock().unwrap().get(&tab).is_some_and(|t| t.elapsed() < AGENT_QUIET) {
@@ -310,21 +326,24 @@ fn answer(choice: &str) {
 
 // ---------------------------------------------------------------- agents
 
-/// kite-mcp `autofill` (already approved): the most recently used login of the tab's site. The agent is told the
-/// site only.
+/// Use the same selection for the approval card and the action. When
+/// multiple accounts match, the user must choose in the browser instead of
+/// silently using the last one. Never borrow the default profile's login.
+fn agent_login(origin: &str, profile: &str) -> Option<VaultEntry> {
+    let mut matching = store_glue::with(|s| s.vault_matching(origin))?.into_iter().filter(|e| e.profile == profile);
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first)
+}
+
+/// kite-mcp `autofill` (already approved). The agent is told the site only.
 pub fn agent_fill(tab: TabId, within: Option<&str>, approved_url: &str) -> anyhow::Result<String> {
     anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
     anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
     let profile = crate::profiles::of_tab(tab);
-    // Never another profile's sign-in (the default profile's are shared).
-    let entry = store_glue::with(|s| s.vault_matching_in(&origin, &profile))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| e.profile == profile || e.profile == crate::profiles::DEFAULT)
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("no login is saved for {origin}; ask the user to sign in themselves"))?;
+    let entry = agent_login(&origin, &profile)
+        .ok_or_else(|| anyhow::anyhow!("no unique saved login in this profile; use verify_in_tab to let the user sign in"))?;
     let pw = secret(entry.id)?;
     kite_automation::Page::new(&TabCdp { tab }).fill_login(&origin, within, &entry.username, &pw)?;
     main_thread::run(move || filled(tab, entry.id));
@@ -341,11 +360,18 @@ pub fn agent_new_password(tab: TabId, refs: &[&str], username: &str, approved_ur
     let url = tabs::SNAPSHOT.lock().unwrap().iter().find(|t| t.id == tab).map(|t| t.url.clone()).unwrap_or_default();
     let origin = vault::origin_of(&url).ok_or_else(|| anyhow::anyhow!("the tab is not on a web site"))?;
     anyhow::ensure!(vault::origin_of(approved_url).as_deref() == Some(origin.as_str()), "the tab left the site the user approved; ask again");
+    // vault_find is not profile scoped, and vault_add creates a default
+    // entry. Refuse incompatible writes before even changing the form.
+    let profile = crate::profiles::of_tab(tab);
+    let existing = store_glue::with(|s| s.vault_find(&origin, username))
+        .ok_or_else(|| anyhow::anyhow!("could not check the saved account"))?;
+    let same_profile = existing.as_ref().map_or(profile == crate::profiles::DEFAULT, |e| e.profile == profile);
+    anyhow::ensure!(same_profile, "account profile mismatch; use verify_in_tab for a manual password change");
     let key = key()?;
     let pw = vault::generate_password();
     // Typed first: nothing is saved for a form that did not take it.
     kite_automation::Page::new(&TabCdp { tab }).fill_new_password(&origin, refs, &pw)?;
-    let id = match store_glue::with(|s| s.vault_find(&origin, username)).flatten() {
+    let id = match existing {
         Some(e) => store_glue::with(|s| s.vault_update(&key, e.id, &e.origin, &e.username, Some(&pw), &e.note)).map(|_| e.id),
         None => store_glue::with(|s| s.vault_add(&key, &origin, username, &pw, "")),
     }
@@ -487,9 +513,8 @@ pub fn sms_codes(minutes: i64) -> anyhow::Result<String> {
 }
 
 /// The username the agent's `autofill` would fill on `url`, for its approval card.
-pub fn username_for(url: &str) -> Option<String> {
-    let origin = vault::origin_of(url)?;
-    store_glue::with(|s| s.vault_matching(&origin)).unwrap_or_default().into_iter().next().map(|e| e.username)
+pub fn username_for(url: &str, profile: &str) -> Option<String> {
+    agent_login(&vault::origin_of(url)?, profile).map(|e| e.username)
 }
 
 /// Whether a saved password can be on a page of `url`: its site has a saved login, or one was filled there.
@@ -551,7 +576,7 @@ fn publish_list() {
         })
         .collect();
     let never = store_glue::with(|s| s.vault_never()).unwrap_or_default();
-    pages::publish("kite.passwords", json!({"entries": entries, "never": never, "touch_id": touch_id()}));
+    pages::publish("kite.passwords", json!({"entries": entries, "never": never, "touch_id": touch_id(), "secure": secure::summaries()}));
 }
 
 /// `password_reveal` id: after Touch ID, `kite.password_revealed` = { id, secret } for 30 s.
@@ -726,6 +751,8 @@ pub const ACTIONS: &[&str] = &[
     "autofill_fill",
     "save_login_answer",
     "passwords_refresh",
+    "secure_credential_replace",
+    "secure_credential_delete",
     "password_reveal",
     "password_hide",
     "password_save",
@@ -757,6 +784,8 @@ pub(crate) fn invoke(name: &str, arg: &Value) {
         }
         "save_login_answer" => answer(v.as_str().unwrap_or("")),
         "passwords_refresh" => publish_list(),
+        "secure_credential_replace" => secure::manage(&v, true),
+        "secure_credential_delete" => secure::manage(&v, false),
         "password_reveal" => v.as_i64().into_iter().for_each(reveal),
         "password_hide" => hide(),
         "password_save" => save(&v),

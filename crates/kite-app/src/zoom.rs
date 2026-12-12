@@ -142,7 +142,9 @@ pub fn step(dir: i32) {
         z.save(&file());
         z.page_factor(&site)
     });
-    browser.host().unwrap().set_zoom_level(level(factor));
+    if let Some(host) = browser.host() {
+        host.set_zoom_level(level(factor));
+    }
     publish();
 }
 

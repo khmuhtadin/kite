@@ -367,7 +367,6 @@ function Newtab.view(): any
 		ui.show(Newtab.shown, function()
 		local ref = ui.ref()
 		return ui.column {
-			ref = ref,
 			absolute = true,
 			pointer_events = true,
 			left = function()
@@ -390,16 +389,19 @@ function Newtab.view(): any
 			overflow = "hidden",
 			rounded = T.radius.card,
 			bg = C.window,
-			on_mount = function()
-				if not M.reduced then
-					anime.animate(ref, { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out })
-				end
-			end,
+			-- Keep the full-size grid and its blurred lights static. Ease in just the wordmark;
+			-- the field is ready for typing on the first frame, including during a sidebar fold.
 			LightGrid(),
 			ui.column {
+				ref = ref,
 				items = "center",
+				on_mount = function()
+					if not M.reduced then
+						anime.animate(ref, { opacity = { 0, 1 }, y = { 4, 0 }, duration = M.base, ease = M.ease.out })
+					end
+				end,
 				mark(),
-				ui.text { "Kite", mt = 20, font = T.font.display, text_size = T.type.hero.size, weight = T.type.hero.weight,
+				ui.text { "Kite", mt = 20, font = T.font.brand, text_size = T.type.hero.size, weight = T.type.hero.weight,
 					line_height = 76, letter_spacing = -0.02 * T.type.hero.size, color = C.text },
 				-- Not in a split pane: the wordmark and the field are enough there.
 				ui.show(function()

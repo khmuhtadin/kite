@@ -43,3 +43,4 @@ adblock = { version = "0.13.6", default-features = false, features = ["embedded-
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSBundle", "NSString", "NSURL"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSEvent", "NSGraphicsContext", "NSResponder", "NSSharingService", "NSView", "NSWindow"] }
+zeroize = "1"

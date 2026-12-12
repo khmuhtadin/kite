@@ -99,8 +99,8 @@ function Panel.view(): any
 		}
 	end, {
 		h_full = true,
-		enter = { opacity = { 0, 1 }, x = { 16, 0 }, duration = M.medium, ease = M.ease.enter },
-		exit = { opacity = { 1, 0 }, x = { 0, 12 }, duration = M.exit, ease = M.ease.exit },
+		enter = if M.reduced then nil else { opacity = { 0, 1 }, x = { 10, 0 }, duration = M.medium, ease = M.ease.out },
+		exit = if M.reduced then nil else { opacity = { 1, 0 }, x = { 0, 6 }, duration = M.exit, ease = M.ease.exit },
 	})
 end
 

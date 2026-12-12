@@ -158,6 +158,13 @@ impl State {
         self.chats.get_mut(&self.open?)
     }
 
+    /// Mirror only the visible chat for worker-side private-input checks.
+    /// Ordinary chat sessions and questions keep running when put away.
+    fn set_panel(&mut self, visible: bool) {
+        crate::secure_input::set_foreground(self.open.filter(|_| visible));
+        self.panel = visible;
+    }
+
     /// Drop chats that are neither open nor running (they are in kite.db).
     fn tidy(&mut self) {
         let open = self.open;
@@ -196,6 +203,7 @@ pub const ACTIONS: &[&str] = &[
     "set_effort",
     "set_chat_full_access",
     "save_loadouts",
+    "secure_input_action",
     "answer_question",
     "set_chat_temporary",
     "set_chat_personalization",
@@ -203,6 +211,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 pub fn install(host: &ScriptHost) {
+    crate::secure_input::set_foreground(None);
     STATE.with(|s| {
         *s.borrow_mut() =
             Some(State {
@@ -300,7 +309,7 @@ pub fn invoke(name: &str, arg: &Value) {
     match name {
         "toggle_panel" => {
             let reopen = with(|st| !st.panel && st.open.is_none()) == Some(true) && ai::enabled();
-            with(|st| st.panel = !st.panel && ai::enabled());
+            with(|st| st.set_panel(!st.panel && ai::enabled()));
             // The panel opens on the chat that was open last (also after a restart), with its whole history.
             match crate::prefs::get("last_chat").as_i64().filter(|_| reopen) {
                 Some(id) => open_chat(id),
@@ -425,8 +434,14 @@ pub fn invoke(name: &str, arg: &Value) {
         }
         "install_cli" => external::install_cli(),
         "set_cli_full_access" => {
-            crate::prefs::set("cli_full_access", json!(arg.as_bool().unwrap_or(false)));
+            approvals::set_cli_full_access(arg.as_bool().unwrap_or(false));
             publish_settings();
+        }
+        "secure_input_action" => {
+            if let (Some(chat), Some(id), Some(action)) = (open_id(), arg["id"].as_str(), arg["action"].as_str()) {
+                crate::secure_input::respond(chat, id, action);
+                publish();
+            }
         }
         "answer_question" => {
             if let Some(id) = s(&arg["id"]) {
@@ -471,9 +486,15 @@ fn default_cwd() -> PathBuf {
 }
 
 fn new_chat(agent: String, cwd: Option<PathBuf>) {
+    // Revoke before any potentially blocking filesystem or database work.
+    crate::secure_input::set_foreground(None);
     let cwd = cwd.or_else(|| with(|st| st.next_cwd.take()).flatten()).or_else(projects::default_cwd).unwrap_or_else(default_cwd);
     let _ = std::fs::create_dir_all(&cwd);
-    let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else { return };
+    let Some(id) = store_glue::with(|s| s.create_chat("New chat", &agent, &cwd.to_string_lossy())) else {
+        // Re-enable fresh requests in the unchanged view, never the old grant.
+        with(|st| st.set_panel(st.panel));
+        return;
+    };
     projects::attach_new_chat(id);
     crate::fullscreen::carry(open_id(), id);
     let start = loadouts::default_loadout().filter(|l| l.agent == agent);
@@ -491,7 +512,7 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
             memory::chat_left(left);
         }
         st.open = Some(id);
-        st.panel = true;
+        st.set_panel(true);
         st.tidy();
     });
     crate::prefs::set("last_chat", json!(id));
@@ -503,7 +524,11 @@ fn new_chat(agent: String, cwd: Option<PathBuf>) {
 
 /// Show chat `id`; the chat that was open keeps running.
 pub fn open_chat(id: i64) {
-    with(|st| st.panel = true);
+    // Revoke before loading or routing, including a switch to an idle chat
+    // (which leaves SESSIONS.running() unchanged). Reselecting is a no-op.
+    if open_id() != Some(id) {
+        crate::secure_input::set_foreground(None);
+    }
     if with(|st| st.chats.contains_key(&id)) != Some(true) {
         load_chat(id);
     }
@@ -517,6 +542,7 @@ pub fn open_chat(id: i64) {
             }
             st.open = Some(id);
         }
+        st.set_panel(true);
         st.tidy();
     });
     if open_id() == Some(id) {
@@ -565,6 +591,14 @@ fn drop_temporary() {
     if !gone.is_empty() {
         store_glue::with(|s| s.delete_temporary_chats(keep));
     }
+}
+
+/// Secure input is foreground, single-chat only. No CLI-created task, parallel worker,
+/// background automation or subagent may originate or race a native transaction.
+pub(crate) fn secure_chat_allowed(chat: i64) -> bool {
+    crate::secure_input::foreground(chat) && ai::enabled() && SESSIONS.running() == [chat] && orchestra::working().is_empty()
+        && crate::automations::running_chats().is_empty()
+        && store_glue::with(|s| s.chat(chat)).is_some_and(|r| !r.archived && r.origin.is_none() && r.parent_id.is_none())
 }
 
 /// The open chat, if any.
@@ -912,7 +946,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         c.started_at = Some(now_ms());
         c.ended_at = None;
         memory::turn_started(id);
-        let (mcp_url, mcp_token) = mcp_host::endpoint();
+        let (mcp_url, mcp_token) = mcp_host::endpoint(id);
         // The chat id in the url: kite-mcp's approvals use this chat's folder as the project.
         let mcp_url = format!("{mcp_url}?chat={id}");
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
@@ -950,7 +984,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             resume: None,
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
-            full_access: approvals::full_access(id),
+            full_access: approvals::launch_full_access(Some(id)),
             mcp_servers: mcp_servers::load(),
             system_prompt,
         };
@@ -958,7 +992,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
     })
     .flatten();
     if let Some((kind, cfg, preface)) = turn {
-        let prompt = format!("{}{}{preface}{attached}{prompt}", context(), projects::context(id));
+        let prompt = format!("{}{}{preface}{attached}{prompt}", context(id), projects::context(id));
         if let Err(e) = SESSIONS.send(id, kind, cfg, prompt) {
             eprintln!("kite: chat {id}: {e:#}");
         }
@@ -1050,7 +1084,13 @@ pub fn task_message(id: i64, message: String, queue: bool) -> anyhow::Result<()>
 }
 
 /// An agent event of chat `chat` (None: its process ended), on any thread.
-fn deliver(chat: i64, event: Option<Event>) {
+fn deliver(chat: i64, mut event: Option<Event>) {
+    // Even malformed secure-input arguments from an agent must not enter history or the timeline.
+    if let Some(Event::ToolCall { name, input, .. }) = &mut event {
+        if short_tool(name) == "secure_input" {
+            *input = json!({"action":"Private input"});
+        }
+    }
     // Here, not on the main thread: the step is there before kite-mcp pictures it.
     if let Some(Event::ToolCall { name, input, .. }) = &event {
         crate::timeline::record(chat, name, &summary(input));
@@ -1096,6 +1136,11 @@ fn deliver(chat: i64, event: Option<Event>) {
                 Some(Event::ToolResult { id, output, is_error }) => {
                     c.agent_tab = steer::opened_tab(&output).or(c.agent_tab);
                     if let Some(m) = c.calls.get(&id).and_then(|&i| c.messages.get_mut(i)) {
+                        if m.tool.as_deref() == Some("secure_input") {
+                            m.detail = None;
+                            m.text = if is_error { "Private input unavailable" } else { "Private input request ended" }.into();
+                            return;
+                        }
                         let detail = m.detail.get_or_insert_default();
                         detail.push_str(if is_error { "\n\nError:\n" } else { "\n\nResult:\n" });
                         detail.push_str(&clip(&output, 4000));
@@ -1274,7 +1319,7 @@ pub fn one_shot_agents() -> Vec<OneShotAgent> {
             out.push(OneShotAgent { id: "codex".into(), name: "Codex".into(), kind: AgentKind::Codex, api_key: None, model: mini });
         }
         for p in providers::load() {
-            let api_key = providers::key(&p.name);
+            let api_key = providers::key_for(&p);
             out.push(OneShotAgent { id: format!("openai:{}", p.name), name: p.name, kind: AgentKind::OpenAi { base_url: p.base_url, model: p.model }, api_key, model: None });
         }
         for i in usable {
@@ -1298,7 +1343,7 @@ pub fn next_agent(after: &str) -> Option<String> {
 }
 
 pub fn open_panel() {
-    with(|st| st.panel = ai::enabled());
+    with(|st| st.set_panel(ai::enabled()));
     publish();
 }
 
@@ -1311,8 +1356,10 @@ server's `agents_start` with one self-contained task each, then `agents_wait` fo
 can watch; tell each to browse with Kite's tools (`open`, `text`) in its own tabs. Never use another subagent tool.\n\n";
 
 /// The browser as the agent should know it, put before each prompt.
-pub(crate) fn context() -> String {
-    let tabs = tabs::SNAPSHOT.lock().unwrap().clone();
+pub(crate) fn context(chat: i64) -> String {
+    let profile = crate::profiles::of_chat(chat);
+    let mut tabs = kite_mcp::tabs_for_prompt(&tabs::SNAPSHOT.lock().unwrap(), &profile);
+    tabs.retain(|t| !kite_store::secret_in_url(&t.url));
     let mut s = String::from(
         "<kite_context>\nYou run inside Kite, a web browser. For web pages use the `kite` MCP browser tools \
          (open, snapshot, text, click, ...).\n",
@@ -1342,7 +1389,8 @@ pub(crate) fn agent_kind(agent: &str, agents: &[Installed]) -> anyhow::Result<(A
     if let Some(name) = agent.strip_prefix("openai:") {
         let p = providers::load().into_iter().find(|p| p.name == name);
         let p = p.ok_or_else(|| anyhow::anyhow!("no provider named {name}"))?;
-        return Ok((AgentKind::OpenAi { base_url: p.base_url, model: p.model }, providers::key(name)));
+        let api_key = providers::key_for(&p);
+        return Ok((AgentKind::OpenAi { base_url: p.base_url, model: p.model }, api_key));
     }
     let kind = agents.iter().map(|i| &i.kind).find(|k| agent_id(k) == agent);
     match kind {
@@ -1379,7 +1427,7 @@ pub(crate) fn short_tool(name: &str) -> &str {
 pub(crate) fn step_kind(name: &str) -> &'static str {
     let tool = short_tool(name).to_ascii_lowercase();
     match tool.as_str() {
-        "ask_user" | "ask_form" | "card_add" => "question",
+        "ask_user" | "ask_form" | "secure_input" | "card_add" => "question",
         "cards" => "read",
         "agent" | "task" => "subagents",
         t if t.starts_with("agents_") => "subagents",
@@ -1390,7 +1438,7 @@ pub(crate) fn step_kind(name: &str) -> &'static str {
         "bash" | "shell" | "commandexecution" | "execute" | "eval" => "code",
         "open" | "navigate" | "click" | "type" | "fill" | "select" | "press" | "hover" | "scroll" | "wait" | "back" | "forward"
         | "tabs" | "request" | "upload" | "autofill" | "new_password" | "autofill_card" | "close" | "dialog" => "browse",
-        "sms_codes" => "read",
+        "sms_codes" | "verify_in_tab" => "read",
         _ => "other",
     }
 }
@@ -1466,8 +1514,8 @@ pub fn publish() {
     let pending = approvals::pending(open);
     let running = running();
     let values = with(|st| {
-        if pending.is_some() {
-            st.panel = true;
+        if pending.is_some() && !st.panel {
+            st.set_panel(true);
         }
         let chat = match open.and_then(|id| st.chats.get(&id)) {
             Some(c) => {

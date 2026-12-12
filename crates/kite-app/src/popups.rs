@@ -13,7 +13,9 @@ thread_local! {
 /// Close every popup window (quitting).
 pub fn close_all() {
     for browser in OPEN.with(|o| o.borrow().clone()) {
-        browser.host().unwrap().close_browser(1);
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
     }
 }
 

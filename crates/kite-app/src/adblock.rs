@@ -155,6 +155,21 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            if frame.is_some_and(|f| f.is_main() == 1) && crate::secure_target::protected(self.tab) {
+                let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
+                return i32::from(!crate::secure_target::navigating(self.tab, &url));
+            }
+            0
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
@@ -168,8 +183,10 @@ wrap_request_handler! {
             Some(KiteResources::new(self.tab))
         }
 
-        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: i32, _error_string: Option<&CefString>) {
-            crate::pages::renderer_crashed(self.tab);
+        fn on_render_process_terminated(&self, browser: Option<&mut Browser>, status: TerminationStatus, error_code: i32, _error_string: Option<&CefString>) {
+            if let Some(browser) = browser {
+                crate::pages::renderer_crashed(self.tab, browser.identifier(), status, error_code);
+            }
         }
 
         // IO thread. Kite's own sign-in sheet (dialogs.rs), not CEF's window.

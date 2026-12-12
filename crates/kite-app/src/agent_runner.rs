@@ -180,6 +180,7 @@ pub const ACTIONS: &[&str] = &[
     "remove_provider",
     "set_write_in_project",
     "set_permission_mode",
+    "refresh_agent_models",
     "set_model",
     "import_browser",
     "suggest",
@@ -257,6 +258,7 @@ pub fn install(host: &ScriptHost) {
                 st.agents = found;
                 st.detected = true;
             });
+            probe_acp_agents();
             publish_settings();
         });
         if codex {
@@ -350,8 +352,12 @@ pub fn invoke(name: &str, arg: &Value) {
         }),
         "save_provider" => {
             if let (Some(name), Some(base_url), Some(model)) = (s(&arg["name"]), s(&arg["base_url"]), s(&arg["model"])) {
-                providers::save(providers::Provider { name: name.clone(), base_url, model }, arg["api_key"].as_str());
+                if !providers::save(providers::Provider { name: name.clone(), base_url, model }, arg["api_key"].as_str()) {
+                    notice(json!({"text": "Provider not saved. Check Keychain access and enter a key for the new URL.", "kind": "error"}));
+                    return;
+                }
                 publish_settings();
+                notice(json!({"text": format!("Saved {name}"), "kind": "success"}));
                 std::thread::spawn(move || {
                     providers::refresh(&name);
                     main_thread::run(publish_settings);
@@ -377,6 +383,7 @@ pub fn invoke(name: &str, arg: &Value) {
                 publish();
             }
         }
+        "refresh_agent_models" => probe_acp_agents(),
         "set_model" => set_model(s(&arg)),
         "set_chat_model" => {
             if let Some(agent) = s(&arg["agent"]) {
@@ -672,6 +679,10 @@ fn set_model(model: Option<String>) {
         }
         SESSIONS.stop(id);
         st.models_used.remove(&id);
+        let efforts = efforts_for(st, &agent, model.as_deref());
+        if agent == "acp:agy" || st.chat_efforts.get(&id).is_some_and(|e| !efforts.contains(e)) {
+            st.chat_efforts.remove(&id);
+        }
         match model {
             Some(m) => st.chat_models.insert(id, m),
             None => st.chat_models.remove(&id),
@@ -696,7 +707,7 @@ fn set_chat_model(agent: String, model: Option<String>, effort: Option<String>) 
         if SESSIONS.working(id) {
             return Some(true);
         }
-        let efforts = offer_for(st, &agent).1;
+        let efforts = efforts_for(st, &agent, model.as_deref());
         st.models_used.remove(&id);
         let c = st.chats.get_mut(&id)?;
         if c.agent != agent {
@@ -732,7 +743,8 @@ fn set_effort(effort: Option<String>) {
             return Some(true);
         }
         SESSIONS.stop(id);
-        let efforts = offer_for(st, &st.chats.get(&id)?.agent).1;
+        st.models_used.remove(&id);
+        let efforts = efforts_for(st, &st.chats.get(&id)?.agent, st.chat_models.get(&id).map(String::as_str));
         match effort.filter(|e| efforts.contains(e)) {
             Some(e) => st.chat_efforts.insert(id, e),
             None => st.chat_efforts.remove(&id),
@@ -906,13 +918,21 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
         // A new agent process: resume the conversation where the agent can, else tell it what was said.
         let fresh = !SESSIONS.alive(id);
         let mut preface = String::new();
+        let mut system_prompt = String::new();
         if fresh {
+            st.models_used.remove(&id);
             preface.push_str(PREAMBLE);
         }
         if fresh && !st.plain.contains(&id) {
             preface.push_str(&crate::assistant::preamble());
             preface.push_str(&memory::preamble());
-            preface.push_str(&loadouts::instructions_for(&c.agent, model.as_deref(), effort.as_deref()));
+            let instructions = loadouts::instructions_for(&c.agent, model.as_deref(), effort.as_deref());
+            // ACP appends via the advertised system-prompt extension or prepends once if unsupported.
+            if matches!(kind, AgentKind::Acp { .. }) {
+                system_prompt = instructions;
+            } else {
+                preface.push_str(&instructions);
+            }
         }
         if fresh && kind != AgentKind::ClaudeCode {
             preface.push_str(&library::skills_index());
@@ -932,8 +952,7 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::full_access(id),
             mcp_servers: mcp_servers::load(),
-            // Loadout instructions go in the first prompt (the preface), for every agent alike.
-            system_prompt: String::new(),
+            system_prompt,
         };
         Some((kind, cfg, preface))
     })
@@ -1582,15 +1601,14 @@ pub fn publish_chats() {
 /// `efforts`.
 fn offer_for(st: &State, agent: &str) -> (Vec<AgentModel>, Vec<String>) {
     if let Some(name) = agent.strip_prefix("openai:") {
-        let model = providers::load().into_iter().find(|p| p.name == name).map(|p| p.model);
-        return (model.into_iter().map(|m| AgentModel { id: m.clone(), name: m }).collect(), Vec::new());
+        return (providers::models(name), Vec::new());
     }
     match st.agents.iter().find(|i| agent_id(&i.kind) == agent).map(|i| &i.kind) {
         Some(kind @ AgentKind::ClaudeCode) => (
             kite_agents::CLAUDE_MODELS.iter().map(|(id, name)| AgentModel { id: id.to_string(), name: name.to_string() }).collect(),
             kite_agents::efforts(kind).iter().map(|e| e.to_string()).collect(),
         ),
-        // Codex's efforts are its default model's.
+        // The default row supplies the agent-wide fallback. Individual choices use efforts_for.
         Some(AgentKind::Codex) => (
             st.codex_models.iter().map(|(m, _)| m.clone()).collect(),
             st.codex_models.first().map(|(_, e)| e.clone()).unwrap_or_default(),
@@ -1598,6 +1616,15 @@ fn offer_for(st: &State, agent: &str) -> (Vec<AgentModel>, Vec<String>) {
         Some(AgentKind::Acp { .. }) => st.acp_offers.get(agent).map(|(_, o)| (o.models.clone(), o.efforts.clone())).unwrap_or_default(),
         _ => Default::default(),
     }
+}
+
+fn efforts_for(st: &State, agent: &str, model: Option<&str>) -> Vec<String> {
+    if agent == "codex" {
+        if let Some(id) = model {
+            return st.codex_models.iter().find(|(m, _)| m.id == id).map(|(_, levels)| levels.clone()).unwrap_or_default();
+        }
+    }
+    offer_for(st, agent).1
 }
 
 /// `model` (None: the agent's default) is one agent `agent` offers; else a notice says it is not.
@@ -1619,6 +1646,9 @@ fn offered(agent: &str, model: Option<&str>) -> bool {
 /// D4: ask each ACP agent what it offers (models, efforts) at launch and again when that is older than 10 minutes,
 /// each on its own thread; `kite.agents` shows it when it comes. A failed probe keeps the older offer.
 fn probe_acp_agents() {
+    if !ai::enabled() {
+        return;
+    }
     let due: Vec<AgentKind> = with(|st| {
         let mut due = Vec::new();
         for i in st.agents.iter().filter(|i| matches!(i.kind, AgentKind::Acp { .. })) {
@@ -1637,21 +1667,33 @@ fn probe_acp_agents() {
     for kind in due {
         std::thread::spawn(move || {
             let AgentKind::Acp { name, command } = &kind else { return };
-            match kite_agents::acp_offer(name, command) {
-                Ok(offer) => main_thread::run(move || {
-                    with(|st| st.acp_offers.insert(agent_id(&kind), (Instant::now(), offer)));
-                    publish_settings();
-                }),
-                Err(e) => eprintln!("kite: {name} models: {e:#}"),
+            let result = kite_agents::acp_offer(name, command);
+            if let Err(e) = &result {
+                eprintln!("kite: {name} models: {e:#}");
+                if name != "agy" || !e.to_string().contains("Authentication required.") {
+                    return; // Offline is not signed out. Keep the last offer and status.
+                }
             }
+            main_thread::run(move || {
+                with(|st| {
+                    let id = agent_id(&kind);
+                    if id == "acp:agy" {
+                        if let Some(i) = st.agents.iter_mut().find(|i| i.kind == kind) {
+                            i.signed_in = Some(result.is_ok());
+                        }
+                    }
+                    if let Ok(offer) = result {
+                        st.acp_offers.insert(id, (Instant::now(), offer));
+                    }
+                });
+                publish_settings();
+            });
         });
     }
 }
 
-/// `kite.agents`, `kite.providers`, `kite.write_in_project`, `kite.permission_mode`. Also asks ACP agents for their
-/// models when due (`probe_acp_agents`).
+/// Publish cached settings. Only launch and opening a picker should start ACP processes.
 pub fn publish_settings() {
-    probe_acp_agents();
     let providers = providers::load();
     let agents = with(|st| {
         st
@@ -1661,12 +1703,18 @@ pub fn publish_settings() {
                 let (name, kind) = match &i.kind {
                     AgentKind::ClaudeCode => ("Claude Code".to_string(), "claude"),
                     AgentKind::Codex => ("Codex".to_string(), "codex"),
+                    AgentKind::Acp { name, .. } if name == "agy" => ("Antigravity".into(), "acp"),
                     AgentKind::Acp { name, .. } => (name.clone(), "acp"),
                     AgentKind::OpenAi { .. } => (String::new(), "openai"),
                 };
                 let (models, efforts) = offer_for(st, &agent_id(&i.kind));
-                json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind, "models": models,
-                       "efforts": efforts})
+                let mut row = json!({"id": agent_id(&i.kind), "name": name, "version": i.version, "signed_in": i.signed_in, "kind": kind,
+                                     "models": models, "efforts": efforts});
+                if i.kind == AgentKind::Codex {
+                    let levels: HashMap<_, _> = st.codex_models.iter().map(|(model, levels)| (&model.id, levels)).collect();
+                    row["efforts_by_model"] = json!(levels);
+                }
+                row
             })
             .collect::<Vec<Json>>()
     });
@@ -1677,7 +1725,8 @@ pub fn publish_settings() {
     let ids: Vec<String> = agents.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
     let list: Vec<Json> = providers
         .iter()
-        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some(), "models": providers::models(&p.name)}))
+        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some(),
+                        "models": providers::models(&p.name), "listed": providers::listed(&p.name)}))
         .collect();
     set_all(vec![
         ("kite.agents", Json::Array(agents)),

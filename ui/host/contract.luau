@@ -48,7 +48,9 @@ export type AgentInfo = {
 	version: string?,
 	signed_in: boolean?,
 	kind: string,      -- "claude" | "codex" | "acp" | "openai"
-	models: { AgentModel }, -- models a chat can pick (`set_model`), the agent's default first; empty: no picker
+	models: { AgentModel }, -- default first; empty: one Default row
+	efforts: { string }?, -- default model's supported efforts
+	efforts_by_model: { [string]: { string } }?, -- where levels vary by exact model id (Codex)
 }
 -- A model an agent offers: `id` is what the agent takes (loadouts and `set_model` store it, e.g. "claude-opus-5-5",
 -- "gemini-4-hydrogen-low"); `name` is how the UI shows it ("Opus 5.5").
@@ -61,6 +63,8 @@ export type Chat = {
 	agent: string,     -- AgentInfo.id
 	cwd: string,       -- project folder the agent works in (real file system)
 	model: string?,    -- picked with `set_model`; nil = the agent's default
+	model_used: string?, -- latest model reported by the running agent
+	effort: string?,
 	status: string,    -- "idle" | "working" | "waiting" (approval pending) | "error"
 	messages: { Message },
 	pending: Approval?,
@@ -96,7 +100,7 @@ export type ApprovalRow = { label: string, value: string, key: string? }
 
 -- `kite.chats`: { { id: number, title: string, agent: string, updated: number } }, newest first.
 -- `kite.panel`: boolean, whether the agent side panel is open.
--- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean, models: { AgentModel } } }
+-- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean, models: { AgentModel }, listed: boolean } }
 --   OpenAI-compatible. `models`: the endpoint's `GET /models` list (fetched at launch and after `save_provider`),
 --   the saved `model` first; only the saved model when the endpoint has no list (or it hasn't come yet).
 -- `kite.mcp`: { port: number, running: boolean } the local MCP server other agents can use (`kite mcp`).
@@ -797,6 +801,7 @@ export type Loadout = {
 --   60 chats).
 -- The panel opens on the chat open last (also after a restart), with every saved message.
 -- Actions:
+--   refresh_agent_models  no arg; refresh ACP offers older than 10 minutes on opening a picker
 --   set_chat_model        arg: { agent: string, model: string?, effort: string? } the open chat's agent, model and
 --                         effort (no chat: a new one). Another agent continues from the transcript. Refused (a
 --                         notice) while the agent works.
@@ -806,7 +811,7 @@ export type Loadout = {
 --   agent_fullscreen      no arg; the full-screen agent view (fx/fullagent implements it)
 -- `kite.dictation` also has `target: string` ("composer" | "newtab"): who started it; only that one takes the words.
 --   `dictation_start` takes arg `{ target: string }` (nil = "composer").
-for _, name in { "set_chat_model", "set_effort", "set_chat_full_access", "save_loadouts" } do
+for _, name in { "refresh_agent_models", "set_chat_model", "set_effort", "set_chat_full_access", "save_loadouts" } do
 	table.insert(M.actions, name)
 end
 

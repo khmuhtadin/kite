@@ -44,6 +44,8 @@ local function copy(): { any }
 end
 
 local function edit(i: number)
+	H.act("refresh_agent_models")
+	modelOpen:set(false)
 	local l: any = H.loadouts:peek()[i]
 	if l == nil then
 		local first = H.agents:peek()[1]
@@ -151,10 +153,7 @@ local function agentSelect(): any
 		on_pick = function(id: any)
 			form.agent:set(id)
 			form.model:set("")
-			local efforts = (agentOf(id) :: any).efforts or {}
-			if not table.find(efforts, form.effort:peek()) then
-				form.effort:set("")
-			end
+			form.effort:set("")
 		end,
 	}
 end
@@ -188,6 +187,9 @@ local function modelSelect(id: string): any
 			options = options,
 			on_pick = function(m: any)
 				form.model:set(m)
+				if id == "acp:agy" or not table.find(Loadouts.effortsFor(a, m), form.effort:peek()) then
+					form.effort:set("")
+				end
 			end,
 		},
 		ui.show(function()
@@ -212,7 +214,7 @@ local function modelSelect(id: string): any
 end
 
 local function effortPicker(id: string): any
-	local efforts = (agentOf(id) :: any).efforts or {}
+	local efforts = Loadouts.effortsFor(agentOf(id), form.model:peek())
 	if #efforts == 0 then
 		return ui.text { "This agent takes no reasoning effort.", color = C.text_muted, text_size = T.type.small.size + 0.5 }
 	end
@@ -220,8 +222,9 @@ local function effortPicker(id: string): any
 	for _, e in efforts do
 		table.insert(options, { e, Loadouts.effortLabel(e) })
 	end
-	return K.segmented {
+	return K.select {
 		label = "Reasoning",
+		w = 240,
 		value = function()
 			return form.effort:get()
 		end,
@@ -292,9 +295,31 @@ local function editor(i: number): any
 		pb = 14,
 		gap = 10,
 		field("Name", input(form.name, "Loadout name", "Opus", commit)),
-		field("Agent", agentSelect()),
-		field("Model", ui.presence(form.agent, modelSelect)),
-		field("Reasoning", ui.presence(form.agent, effortPicker)),
+		-- Rebuild only affected menus when a background probe finishes while the editor is open.
+		field("Agent", ui.presence(function()
+			local parts = {}
+			for _, a in H.agents:get() do
+				table.insert(parts, a.id)
+			end
+			return table.concat(parts, "\31")
+		end, agentSelect)),
+		field("Model", ui.presence(function()
+			local a = agentOf(form.agent:get())
+			local parts = { a.id }
+			for _, m in a.models do
+				table.insert(parts, m.id)
+				table.insert(parts, m.name)
+			end
+			return table.concat(parts, "\31")
+		end, function()
+			return modelSelect(form.agent:peek())
+		end)),
+		field("Reasoning", ui.presence(function()
+			local levels = Loadouts.effortsFor(agentOf(form.agent:get()), form.model:get())
+			return table.concat(levels, "\31")
+		end, function()
+			return effortPicker(form.agent:peek())
+		end)),
 		field("Instructions", K.textarea {
 			label = "Loadout instructions",
 			value = form.instructions,

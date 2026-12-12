@@ -86,7 +86,7 @@ fn signed_in(kind: &AgentKind, path: &Path) -> Option<bool> {
         // (offline): unknown.
         AgentKind::Acp { name, .. } if name == "agy" => match run(path, &["usage"])? {
             (true, _) => Some(true),
-            (false, out) if out.contains("sign in") => Some(false),
+            (false, out) if out.to_ascii_lowercase().contains("sign in") => Some(false),
             _ => None,
         },
         _ => None,

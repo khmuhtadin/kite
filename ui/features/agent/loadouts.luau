@@ -26,7 +26,7 @@ local view = ui.state("loadouts_view", "loadouts") -- "loadouts" | "models"
 Loadouts.view = view
 local query = ui.state("loadouts_query", "")
 
-local EFFORT_LABEL: { [string]: string } = { low = "Low", medium = "Medium", high = "High", xhigh = "Extra High", max = "Max" }
+local EFFORT_LABEL: { [string]: string } = { low = "Low", medium = "Medium", high = "High", xhigh = "Extra High", max = "Max", ultra = "Ultra" }
 Loadouts.EFFORT_LABEL = EFFORT_LABEL
 
 function Loadouts.effortLabel(e: string?): string
@@ -43,11 +43,20 @@ local function current(peek: boolean?): (string?, string?, string?)
 	return if first then first.id else nil, nil, nil
 end
 
--- The efforts the open chat's agent takes (tracked).
+-- Both picker and editor must use the selected model's levels, not always the default's.
+function Loadouts.effortsFor(a: any, model: string?): { string }
+	if not a then
+		return {}
+	end
+	if model and model ~= "" and a.efforts_by_model then
+		return a.efforts_by_model[model] or {}
+	end
+	return a.efforts or {}
+end
+
 local function efforts(): { string }
-	local agent = current()
-	local a = H.agent(agent) :: any
-	return if a and a.efforts then a.efforts else {}
+	local agent, model = current()
+	return Loadouts.effortsFor(H.agent(agent), model)
 end
 
 -- The index of the loadout the open chat runs with (tracked, unless `peek`), or nil.
@@ -375,6 +384,15 @@ end
 -- "Default" row.
 local function modelsView(): any
 	local field = ui.ref()
+	local function pick(r: any)
+		Loadouts.open:set(false)
+		local agent, _, effort = current(true)
+		-- An Antigravity variant already encodes its level; never inherit a contradictory override.
+		if r.agent ~= agent or r.agent == "acp:agy" or not table.find(Loadouts.effortsFor(H.agent(r.agent), r.model), effort or "") then
+			effort = nil
+		end
+		H.act("set_chat_model", { agent = r.agent, model = r.model, effort = effort })
+	end
 	local rows = ui.computed(function(): { any }
 		local q = string.lower(query:get())
 		local agent, model = current(true)
@@ -438,9 +456,7 @@ local function modelsView(): any
 					elseif e.key == "Enter" then
 						for _, r in rows:peek() do
 							if r.agent then
-								Loadouts.open:set(false)
-								local _, _, effort = current(true)
-								H.act("set_chat_model", { agent = r.agent, model = r.model, effort = effort })
+								pick(r)
 								return true
 							end
 						end
@@ -471,9 +487,7 @@ local function modelsView(): any
 						on = r.on,
 						right = if r.on then ui.div { w = 8, h = 8, shrink = 0, bg = C.accent } else nil,
 						on_click = function()
-							Loadouts.open:set(false)
-							local _, _, effort = current(true)
-							H.act("set_chat_model", { agent = r.agent, model = r.model, effort = effort })
+							pick(r)
 						end,
 					}
 				end, {
@@ -488,7 +502,9 @@ end
 
 function Loadouts.pill(): any
 	ui.effect(function()
-		if not Loadouts.open:get() then
+		if Loadouts.open:get() then
+			H.act("refresh_agent_models")
+		else
 			view:set("loadouts")
 		end
 	end)

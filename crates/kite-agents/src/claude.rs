@@ -194,15 +194,21 @@ pub fn parse_line(v: &Value) -> Vec<Event> {
     let mut out = Vec::new();
     // Set on what Claude Code's own subagent (`Agent` / `Task`) does: its tool calls go under that call.
     let parent = v["parent_tool_use_id"].as_str().map(String::from);
+    // A top-level assistant message can report a different model than the one at init.
+    if parent.is_none() {
+        let model = match v["type"].as_str() {
+            Some("system") if v["subtype"] == "init" => &v["model"],
+            Some("assistant") => &v["message"]["model"],
+            Some("stream_event") if v["event"]["type"] == "message_start" => &v["event"]["message"]["model"],
+            _ => &Value::Null,
+        };
+        if let Some(id) = model.as_str().filter(|m| !m.is_empty()) {
+            out.push(Event::Model(id.into()));
+        }
+    }
     match v["type"].as_str().unwrap_or("") {
         // A subagent's text is its own; its result comes back as the tool's result.
         "stream_event" if parent.is_some() => {}
-        // The model Claude Code runs (the full id, also when `--model` was an alias).
-        "system" if v["subtype"] == "init" => {
-            if let Some(m) = v["model"].as_str().filter(|m| !m.is_empty()) {
-                out.push(Event::Model(m.to_string()));
-            }
-        }
         "stream_event" => {
             let d = &v["event"]["delta"];
             match d["type"].as_str().unwrap_or("") {
@@ -285,7 +291,15 @@ mod tests {
     #[test]
     fn assistant_text_is_not_repeated() {
         let e = parse(r#"{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"OK"}]},"parent_tool_use_id":null}"#);
-        assert!(e.is_empty());
+        assert!(matches!(&e[..], [Event::Model(m)] if m == "claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn only_main_agent_updates_the_model() {
+        let e = parse(r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-fable-5-2"}}}"#);
+        assert!(matches!(&e[..], [Event::Model(m)] if m == "claude-fable-5-2"));
+        let child = parse(r#"{"type":"assistant","message":{"model":"claude-haiku-5-5"},"parent_tool_use_id":"child"}"#);
+        assert!(child.is_empty());
     }
 
     #[test]

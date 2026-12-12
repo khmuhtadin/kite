@@ -132,6 +132,7 @@ struct Loop {
 #[derive(Default, Debug)]
 pub struct Reply {
     pub text: String,
+    model: Option<String>,
     /// (id, name, arguments json text)
     pub calls: Vec<(String, String, String)>,
 }
@@ -141,6 +142,10 @@ impl Reply {
     pub fn feed(&mut self, chunk: &Value) -> Vec<Event> {
         let d = &chunk["choices"][0]["delta"];
         let mut out = Vec::new();
+        if let Some(m) = chunk["model"].as_str().filter(|m| !m.is_empty() && Some(*m) != self.model.as_deref()) {
+            self.model = Some(m.into());
+            out.push(Event::Model(m.into()));
+        }
         if let Some(t) = d["content"].as_str().filter(|t| !t.is_empty()) {
             self.text.push_str(t);
             out.push(Event::Text(t.into()));
@@ -417,6 +422,14 @@ pub fn builtin(cwd: &Path, name: &str, a: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sse_reports_the_served_model_once() {
+        let mut reply = Reply::default();
+        let chunk = json!({"model":"served-id","choices":[]});
+        assert!(matches!(&reply.feed(&chunk)[..], [Event::Model(m)] if m == "served-id"));
+        assert!(reply.feed(&chunk).is_empty());
+    }
 
     #[test]
     fn sse_chunks() {

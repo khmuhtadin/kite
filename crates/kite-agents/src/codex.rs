@@ -3,7 +3,7 @@
 use crate::proc::{self, Proc};
 use crate::{action, AgentModel, Event, Session, SessionConfig};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{channel, Receiver};
@@ -187,31 +187,53 @@ pub fn models() -> anyhow::Result<Vec<(AgentModel, Vec<String>)>> {
         proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}))?;
         proc::wait_result(&mut stdout, 1).map_err(|e| anyhow::anyhow!("codex: {e} {}", proc::exit_error(&stderr)))?;
         proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "method": "initialized"}))?;
-        proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": 2, "method": "model/list", "params": {}}))?;
-        proc::wait_result(&mut stdout, 2).map_err(|e| anyhow::anyhow!("codex model/list: {e}"))
+        let mut id = 1;
+        model_pages(|cursor| {
+            id += 1;
+            let params = cursor.map_or_else(|| json!({}), |c| json!({"cursor": c}));
+            proc::write_json(&stdin, &json!({"jsonrpc": "2.0", "id": id, "method": "model/list", "params": params}))?;
+            proc::wait_result(&mut stdout, id).map_err(|e| anyhow::anyhow!("codex model/list: {e}"))
+        })
     })();
     proc::kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
-    Ok(parse_models(&result?))
+    result
+}
+
+/// A server can page the list and put the default on a later page.
+fn model_pages(mut next: impl FnMut(Option<&str>) -> anyhow::Result<Value>) -> anyhow::Result<Vec<(AgentModel, Vec<String>)>> {
+    let mut seen = HashSet::new();
+    let mut cursor = None;
+    let mut data = Vec::new();
+    loop {
+        let mut page = next(cursor.as_deref())?;
+        let rows = page["data"].as_array_mut().ok_or_else(|| anyhow::anyhow!("codex model/list: missing data"))?;
+        data.append(rows);
+        let Some(c) = page["nextCursor"].as_str().filter(|c| !c.is_empty()) else { break };
+        anyhow::ensure!(seen.insert(c.to_owned()), "codex model/list: repeated cursor");
+        cursor = Some(c.to_owned());
+    }
+    Ok(parse_models(&Value::Array(data)))
 }
 
 /// The `model/list` reply: `data[]` with `model`, `displayName`, `isDefault`, `supportedReasoningEfforts`.
 fn parse_models(reply: &Value) -> Vec<(AgentModel, Vec<String>)> {
-    let mut list: Vec<(bool, AgentModel, Vec<String>)> = reply["data"]
+    let mut list: Vec<(bool, AgentModel, Vec<String>)> = reply
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|m| {
-            let id = m["model"].as_str()?.to_string();
-            let name = m["displayName"].as_str().unwrap_or(&id).to_string();
+            let id = m["model"].as_str().filter(|m| !m.is_empty())?.to_string();
+            let name = m["displayName"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_string();
             let efforts = m["supportedReasoningEfforts"].as_array().into_iter().flatten();
             let efforts = efforts.filter_map(|e| e["reasoningEffort"].as_str().map(String::from)).collect();
             Some((!m["isDefault"].as_bool().unwrap_or(false), AgentModel { id, name }, efforts))
         })
         .collect();
     list.sort_by_key(|(not_default, ..)| *not_default);
-    list.into_iter().map(|(_, m, e)| (m, e)).collect()
+    let mut ids = HashSet::new();
+    list.into_iter().filter(|(_, m, _)| ids.insert(m.id.clone())).map(|(_, m, e)| (m, e)).collect()
 }
 
 /// Ask for everything that is not a known-safe read; sandbox writes to the project.
@@ -289,6 +311,10 @@ const LAST_MESSAGE: &str = "kite:last agent message";
 pub fn parse_notification(method: &str, p: &Value, items: &mut HashMap<String, Value>) -> Vec<Event> {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     match method {
+        "model/rerouted" | "thread/started" => {
+            let model = if method == "model/rerouted" { &p["toModel"] } else { &p["model"] };
+            model.as_str().filter(|m| !m.is_empty()).map(|m| Event::Model(m.into())).into_iter().collect()
+        }
         // Two agent messages in a row (no tool call between) are one bubble in Kite: keep them apart.
         "item/agentMessage/delta" => {
             let id = json!(s(&p["itemId"]));
@@ -475,6 +501,23 @@ mod tests {
     }
 
     #[test]
+    fn model_pages_follow_cursors_and_reject_loops() {
+        let list = model_pages(|cursor| Ok(match cursor {
+            None => json!({"data": [{"model":"old"}], "nextCursor":"more"}),
+            Some("more") => json!({"data": [{"model":"new","isDefault":true}, {"model":"old"}]}),
+            _ => panic!("bad cursor"),
+        })).unwrap();
+        assert_eq!(list.iter().map(|(m, _)| m.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert!(model_pages(|_| Ok(json!({"data":[], "nextCursor":"again"}))).is_err());
+    }
+
+    #[test]
+    fn reroute_reports_the_effective_model() {
+        let events = parse_notification("model/rerouted", &json!({"fromModel":"a","toModel":"b"}), &mut HashMap::new());
+        assert!(matches!(&events[..], [Event::Model(m)] if m == "b"));
+    }
+
+    #[test]
     fn model_list_keeps_names_and_efforts_default_first() {
         // Trimmed from codex 0.174 `model/list`.
         let reply = json!({"data": [
@@ -483,7 +526,7 @@ mod tests {
             {"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "isDefault": true,
              "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "xhigh"}, {"reasoningEffort": "max"}]},
         ], "nextCursor": null});
-        let list = parse_models(&reply);
+        let list = parse_models(&reply["data"]);
         assert_eq!(list[0], (AgentModel { id: "gpt-6.2-sol".into(), name: "GPT-6.2-Sol".into() }, vec!["low".into(), "xhigh".into(), "max".into()]));
         assert_eq!(list[1].0.name, "GPT-6.2-Astra");
         assert_eq!(list[1].1, ["low", "ultra"]);

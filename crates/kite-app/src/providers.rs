@@ -5,8 +5,8 @@ use kite_agents::AgentModel;
 use security_framework::passwords;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -41,24 +41,36 @@ fn store(list: &[Provider]) {
     std::fs::rename(&tmp, path()).unwrap();
 }
 
-pub fn save(p: Provider, api_key: Option<&str>) {
+pub fn save(p: Provider, api_key: Option<&str>) -> bool {
+    let mut lists = LISTS.lock().unwrap();
     let mut list = load();
-    list.retain(|x| x.name != p.name);
+    let changed = !list.iter().any(|old| old.name == p.name && old.base_url.trim_end_matches('/') == p.base_url.trim_end_matches('/'));
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         if let Err(e) = passwords::set_generic_password(SERVICE, &p.name, key.as_bytes()) {
             eprintln!("kite: could not save the key for {} in the Keychain: {e}", p.name);
+            return false;
         }
+        lists.remove(&p.name);
+    } else if changed && key(&p.name).is_some() {
+        // A name is not authorization to send an existing secret to a different endpoint.
+        return false;
     }
+    if changed {
+        lists.remove(&p.name);
+    }
+    list.retain(|x| x.name != p.name);
     list.push(p);
     store(&list);
+    true
 }
 
 pub fn remove(name: &str) {
+    let mut lists = LISTS.lock().unwrap();
     let mut list = load();
     list.retain(|x| x.name != name);
     store(&list);
     let _ = passwords::delete_generic_password(SERVICE, name);
-    LISTS.lock().unwrap().remove(name);
+    lists.remove(name);
 }
 
 pub fn key(name: &str) -> Option<String> {
@@ -66,15 +78,26 @@ pub fn key(name: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Provider name -> its `/models` list, as last fetched.
-static LISTS: Mutex<BTreeMap<String, Vec<AgentModel>>> = Mutex::new(BTreeMap::new());
+/// Keep the last successful list while refreshing. A superseded request must never
+/// repopulate a removed provider or replace the list for a new endpoint or key.
+#[derive(Default)]
+struct Cached {
+    request: Arc<()>,
+    models: Vec<AgentModel>,
+}
+
+static LISTS: Mutex<BTreeMap<String, Cached>> = Mutex::new(BTreeMap::new());
+
+pub fn listed(name: &str) -> bool {
+    LISTS.lock().unwrap().get(name).is_some_and(|c| !c.models.is_empty())
+}
 
 /// Provider `name`'s models: its saved model first, then the rest of its fetched list.
 pub fn models(name: &str) -> Vec<AgentModel> {
     let Some(p) = load().into_iter().find(|p| p.name == name) else {
         return Vec::new();
     };
-    let list = LISTS.lock().unwrap().get(name).cloned().unwrap_or_default();
+    let list = LISTS.lock().unwrap().get(name).map(|c| c.models.clone()).unwrap_or_default();
     with_default(&p.model, list)
 }
 
@@ -87,12 +110,18 @@ fn with_default(model: &str, list: Vec<AgentModel>) -> Vec<AgentModel> {
 
 /// Fetch provider `name`'s `/models` into the cache (blocking, up to 10 s: call it off the main thread).
 pub fn refresh(name: &str) {
-    let Some(p) = load().into_iter().find(|p| p.name == name) else {
-        return;
+    let request = Arc::new(());
+    let (url, token) = {
+        let mut lists = LISTS.lock().unwrap();
+        let Some(p) = load().into_iter().find(|p| p.name == name) else { return };
+        lists.entry(name.into()).or_default().request = request.clone();
+        (p.base_url, key(name))
     };
-    match fetch(&p.base_url, key(name).as_deref()) {
+    match fetch(&url, token.as_deref()) {
         Ok(list) => {
-            LISTS.lock().unwrap().insert(p.name, list);
+            if let Some(c) = LISTS.lock().unwrap().get_mut(name).filter(|c| Arc::ptr_eq(&c.request, &request)) {
+                c.models = list;
+            }
         }
         Err(e) => eprintln!("kite: models of {name}: {e:#}"),
     }
@@ -109,30 +138,37 @@ pub fn refresh_all() {
 fn fetch(base_url: &str, api_key: Option<&str>) -> anyhow::Result<Vec<AgentModel>> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let http: ureq::Agent =
-        ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(10))).build().into();
+        ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(10))).build().into();
     let mut req = http.get(&url);
     if let Some(k) = api_key {
         req = req.header("Authorization", &format!("Bearer {k}"));
     }
     let resp = req.call()?;
     let status = resp.status();
-    let text = resp.into_body().read_to_string()?;
     if !status.is_success() {
-        anyhow::bail!("{url} {status}: {text}");
+        // Do not log response bodies, which can echo credentials.
+        anyhow::bail!("model list returned {status}");
     }
-    Ok(parse(&serde_json::from_str(&text)?))
+    let text = resp.into_body().read_to_string()?;
+    let gemini = base_url.starts_with("https://generativelanguage.googleapis.com/");
+    Ok(parse(&serde_json::from_str(&text)?, gemini))
 }
 
 /// A `/models` reply's `data: [{id, name?}]`, in its order. Gemini's ids come as `models/<id>`; chat takes the bare id.
-fn parse(v: &Value) -> Vec<AgentModel> {
+fn parse(v: &Value, gemini: bool) -> Vec<AgentModel> {
+    let mut seen = HashSet::new();
     v["data"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|m| {
-            let id = m["id"].as_str()?.trim_start_matches("models/").to_string();
-            let name = m["name"].as_str().unwrap_or(&id).to_string();
-            Some(AgentModel { id, name })
+            let raw = m["id"].as_str()?.trim();
+            let id = if gemini { raw.strip_prefix("models/").unwrap_or(raw) } else { raw };
+            if id.is_empty() || !seen.insert(id) {
+                return None;
+            }
+            let name = m["name"].as_str().or_else(|| m["display_name"].as_str()).filter(|n| !n.trim().is_empty()).unwrap_or(id);
+            Some(AgentModel { id: id.into(), name: name.into() })
         })
         .collect()
 }
@@ -152,7 +188,27 @@ mod tests {
         )
         .unwrap();
         let want = [m("gpt-6.2-sol", "gpt-6.2-sol"), m("anthropic/claude-sonnet-5.5", "Anthropic: Claude Sonnet 5.5"), m("gemini-4-hydrogen", "gemini-4-hydrogen")];
-        assert_eq!(parse(&v), want);
+        assert_eq!(parse(&v, true), want);
+        assert_eq!(parse(&v, false)[2].id, "models/gemini-4-hydrogen");
+    }
+
+    #[test]
+    fn models_endpoint_sends_only_a_bearer_header_and_keeps_exact_ids() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let headers: Vec<_> = BufReader::new(&conn).lines().map(Result::unwrap).take_while(|s| !s.is_empty()).collect();
+            assert_eq!(headers[0], "GET /v1/models HTTP/1.1");
+            assert!(headers.iter().any(|s| s.eq_ignore_ascii_case("Authorization: Bearer fixture")));
+            let body = r#"{"data":[{"id":"models/a","display_name":"Alpha"},{"id":"models/a"},{"id":" "},{"id":"b","name":""}]}"#;
+            write!(conn, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        assert_eq!(fetch(&base, Some("fixture")).unwrap(), [m("models/a", "Alpha"), m("b", "b")]);
+        server.join().unwrap();
     }
 
     #[test]

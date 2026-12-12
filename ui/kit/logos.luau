@@ -3,14 +3,14 @@
 --   Logos["for"](id) -> image path or nil (`for` is a Luau keyword; `Logos.path` is the same function)
 --                                         id: an AgentInfo.id ("claude-code", "codex", "acp:kimi", "openai:OpenRouter")
 --                                         or a plain name (claude, openai, codex, opencode, kimi, gemini, copilot,
---                                         openrouter, ollama, lmstudio)
+--                                         openrouter, ollama, lmstudio, antigravity)
 --   Logos.mark(id, size?) -> node         the logo on a small tile in its brand colour; a letter when there is none
 local T = require("./tokens")
 
 local C = T.color
 local Logos = {}
 
-local NAMES = { "claude", "openai", "codex", "opencode", "kimi", "gemini", "copilot", "openrouter", "ollama", "lmstudio" }
+local NAMES = { "claude", "openai", "codex", "opencode", "kimi", "gemini", "copilot", "openrouter", "ollama", "lmstudio", "antigravity" }
 
 -- Brand tints; nil: the text colour (black-and-white marks such as OpenAI's).
 local TINT: { [string]: string } = {
@@ -18,14 +18,18 @@ local TINT: { [string]: string } = {
 	gemini = "#8E75B2",
 	openrouter = "#7C83FD",
 	lmstudio = "#6E7BF2",
+	antigravity = "#4285F4",
 }
 
--- "claude-code" → "claude", "acp:gemini" → "gemini", "openai:OpenRouter" → "openrouter", a provider named after
--- a known one → its logo; any other OpenAI-compatible provider → "openai".
+-- "claude-code" → "claude", "acp:gemini" → "gemini", "acp:agy" → "antigravity", "openai:OpenRouter" →
+-- "openrouter", a provider named after a known one → its logo; any other OpenAI-compatible provider → "openai".
 local function key(id: string): string?
 	local low = string.lower(id)
 	local name = string.match(low, "^%a+:(.+)$") or low
 	name = (string.gsub(name, "%-code$", ""))
+	if name == "agy" then
+		return "antigravity"
+	end
 	for _, n in NAMES do
 		if name == n or string.find(name, n, 1, true) then
 			return n

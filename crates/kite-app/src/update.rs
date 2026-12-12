@@ -20,7 +20,10 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 use zgx_script::ScriptHost;
@@ -43,6 +46,8 @@ struct Release {
 
 /// The newer release the feed last named.
 static FOUND: Mutex<Option<Release>> = Mutex::new(None);
+/// An install is under way: no second one starts, and a check leaves the shown state alone.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 pub fn install(host: &ScriptHost) {
     for name in ACTIONS {
@@ -60,17 +65,25 @@ pub fn install(host: &ScriptHost) {
 pub fn invoke(name: &str) {
     match name {
         "check_update" => drop(std::thread::spawn(|| check(true))),
-        "install_update" => drop(std::thread::spawn(|| {
-            if let Err(e) = download_and_swap() {
-                publish("failed", 0.0, Some(format!("{e:#}")));
+        "install_update" => {
+            if !BUSY.swap(true, Ordering::SeqCst) {
+                std::thread::spawn(|| {
+                    if let Err(e) = download_and_swap() {
+                        publish("failed", 0.0, Some(format!("{e:#}")));
+                    }
+                    BUSY.store(false, Ordering::SeqCst);
+                });
             }
-        })),
+        }
         _ => {}
     }
 }
 
 /// Read the feed. `asked`: the user pressed "Check for updates", so say when there is nothing.
 fn check(asked: bool) {
+    if BUSY.load(Ordering::SeqCst) {
+        return;
+    }
     let found = match newer() {
         Ok(found) => found,
         Err(e) => {
@@ -116,7 +129,8 @@ fn signed(r: &Release) -> bool {
 
 /// "0.10.2" as [0, 10, 2], to compare versions.
 fn numbers(version: &str) -> Vec<u64> {
-    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    let core = version.trim().split(['-', '+']).next().unwrap_or("");
+    core.split('.').map(|part| part.parse().unwrap_or(0)).collect()
 }
 
 /// Kite.app, when this binary runs from a bundle Kite may replace.
@@ -126,6 +140,10 @@ fn bundle() -> anyhow::Result<PathBuf> {
     let app = app.ok_or_else(|| anyhow::anyhow!("this Kite doesn't run from an app bundle"))?;
     // macOS runs an app opened straight from its disk image from a read-only copy.
     anyhow::ensure!(!app.to_string_lossy().contains("/AppTranslocation/"), "move Kite to Applications first, then update");
+    let parent = app.parent().ok_or_else(|| anyhow::anyhow!("this Kite has no folder to update in"))?;
+    let probe = parent.join(".kite-update-probe");
+    std::fs::File::create(&probe).map_err(|_| anyhow::anyhow!("Kite can't change {}: move it to Applications to update", parent.display()))?;
+    let _ = std::fs::remove_file(probe);
     Ok(app.to_path_buf())
 }
 
@@ -138,7 +156,8 @@ fn download_and_swap() -> anyhow::Result<()> {
     let dmg = dir.join("Kite.dmg");
 
     publish("downloading", 0.0, None);
-    let mut response = ureq::get(&release.url).call()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(15))).timeout_recv_body(Some(Duration::from_secs(30))).build().into();
+    let mut response = agent.get(&release.url).call()?;
     let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<f64>().ok());
     let mut body = response.body_mut().with_config().limit(2 << 30).reader();
     let (mut file, mut hash, mut done, mut shown) = (std::fs::File::create(&dmg)?, Sha256::new(), 0f64, 0f64);
@@ -217,6 +236,30 @@ mod tests {
         assert!(numbers("0.10.0") > numbers("0.9.9"));
         assert!(numbers("1.0") > numbers("0.99.99"));
         assert!(numbers("0.1.0") == numbers("0.1.0"));
+        assert!(numbers("0.1.10") > numbers("0.1.9"));
+        assert!(numbers("0.2.0-beta.1") == numbers("0.2.0"));
+        assert!(numbers(" 0.1.3\n") == numbers("0.1.3"));
+    }
+
+    #[test]
+    fn a_feed_parses_with_or_without_notes() {
+        let full = r#"{"version":"0.2.0","url":"u","sha256":"ab","signature":"s","notes":"n"}"#;
+        assert_eq!(serde_json::from_str::<Release>(full).unwrap().notes, "n");
+        let bare = r#"{"version":"0.2.0","url":"u","sha256":"ab","signature":"s"}"#;
+        assert_eq!(serde_json::from_str::<Release>(bare).unwrap().notes, "");
+        assert!(serde_json::from_str::<Release>(r#"{"version":"0.2.0"}"#).is_err());
+    }
+
+    #[test]
+    fn a_real_signature_verifies_only_for_its_own_message() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let sig = b64.encode(pair.sign(b"1.0.0\nabc").as_ref());
+        let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pair.public_key().as_ref());
+        assert!(key.verify(b"1.0.0\nabc", &b64.decode(&sig).unwrap()).is_ok());
+        assert!(key.verify(b"1.0.1\nabc", &b64.decode(&sig).unwrap()).is_err());
     }
 
     #[test]

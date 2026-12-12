@@ -82,7 +82,7 @@ function P.page(): any
 								H.act("check_update")
 							end }
 						end
-						return K.action { label = "Update and restart", tone = "primary", on_click = function()
+						return K.action { label = if state == "failed" then "Try again" else "Update and restart", tone = "primary", on_click = function()
 							H.act("install_update")
 						end }
 					end),

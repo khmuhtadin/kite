@@ -86,16 +86,42 @@ pub fn set_enabled(name: &str, enabled: bool) {
         return;
     }
     let (from, to) = if enabled { (disabled_dir(), enabled_dir()) } else { (enabled_dir(), disabled_dir()) };
-    let _ = std::fs::create_dir_all(&to);
-    let _ = std::fs::remove_dir_all(to.join(name));
-    if let Err(e) = std::fs::rename(from.join(name), to.join(name)) {
+    if let Err(e) = move_skill(&from.join(name), &to.join(name)) {
         eprintln!("kite: skill {name}: {e}");
     }
     publish();
+}
+
+fn move_skill(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if !from.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to.parent().unwrap())?;
+    std::fs::rename(from, to)
 }
 
 /// `skills_reveal`: ~/Kite/skills in Finder.
 pub fn reveal() {
     let _ = std::fs::create_dir_all(enabled_dir());
     let _ = std::process::Command::new("open").arg(enabled_dir()).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_the_current_skill_state_keeps_its_files() {
+        let root = std::env::temp_dir().join(format!("kite-skill-state-{}", std::process::id()));
+        let enabled = root.join("skills/mine");
+        let disabled = root.join("skills-disabled/mine");
+        std::fs::create_dir_all(&enabled).unwrap();
+        std::fs::write(enabled.join("SKILL.md"), "my skill").unwrap();
+        assert!(move_skill(&disabled, &enabled).is_ok());
+        assert_eq!(std::fs::read_to_string(enabled.join("SKILL.md")).unwrap(), "my skill");
+        move_skill(&enabled, &disabled).unwrap();
+        assert!(move_skill(&enabled, &disabled).is_ok());
+        assert_eq!(std::fs::read_to_string(disabled.join("SKILL.md")).unwrap(), "my skill");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

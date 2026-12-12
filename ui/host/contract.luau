@@ -96,7 +96,9 @@ export type ApprovalRow = { label: string, value: string, key: string? }
 
 -- `kite.chats`: { { id: number, title: string, agent: string, updated: number } }, newest first.
 -- `kite.panel`: boolean, whether the agent side panel is open.
--- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean } } OpenAI-compatible.
+-- `kite.providers`: { { name: string, base_url: string, model: string, has_key: boolean, models: { AgentModel } } }
+--   OpenAI-compatible. `models`: the endpoint's `GET /models` list (fetched at launch and after `save_provider`),
+--   the saved `model` first; only the saved model when the endpoint has no list (or it hasn't come yet).
 -- `kite.mcp`: { port: number, running: boolean } the local MCP server other agents can use (`kite mcp`).
 -- `kite.write_in_project`: string, "allow" | "ask" (kite-perm default for writes inside the project folder).
 -- `kite.browsers`: { { id: string, name: string } } browsers with a profile on disk that `import_browser` can read.

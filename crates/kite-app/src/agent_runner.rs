@@ -932,6 +932,8 @@ fn send_to(id: i64, prompt: String, chips: Vec<Json>, attached: String) {
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::full_access(id),
             mcp_servers: mcp_servers::load(),
+            // Loadout instructions go in the first prompt (the preface), for every agent alike.
+            system_prompt: String::new(),
         };
         Some((kind, cfg, preface))
     })

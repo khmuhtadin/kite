@@ -186,6 +186,18 @@ fn icon_cache(b: &Browser) -> Vec<u8> {
     png
 }
 
+/// Registers the images once CEF can decode them, then publishes (main thread).
+fn publish_sources(images: Vec<(String, Vec<u8>)>, list: Vec<Json>) {
+    if !crate::sidebar::CEF_READY.load(std::sync::atomic::Ordering::Acquire) {
+        crate::engine::run_after(std::time::Duration::from_millis(250), move || publish_sources(images, list));
+        return;
+    }
+    for (name, png) in images {
+        crate::sidebar::register_png(&name, &png);
+    }
+    agent_runner::set_shared("kite.import_sources", Json::Array(list));
+}
+
 /// `kite.import_sources` (a worker thread reads; the main thread registers the images and publishes).
 fn scan() {
     std::thread::spawn(|| {
@@ -211,12 +223,7 @@ fn scan() {
                 .collect();
             list.push(json!({"browser": b.id, "name": b.name, "icon": format!("host:browser-{}", b.id), "profiles": profiles}));
         }
-        main_thread::run(move || {
-            for (name, png) in images {
-                crate::sidebar::register_png(&name, &png);
-            }
-            agent_runner::set_shared("kite.import_sources", Json::Array(list));
-        });
+        main_thread::run(move || publish_sources(images, list));
     });
 }
 

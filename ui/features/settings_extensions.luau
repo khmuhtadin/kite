@@ -72,7 +72,7 @@ local function row(e: Extension): any
 	local options = e.options
 	if options then
 		table.insert(controls, B.icon { icon = "gear", tooltip = "Options", on_click = function()
-			H.act("new_tab", options)
+			H.act("extension_options", { id = e.id, profile = profile() })
 			ui.state("settings_open", false):set(false)
 		end })
 	end
@@ -160,7 +160,7 @@ local function importRow(): any
 				gap = 2,
 				ui.text { "Import from a browser", text_size = T.type.body.size, weight = 600 },
 				ui.text {
-					"Copies its extensions into the active tab's profile. They load when Kite restarts.",
+					"Copies its extensions into this profile. They load when Kite restarts.",
 					color = C.text_muted,
 					text_size = T.type.small.size + 0.5,
 					wrap = true,
@@ -172,7 +172,7 @@ local function importRow(): any
 			end, function()
 				return ui.each(sources, function(b: any): any
 					return B.button { b.name, size = "sm", on_click = function()
-						H.act("extensions_import", { from = b.id })
+						H.act("extensions_import", { from = b.id, profile = profile() })
 					end }
 				end, { key = function(b: any)
 					return b.id
@@ -200,14 +200,15 @@ function P.page(): any
 					return e.id
 				end)
 			end),
-			ui.show(function()
-				return H.extensions_restart:get() > 0
+			ui.presence(function()
+				return H.extensions_restart:get()
 			end, function()
-				return K.callout((function()
-					local n = H.extensions_restart:peek()
-					return "Restart Kite to load " .. n .. (if n == 1 then " extension." else " extensions.")
-				end)(), "warning")
-			end),
+				local n = H.extensions_restart:peek()
+				if n == 0 then
+					return ui.div {}
+				end
+				return K.callout("Restart Kite to load " .. n .. (if n == 1 then " extension." else " extensions."), "warning")
+			end, { w_full = true }),
 		},
 		K.section {
 			title = "Add extensions",

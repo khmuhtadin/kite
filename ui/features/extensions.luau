@@ -394,7 +394,7 @@ local function manageRow(e: Extension): any
 		if e.options
 			then B.icon { icon = "gear", tooltip = "Options", size = 14, on_click = function()
 				close()
-				H.act("new_tab", e.options)
+				H.act("extension_options", e.id)
 			end }
 			else nil,
 		B.icon { icon = "trash", tooltip = "Remove", size = 14, on_click = function()
@@ -501,6 +501,22 @@ end
 
 -- The button and its popover; `anchor` in the button's place (the omnibox's site controls).
 function X.button(anchor: any?): any
+	-- A popup belongs to the page it opened over: another tab closes it, as in Chrome.
+	local shown: number? = nil
+	ui.effect(function()
+		local t = H.active()
+		local id = if t then t.id else nil
+		if shown ~= nil and id ~= shown then
+			-- Not here: this runs inside the tab model's own change.
+			ui.after(1, function()
+				local p = H.peek:peek() :: any
+				if p ~= nil and p.popup ~= nil then
+					H.act("close_peek")
+				end
+			end)
+		end
+		shown = id
+	end)
 	return Popover {
 		items = "stretch",
 		open = X.open,

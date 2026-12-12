@@ -23,7 +23,7 @@ use std::{
 };
 use zgx_script::{ScriptHost, Value};
 
-pub const ACTIONS: &[&str] = &["extension_open", "extension_toggle", "extension_remove", "extensions_import", "extensions_reveal"];
+pub const ACTIONS: &[&str] = &["extension_open", "extension_toggle", "extension_remove", "extensions_import", "extensions_reveal", "extension_options"];
 
 pub fn dir() -> PathBuf {
     crate::data_dir().join("Extensions")
@@ -553,6 +553,14 @@ pub fn invoke(name: &str, arg: &Value) {
                 crate::profiles::open(&profile, &format!("chrome-extension://{}/{options}", e.id));
             } else {
                 notice(format!("{} has no popup: it works on the pages it is made for", e.name), "info");
+            }
+        }
+        // Its options page in a tab of that profile.
+        "extension_options" => {
+            let Some(l) = list(&profile).into_iter().find(|l| l.extension.id == id) else { return };
+            match l.extension.options {
+                Some(options) => crate::profiles::open(&profile, &format!("chrome-extension://{id}/{options}")),
+                None => notice(format!("{} has no options page", l.extension.name), "info"),
             }
         }
         "extension_toggle" => {

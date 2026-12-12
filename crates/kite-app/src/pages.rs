@@ -69,6 +69,7 @@ pub fn on_load_start(tab: TabId, browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    crate::extension_bridge::navigating(tab);
     RECOVERY.with(|r| r.borrow_mut().navigating(browser.identifier()));
     crate::permissions::forget_tab(tab);
     crate::zoom::apply(browser, &CefString::from(&frame.url()).to_string());

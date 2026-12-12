@@ -477,3 +477,12 @@ fn private_fields_and_wait_errors_do_not_echo_values() {
     page.eval("document.querySelector('input').style.visibility = 'hidden'").unwrap();
     page.wait(&Wait { load: true, gone: Some(field), text: Some("Choose".into()), text_gone: Some("absent".into()), ms: Some(500) }).unwrap();
 }
+
+#[test]
+fn closed_shadow_private_fields_are_masked_but_ordinary_values_remain() {
+    let Some((_chrome, cdp)) = setup("shadow.html") else { return };
+    let snap = Page::new(&cdp).snapshot().unwrap();
+    assert!(snap.contains("Verification") && snap.contains("Revealed"));
+    assert!(!snap.contains("private-fixture") && !snap.contains("private-revealed"));
+    assert!(snap.contains("nonsensitive-value"));
+}

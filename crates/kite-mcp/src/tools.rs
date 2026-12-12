@@ -75,7 +75,7 @@ fn browser_tools() -> Value {
             }), &["refs", "username"], false),
         tool("sms_codes", "Incoming text messages (SMS forwarded from the user's iPhone to Messages on this Mac) of the last minutes that hold a one-time code of 4 to 8 digits, newest first, with sender and time. Use right after a site says it sent a code by SMS; call again after a short `wait` if it has not arrived. The user approves. Use the code only for the site that asked for it.",
             json!({"minutes": {"type": "integer", "description": "How far back to look. Default 10, at most 30."}}), &[], true),
-        tool("verify_in_tab", "Pause for the user to complete verification in the selected tab (MFA, sign-in, account switch, password reset or CAPTCHA). Never request or read the code, link or password. Wait for Done, then check the page before continuing. Stop if cancelled.",
+        tool("verify_in_tab", "Pause for the user to complete verification in the selected tab (MFA, sign-in, account switch, password reset or CAPTCHA). Use a fresh tab if network recording was enabled. Never request or read the code, link or password. Wait for Done, then check the page before continuing. Stop if cancelled.",
             json!({}), &["tab"], false),
         tool("cards", "The user's saved payment cards in Kite's vault: id, name, brand, last 4 digits and expiry (never the number or CVC). Pick one for `autofill_card`; with none (or none the user wants), call `card_add`.",
             json!({}), &[], true),
@@ -304,13 +304,18 @@ impl Server {
             anyhow::ensure!(args.get("tab").is_some(), "choose a tab from tabs for private verification");
             let tab = self.tab(&args, chat)?;
             let _lease = self.lease(tab.id)?;
+            anyhow::ensure!(!self.recorded.lock().unwrap().contains(&tab.id),
+                "network recording was enabled on this tab; use a fresh tab without recording for private verification");
+            let _private = crate::PrivateHandoff::start(tab.id)?;
             let site = crate::net::origin(&tab.url);
             anyhow::ensure!(!site.is_empty(), "verification needs an http(s) tab");
             self.check(name, json!({"tab": tab.id, "url": site, "profile": tab.profile}), chat)?;
+            self.recheck(&tab, chat)?;
             crate::panel::verify(chat, tab.id, &site)?;
             let live = self.profile_tabs(chat).into_iter().find(|t| t.id == tab.id)
                 .context("the verification tab closed or changed profile; stop and check with the user")?;
-            anyhow::ensure!(crate::net::origin(&live.url) == site, "site changed during verification; stop and check with the user");
+            anyhow::ensure!(live.profile == tab.profile && crate::net::origin(&live.url) == site,
+                "site or profile changed during verification; stop and check with the user");
             self.set_current(chat, tab.id);
             return Ok(text(format!("The user chose Done in tab {}. Check the page before continuing; this is not approval for another action.", tab.id)));
         }

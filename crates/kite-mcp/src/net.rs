@@ -84,6 +84,9 @@ impl Server {
                 self.recheck(&target, chat)?;
                 self.set_current(chat, tab);
                 let cdp = self.browser.cdp(tab)?;
+                // Mark under the same tab lease used by verify_in_tab, before
+                // any install attempt. CDP may fail after installing a hook.
+                self.recorded.lock().unwrap().insert(tab);
                 let log = Page::new(cdp.as_ref())
                     .network(args["seconds"].as_f64().unwrap_or(2.0), args["reload"] == true)
                     .map_err(|e| anyhow::anyhow!("{}", self.browser.scrub(tab, format!("{e:#}"))))?;

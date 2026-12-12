@@ -4,26 +4,24 @@
 //! finds no tab, `chrome.windows.*` no window, `tabs.create` and `windows.create` fail, and `tabs.captureVisibleTab`
 //! has nothing to capture. BRIDGE_JS stands in for those, in the extension pages Kite opens (`go`) and in every
 //! extension's service worker (extensions.rs writes it into the extension's folder, ahead of its own worker). Tabs
-//! come from the pages Kite's own extension has seen (extensions.rs SEEN_JS), in one made-up window. What needs Kite
-//! a page asks through BINDING (`called`); a worker (a picture of the page) through Kite's own extension, which posts
-//! it to `address`'s server on 127.0.0.1.
+//! come from the pages Kite's own extension has seen. Capture is a separate, narrower capability: a user-opened
+//! popup can capture its original page only. A background worker has no provable Kite tab, so it cannot capture.
 use crate::{cdp, main_thread, tabs, tabs::TabId};
+use cef::{CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext};
 use serde_json::{json, Value as Json};
-use std::{io::Read, sync::{atomic::AtomicUsize, OnceLock}, time::Duration};
+use std::{cell::RefCell, io::Read, sync::{atomic::AtomicUsize, Arc}};
+
+mod capture;
+use capture::Page;
 
 static CAPTURES: AtomicUsize = AtomicUsize::new(0);
 
 pub const BINDING: &str = "kiteExtension";
 pub const BRIDGE_JS: &str = r#"(() => {
   if (location.protocol !== 'chrome-extension:' || globalThis.kiteBridge) return;
-  // A page: Kite's binding. A worker: through Kite's own extension (extensions.rs SWITCH_JS); a picture comes back.
-  const kite = (m) => {
-    if (globalThis.kiteExtension) return kiteExtension(JSON.stringify(m));
-    chrome.runtime.sendMessage('gddehpaoaoiijmbgbohbddgekdfaobgd', { kite: 'bridge', m }, (r) => {
-      void chrome.runtime.lastError;
-      if (m.shot) globalThis.kiteShot(m.shot, r && r.url);
-    });
-  };
+  // Only the exact popup document gets a capture capability. The copy in service workers is always null.
+  const capture = /*KITE_CAPTURE*/ null;
+  const kite = (m) => globalThis.kiteExtension?.(JSON.stringify(m));
   const answer = (made, done) => {
     if (done) made.then(done);
     return made;
@@ -87,12 +85,12 @@ pub const BRIDGE_JS: &str = r#"(() => {
       const done = [a, b, c].find((x) => typeof x === 'function');
       const o = [a, b].find((x) => x && typeof x === 'object') || {};
       return answer(new Promise((ok) => {
-        if (shots.size >= 4) return ok(undefined);
+        if (!capture || !globalThis.kitePopup || !globalThis.kiteExtension || shots.size >= 4) return ok(undefined);
         const id = ++next;
         const timer = setTimeout(() => globalThis.kiteShot(id), 40000);
         shots.set(id, {ok, timer});
         try {
-          kite({ shot: id, format: o.format || 'jpeg', quality: o.quality });
+          kite({ shot: id, capture, format: o.format || 'jpeg', quality: o.quality });
         } catch {
           globalThis.kiteShot(id);
         }
@@ -127,12 +125,15 @@ pub const BRIDGE_JS: &str = r#"(() => {
 /// Take tab `tab` (opened blank) to extension page `url`, with BRIDGE_JS in place first.
 pub fn go(tab: TabId, url: String, popup: bool) {
     use kite_automation::Cdp;
+    let capture = if popup { issue(tab, &url) } else { None };
+    let bridge = BRIDGE_JS.replacen("/*KITE_CAPTURE*/ null", &json!(capture).to_string(), 1);
+    let script = format!("if (globalThis === top && location.href === {}) {{ globalThis.kitePopup = {popup};\n{bridge} }}", json!(url));
     let spawned = std::thread::Builder::new().spawn(move || {
         let cdp = cdp::TabCdp { tab };
         // Start-up scripts only run with the Page domain on.
         let went = (|| {
             cdp.send("Page.enable", json!({}))?;
-            cdp.send("Page.addScriptToEvaluateOnNewDocument", json!({"source": format!("globalThis.kitePopup = {popup};\n{BRIDGE_JS}")}))?;
+            cdp.send("Page.addScriptToEvaluateOnNewDocument", json!({"source": script}))?;
             cdp.send("Runtime.addBinding", json!({"name": BINDING}))?;
             cdp.send("Page.navigate", json!({"url": url}))
         })();
@@ -164,7 +165,7 @@ fn failed(tab: TabId, popup: bool) {
 }
 
 /// BINDING was called (main thread, under a CEF callback) by the extension page in tab `tab`.
-pub fn called(tab: TabId, payload: &str) {
+pub fn called(tab: TabId, payload: &str, context: Option<i64>) {
     let Ok(m) = serde_json::from_str::<Json>(payload) else { return };
     if let Some(url) = m["open"].as_str() {
         open(tab, url);
@@ -172,23 +173,112 @@ pub fn called(tab: TabId, payload: &str) {
         main_thread::run(move || {
             tabs::with(|t| if t.peek_id() == Some(tab) { t.close_peek() });
         });
-    } else if let Some(id) = m["shot"].as_i64() {
+    } else if let (Some(id), Some(context)) = (m["shot"].as_i64(), context) {
+        // Do not borrow Tabs while inside a CEF callback. The opener was bound before the popup navigated.
+        let grant = GRANT.with(|g| g.borrow().clone());
+        let Some(grant) = grant.filter(|g| g.popup == tab && m["capture"].as_str() == Some(g.key.as_str())) else { return };
+        let reply = grant.clone();
+        let respond = move |url| shot_reply(reply, context, id, url);
         let Some(permit) = crate::lifecycle::CapturePermit::acquire(&CAPTURES) else {
-            return shot_reply(tab, id, None);
+            return respond(None);
         };
+        let send = respond.clone();
         if std::thread::Builder::new().spawn(move || {
             let _permit = permit;
-            shot_reply(tab, id, shot(&m));
+            send(shot(grant, &m));
         }).is_err() {
-            shot_reply(tab, id, None);
+            respond(None);
         }
     }
 }
 
-fn shot_reply(tab: TabId, id: i64, url: Option<String>) {
+struct Grant {
+    popup: TabId,
+    browser: i32,
+    url: String,
+    page: Page,
+    key: String,
+}
+
+thread_local! {
+    static GRANT: RefCell<Option<Arc<Grant>>> = const { RefCell::new(None) };
+}
+
+/// An active tab moving away and back, a fresh document or a sleeping browser requires a fresh popup.
+pub fn revoke(tab: TabId) {
+    GRANT.with(|g| {
+        g.borrow_mut().take_if(|g| g.popup == tab || g.page.tab == tab);
+    });
+}
+
+pub fn revoke_profile(profile: &str) {
+    GRANT.with(|g| {
+        g.borrow_mut().take_if(|g| g.page.profile == profile);
+    });
+}
+
+pub fn navigating(tab: TabId) {
+    GRANT.with(|g| {
+        g.borrow_mut().take_if(|g| g.page.tab == tab);
+    });
+}
+
+/// The profile map alone defaults to "default" for missing ids. Require live CEF contexts as well.
+fn page(popup: TabId) -> Option<(Page, i32, String)> {
+    let (active, source, target) = tabs::with(|t| {
+        let active = t.active_id()?;
+        if t.peek_id() != Some(popup) || active == popup {
+            return None;
+        }
+        Some((active, t.browser(popup)?, t.browser(active)?))
+    }).flatten()?;
+    if source.is_valid() != 1 || target.is_valid() != 1 || target.is_loading() != 0 {
+        return None;
+    }
+    let profile = crate::profiles::of_tab(popup);
+    let mut expected = crate::profiles::request_context_of(&profile)?;
+    let same_context = source.host()?.request_context()?.is_same(Some(&mut expected)) == 1
+        && target.host()?.request_context()?.is_same(Some(&mut expected)) == 1;
+    let current = Page {
+        tab: active,
+        browser: target.identifier(),
+        profile: crate::profiles::of_tab(active),
+        url: CefString::from(&target.main_frame()?.url()).to_string(),
+    };
+    if !current.eligible(&profile, same_context, crate::private::is_private(active) || crate::private::is_private(popup),
+                         kite_mcp::is_verifying(active) || kite_mcp::is_verifying(popup)) {
+        return None;
+    }
+    Some((current, source.identifier(), CefString::from(&source.main_frame()?.url()).to_string()))
+}
+
+fn issue(popup: TabId, url: &str) -> Option<String> {
+    GRANT.with(|g| g.borrow_mut().take());
+    let (page, browser, _) = page(popup)?;
+    let (extension, _) = url.strip_prefix("chrome-extension://")?.split_once('/')?;
+    if !crate::extensions::capture_allowed(&page.profile, extension) {
+        return None;
+    }
+    let mut bytes = [0u8; 24];
+    std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
+    let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let grant = Grant { popup, browser, url: url.to_string(), page, key: key.clone() };
+    GRANT.with(|g| *g.borrow_mut() = Some(Arc::new(grant)));
+    Some(key)
+}
+
+fn valid(grant: &Arc<Grant>) -> bool {
+    let Some((current, browser, url)) = page(grant.popup) else { return false };
+    current == grant.page && browser == grant.browser && url == grant.url
+        && GRANT.with(|g| g.borrow().as_ref().is_some_and(|live| Arc::ptr_eq(live, grant)))
+}
+
+/// A reply belongs to the requesting execution context, never a later document in the same popup.
+fn shot_reply(grant: Arc<Grant>, context: i64, id: i64, url: Option<String>) {
     main_thread::run(move || {
+        let url = url.filter(|_| valid(&grant));
         let expression = format!("globalThis.kiteShot?.({id}, {})", json!(url));
-        cdp::post(tab, "Runtime.evaluate", json!({"expression": expression}));
+        cdp::post(grant.popup, "Runtime.evaluate", json!({"expression": expression, "contextId": context}));
     });
 }
 
@@ -213,51 +303,13 @@ fn open(from: TabId, url: &str) {
     });
 }
 
-/// `captureVisibleTab` asked by `m` ({format, quality}): a picture of the active tab's page as a data URL. A worker
-/// thread.
-fn shot(m: &Json) -> Option<String> {
-    use kite_automation::Cdp;
+/// Never substitute whichever tab happens to be active when the worker or UI queue runs.
+fn shot(grant: Arc<Grant>, m: &Json) -> Option<String> {
     let format = if m["format"] == "png" { "png" } else { "jpeg" };
     let mut params = json!({"format": format});
     if format == "jpeg" {
-        params["quality"] = json!(m["quality"].as_i64().unwrap_or(92));
+        params["quality"] = json!(m["quality"].as_i64().unwrap_or(92).clamp(0, 100));
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    main_thread::run(move || {
-        let _ = tx.send(tabs::with(|t| t.active_id()).flatten());
-    });
-    let active = rx.recv_timeout(Duration::from_secs(5)).ok().flatten()?;
-    let shot = cdp::TabCdp { tab: active }.send("Page.captureScreenshot", params).ok()?;
+    let shot = cdp::TabCdp { tab: grant.page.tab }.capture_if(params, move || valid(&grant)).ok()?;
     shot["data"].as_str().map(|d| format!("data:image/{format};base64,{d}"))
-}
-
-/// `port:token` of the server the workers' requests come to (started on first use). Kite's own extension reads it
-/// from a cookie (extensions.rs `apply`) and posts each request with the token as its Authorization header.
-pub fn address() -> &'static str {
-    static ADDRESS: OnceLock<String> = OnceLock::new();
-    ADDRESS.get_or_init(|| {
-        let mut bytes = [0u8; 16];
-        let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
-        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let Ok(server) = tiny_http::Server::http("127.0.0.1:0") else {
-            eprintln!("kite: extension bridge: no server");
-            return String::new();
-        };
-        let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
-        let auth = token.clone();
-        std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
-                if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
-                    let _ = req.respond(tiny_http::Response::empty(403));
-                    continue;
-                }
-                let mut body = String::new();
-                let _ = req.as_reader().read_to_string(&mut body);
-                let m: Json = serde_json::from_str(&body).unwrap_or_default();
-                let reply = if m["shot"].is_i64() { json!({"url": shot(&m)}) } else { json!({}) };
-                let _ = req.respond(tiny_http::Response::from_string(reply.to_string()));
-            }
-        });
-        format!("{port}:{token}")
-    })
 }

@@ -1313,8 +1313,8 @@ can watch; tell each to browse with Kite's tools (`open`, `text`) in its own tab
 /// The browser as the agent should know it, put before each prompt.
 pub(crate) fn context(chat: i64) -> String {
     let profile = crate::profiles::of_chat(chat);
-    let mut tabs = tabs::SNAPSHOT.lock().unwrap().clone();
-    tabs.retain(|t| t.profile == profile && !kite_store::secret_in_url(&t.url));
+    let mut tabs = kite_mcp::tabs_for_prompt(&tabs::SNAPSHOT.lock().unwrap(), &profile);
+    tabs.retain(|t| !kite_store::secret_in_url(&t.url));
     let mut s = String::from(
         "<kite_context>\nYou run inside Kite, a web browser. For web pages use the `kite` MCP browser tools \
          (open, snapshot, text, click, ...).\n",

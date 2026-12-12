@@ -367,7 +367,7 @@ local function run(first: number): any
 		end
 		if active() and chat then
 			if chat.question then
-				return "Question for you"
+				return if chat.question.secure then "Private input" else "Question for you"
 			elseif chat.pending then
 				return "Waiting for approval"
 			end

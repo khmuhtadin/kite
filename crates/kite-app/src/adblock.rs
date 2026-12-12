@@ -155,6 +155,21 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            if frame.is_some_and(|f| f.is_main() == 1) && crate::secure_target::protected(self.tab) {
+                let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
+                return i32::from(!crate::secure_target::navigating(self.tab, &url));
+            }
+            0
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,

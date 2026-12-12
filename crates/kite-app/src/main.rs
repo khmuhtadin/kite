@@ -62,6 +62,8 @@ mod providers;
 mod questions;
 mod rich;
 mod safety;
+mod secure_input;
+mod secure_target;
 mod selection;
 mod sidebar;
 mod single;

@@ -13,6 +13,9 @@
 //! everything a page tool returns.
 //!
 //! Keys (contract.luau "Passwords"): `kite.autofill`, `kite.save_login`, `kite.passwords`, `kite.password_revealed`.
+mod secure;
+pub(crate) use secure::{credential_origin, credential_save, credential_use, credentials, CredentialKind};
+
 use crate::{agent_runner, cdp::TabCdp, main_thread, pages, private, store_glue, tabs, tabs::TabId};
 use block2::RcBlock;
 use kite_store::vault::{self, VaultEntry, VaultKey};
@@ -151,7 +154,7 @@ pub fn page_loaded(tab: TabId, url: &str) {
     FORMS.lock().unwrap().remove(&tab);
     FILLED_PAGE.lock().unwrap().remove(&tab);
     publish_autofill();
-    if vault::origin_of(url).is_none() {
+    if crate::secure_target::protected(tab) || vault::origin_of(url).is_none() {
         return;
     }
     std::thread::spawn(move || {
@@ -176,6 +179,10 @@ pub fn agent_used(tab: TabId) {
 /// The login watch's binding was called (cdp.rs, CEF's UI thread): `{kind: "form", present}` or
 /// `{kind: "submit", username, password}`.
 pub fn called(tab: TabId, payload: &str) {
+    // A native secure fill must never create an offer in the exportable login vault.
+    if crate::secure_target::protected(tab) {
+        return;
+    }
     let Ok(v) = serde_json::from_str::<Json>(payload) else { return };
     match v["kind"].as_str() {
         Some("form") => {
@@ -197,6 +204,9 @@ fn publish_autofill() {
     let forms: Vec<TabId> = FORMS.lock().unwrap().iter().filter(|(_, &on)| on).map(|(&t, _)| t).collect();
     let mut list = Vec::new();
     for tab in forms {
+        if crate::secure_target::protected(tab) {
+            continue;
+        }
         let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { continue };
         let profile = crate::profiles::of_tab(tab);
         let logins = store_glue::with(|s| s.vault_matching_in(&origin, &profile)).unwrap_or_default();
@@ -211,6 +221,9 @@ fn publish_autofill() {
 
 /// `autofill_fill` {tab, id}: the user picked a login for the tab (Touch ID first when on).
 fn fill(tab: TabId, id: i64) {
+    if crate::secure_target::protected(tab) {
+        return;
+    }
     let Some(origin) = tab_url(tab).and_then(|u| vault::origin_of(&u)) else { return };
     let Some(entry) = store_glue::with(|s| s.vault_entry(id)).flatten() else { return };
     if !vault::origin_matches(&entry.origin, &origin) {
@@ -218,6 +231,9 @@ fn fill(tab: TabId, id: i64) {
     }
     let go = move || {
         std::thread::spawn(move || {
+            if crate::secure_target::protected(tab) {
+                return;
+            }
             let result = secret(id).and_then(|pw| kite_automation::Page::new(&TabCdp { tab }).fill_login(&origin, None, &entry.username, &pw));
             main_thread::run(move || match result {
                 Ok(()) => filled(tab, id),
@@ -246,7 +262,7 @@ fn filled(tab: TabId, id: i64) {
 
 /// What a person submitted on `tab` (main thread): offer to save it, or to update the saved password.
 fn submitted(tab: TabId, from: &str, username: String, password: String) {
-    if password.is_empty() || private::is_private(tab) || !crate::privacy::offer_save_logins() {
+    if password.is_empty() || private::is_private(tab) || crate::secure_target::protected(tab) || !crate::privacy::offer_save_logins() {
         return;
     }
     if AGENT_USED.lock().unwrap().get(&tab).is_some_and(|t| t.elapsed() < AGENT_QUIET) {
@@ -560,7 +576,7 @@ fn publish_list() {
         })
         .collect();
     let never = store_glue::with(|s| s.vault_never()).unwrap_or_default();
-    pages::publish("kite.passwords", json!({"entries": entries, "never": never, "touch_id": touch_id()}));
+    pages::publish("kite.passwords", json!({"entries": entries, "never": never, "touch_id": touch_id(), "secure": secure::summaries()}));
 }
 
 /// `password_reveal` id: after Touch ID, `kite.password_revealed` = { id, secret } for 30 s.
@@ -735,6 +751,8 @@ pub const ACTIONS: &[&str] = &[
     "autofill_fill",
     "save_login_answer",
     "passwords_refresh",
+    "secure_credential_replace",
+    "secure_credential_delete",
     "password_reveal",
     "password_hide",
     "password_save",
@@ -766,6 +784,8 @@ pub(crate) fn invoke(name: &str, arg: &Value) {
         }
         "save_login_answer" => answer(v.as_str().unwrap_or("")),
         "passwords_refresh" => publish_list(),
+        "secure_credential_replace" => secure::manage(&v, true),
+        "secure_credential_delete" => secure::manage(&v, false),
         "password_reveal" => v.as_i64().into_iter().for_each(reveal),
         "password_hide" => hide(),
         "password_save" => save(&v),

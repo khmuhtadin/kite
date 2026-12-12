@@ -437,7 +437,11 @@ impl Server {
                 args.as_object_mut().unwrap().retain(|k, _| k != "tab" && k != "label" && k != "url" && k != "profile");
                 page.wait(&serde_json::from_value::<Wait>(args)?)?
             }
-            "eval" => serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?,
+            "eval" => {
+                // A script can leave listeners behind even when evaluation fails.
+                self.recorded.lock().unwrap().insert(tab);
+                serde_json::to_string_pretty(&page.eval(s(&args, "expression")?)?)?
+            }
             "text" => page.text()?,
             "autofill" => self.browser.autofill(tab, r, args["url"].as_str().unwrap_or(""))?,
             "autofill_card" => {

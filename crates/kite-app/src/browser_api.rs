@@ -35,16 +35,16 @@ impl Browser for KiteBrowser {
 
     fn cdp(&self, tab: TabId) -> anyhow::Result<Arc<dyn Cdp>> {
         // Private tabs are not the agent's.
-        anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
+        anyhow::ensure!(!private::is_private(tab) && !kite_mcp::is_verifying(tab), "no tab {tab}");
         crate::vault::agent_used(tab);
         Ok(Arc::new(TabCdp { tab }))
     }
 
     fn close(&self, tab: TabId) -> anyhow::Result<()> {
-        anyhow::ensure!(!private::is_private(tab), "no tab {tab}");
+        anyhow::ensure!(!private::is_private(tab) && !kite_mcp::is_verifying(tab), "no tab {tab}");
         main_thread::run(move || {
             crate::activity::keep(|| {
-                tabs::with(|t| t.close(tab));
+                if !kite_mcp::is_verifying(tab) { tabs::with(|t| t.close(tab)); }
             });
         });
         Ok(())
@@ -54,25 +54,26 @@ impl Browser for KiteBrowser {
     fn acted(&self, chat: Option<&str>, tab: TabId, tool: &str) {
         let Some(chat) = chat.and_then(|c| c.parse().ok()) else { return };
         // No picture of a page Kite filled a saved login into (like `screenshot_allowed`).
-        if crate::vault::filled_page(tab) {
+        if kite_mcp::is_verifying(tab) || crate::vault::filled_page(tab) {
             return;
         }
         let Ok(jpeg) = kite_automation::Page::new(&TabCdp { tab }).thumbnail(480.0) else { return };
+        if kite_mcp::is_verifying(tab) { return; }
         if crate::timeline::with(|t| t.add_shot(chat, tool, &jpeg)) {
             crate::activity::changed();
         }
     }
 
     fn dialog(&self, tab: TabId) -> Option<String> {
-        if private::is_private(tab) {
+        if private::is_private(tab) || kite_mcp::is_verifying(tab) {
             return None;
         }
         dialogs::open_dialog(tab)
     }
 
     fn answer_dialog(&self, tab: TabId, accept: bool, text: Option<String>) -> anyhow::Result<()> {
-        anyhow::ensure!(!private::is_private(tab) && dialogs::open_dialog(tab).is_some(), "no dialog is open in tab {tab}");
-        main_thread::run(move || dialogs::respond(tab, accept, text, None));
+        anyhow::ensure!(!private::is_private(tab) && !kite_mcp::is_verifying(tab) && dialogs::open_dialog(tab).is_some(), "no dialog is open in tab {tab}");
+        main_thread::run(move || { if !kite_mcp::is_verifying(tab) { dialogs::respond(tab, accept, text, None); } });
         Ok(())
     }
 
@@ -97,6 +98,7 @@ impl Browser for KiteBrowser {
     }
 
     fn screenshot_allowed(&self, tab: TabId) -> anyhow::Result<()> {
+        anyhow::ensure!(!kite_mcp::is_verifying(tab), "tab unavailable");
         anyhow::ensure!(!crate::vault::filled_page(tab), "no screenshots of a page Kite filled a saved login into; use snapshot");
         Ok(())
     }

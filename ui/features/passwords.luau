@@ -486,6 +486,30 @@ local function importMenu(): any
 	}
 end
 
+-- Generated labels only. The native dialog resolves the selection again by immutable ID and version.
+local secureItems = ui.computed(function()
+	return H.passwords:get().secure or {}
+end)
+
+local function secureRow(item: any): any
+	local target = { id = item.id, version = item.version }
+	return K.row {
+		lead = K.iconTile("lock"),
+		title = item.label,
+		note = item.origin .. " · " .. (if item.archived then "Archived profile: " else "Profile: ") .. item.profile .. " · v" .. tostring(item.version),
+		control = ui.row {
+			gap = 6,
+			items = "center",
+			if not item.archived then B.button { "Replace…", size = "sm", tone = "ghost", on_click = function()
+				H.act("secure_credential_replace", target)
+			end } else nil,
+			B.icon { icon = "trash", tooltip = "Delete saved value", on_click = function()
+				H.act("secure_credential_delete", target)
+			end },
+		},
+	}
+end
+
 function P.page(): any
 	H.act("passwords_refresh")
 	return K.page(
@@ -515,6 +539,22 @@ function P.page(): any
 				end,
 			},
 		}),
+		K.label("Secure input"),
+		ui.show(function()
+			return #secureItems:get() > 0
+		end, function()
+			return K.listCard(secureItems, secureRow, function(item: any)
+				return item.id .. ":" .. tostring(item.version) .. ":" .. tostring(item.archived)
+			end)
+		end, function()
+			return K.emptyNote("No secure items yet", "Choose Save in Kite’s secure input dialog to keep a password or API key for one site and profile.")
+		end),
+		ui.text {
+			"Secure items require Touch ID or your Mac password. They aren't included in login exports. Replacing or deleting one only changes it in Kite.",
+			text_size = T.type.small.size,
+			color = C.text_muted,
+			wrap = true,
+		},
 		K.label(
 			"Saved logins",
 			ui.row {
@@ -533,7 +573,7 @@ function P.page(): any
 			return ui.column {
 				gap = 10,
 				K.callout(
-					"The export is a plain-text file with every password in it. Anyone who can read the file can sign in as you. Touch ID asks first.",
+					"This plain-text file includes all saved logins, not secure input items. Anyone who reads it can sign in as you. Touch ID asks first.",
 					"warning"
 				),
 				ui.row {

@@ -621,7 +621,9 @@ table.insert(M.actions, "focus_agent_tab")
 export type AutofillTab = { tab: number, origin: string, logins: { { id: number, username: string } } }
 -- `kite.save_login`: { tab: number, origin: string, username: string, update: boolean }? a login the user just sent
 --   on that tab: offer "Save login for <site>?" (update: "Update password?", that username is saved).
--- `kite.passwords`: { entries: { SavedLogin }, never: { string } (origins never offered), touch_id: boolean }
+-- `kite.passwords`: { entries: { SavedLogin }, never: { string } (origins never offered), touch_id: boolean,
+--   secure: { SecureCredential } }. No value, reveal, or export for secure-input items.
+export type SecureCredential = { id: string, version: number, profile: string, origin: string, label: string, archived: boolean }
 export type SavedLogin = {
 	id: number,
 	origin: string,
@@ -638,6 +640,8 @@ export type SavedLogin = {
 --                          `touch_id`)
 --   save_login_answer      arg: "save" | "never" | "later"
 --   passwords_refresh      no arg
+--   secure_credential_replace / secure_credential_delete   arg: { id: string, version: number }
+--     Opens a native user confirmation; replacement input never enters Luau.
 --   password_reveal        arg: number (id);  password_hide  no arg
 --   password_save          arg: { id: number?, origin: string, username: string, password: string?, note: string? }
 --                          (no id: a new login, password needed; with id: password nil/"" keeps it)
@@ -648,6 +652,7 @@ export type SavedLogin = {
 --   set_autofill_touch_id  arg: boolean (turning it off asks for Touch ID)
 --   password_never_remove  arg: string (origin)
 for _, name in { "autofill_fill", "save_login_answer", "passwords_refresh", "password_reveal", "password_hide",
+	"secure_credential_replace", "secure_credential_delete",
 	"password_save", "password_delete", "passwords_import_csv", "passwords_import_browser", "passwords_export",
 	"set_autofill_touch_id", "password_never_remove" } do
 	table.insert(M.actions, name)
@@ -851,7 +856,8 @@ export type SiteInfo = {
 -- Actions:
 --   set_sidebar_width       arg: number? (nil: the default)
 --   toggle_bookmark         no arg: bookmark the active page (top level), or remove its bookmarks
---   add_bookmark            arg: { url: string, title: string?, folder: string?, index: number? } (0-based; nil: last)
+--   add_bookmark            arg: { tab: number } or { url: string, title: string? }; either also accepts
+--                           folder: string?, index: number? (0-based; nil: last). Tab drops resolve natively.
 --   remove_bookmark         arg: number (id)
 --   move_bookmark           arg: { id: number, folder: string, index: number? } (0-based; nil: last)
 --   rename_bookmark_folder  arg: { from: string, to: string } (the folder's last part; its subfolders follow)
@@ -1004,12 +1010,15 @@ export type AgentForm = { title: string, kind: string, site: string, saved: bool
 -- private (kite-mcp `card_add`): the values go to Kite's vault, never to the agent; no save switch; secure fields
 -- are hidden as typed.
 -- Actions:
+--   secure_input_action       arg: { id: string, action: "open" | "cancel" }. Status-only question.secure
+--                             { state: "preparing" | "ready" | "working" | "selecting" | "committing" }.
+--                             No editable fields or answers: only AppKit can approve or supply a value.
 --   answer_question           arg: { id: string, answers: { string | false }, save: boolean? } one per question (or form
 --                             field), in order (false or "" skips it); save: a form's "Save to Kite Vault"
 --   set_chat_temporary        arg: boolean (the open chat; none open: a new one)
 --   set_chat_personalization  arg: boolean (the open chat; none open: a new one)
 --   archive_chat              arg: { chat: number, archived: boolean? } (archived defaults to true)
-for _, name in { "answer_question", "set_chat_temporary", "set_chat_personalization", "archive_chat" } do
+for _, name in { "secure_input_action", "answer_question", "set_chat_temporary", "set_chat_personalization", "archive_chat" } do
 	table.insert(M.actions, name)
 end
 

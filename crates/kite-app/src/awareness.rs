@@ -100,7 +100,7 @@ pub fn page_loaded(tab: TabId) {
 /// Capture the page of `tab` when it is the one on screen (Kite in front) and nothing rules it out (main thread).
 fn capture(tab: TabId) {
     let mtm = objc2::MainThreadMarker::new().unwrap();
-    if !capturing() || crate::private::is_private(tab) || !objc2_app_kit::NSApp(mtm).isActive() {
+    if !capturing() || kite_mcp::is_verifying(tab) || crate::private::is_private(tab) || !objc2_app_kit::NSApp(mtm).isActive() {
         return;
     }
     if crate::tabs::with(|t| t.active_id()).flatten() != Some(tab) || skip_profiles().contains(&crate::profiles::of_tab(tab)) {
@@ -119,7 +119,7 @@ fn capture(tab: TabId) {
             Err(e) => return eprintln!("kite: awareness: tab {tab}: {e:#}"),
         };
         // The page may have moved on, or capture been switched off, while it was read.
-        if !capturing() || !allowed_url(&page.url) {
+        if !capturing() || kite_mcp::is_verifying(tab) || !allowed_url(&page.url) {
             return;
         }
         // Saved passwords never reach kite.db (a "show password" page, a password in the page's text).
@@ -210,7 +210,7 @@ unsafe fn copy_title(window: *const c_void) -> String {
 /// Every 30 s (worker thread): the frontmost app and window title, when desktop capture is on and allowed.
 fn capture_app() {
     static LAST: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
-    if !capturing() || !desktop() {
+    if !capturing() || !desktop() || crate::secure_target::any() {
         return;
     }
     let ok = trusted();
@@ -220,7 +220,7 @@ fn capture_app() {
     let Some((app, title)) = objc2::rc::autoreleasepool(|_| frontmost()).filter(|_| ok) else { return };
     let title = if BROWSERS.contains(&app.as_str()) { String::new() } else { title };
     // Switched off while the Accessibility calls ran: nothing is kept.
-    if SKIP_APPS.contains(&app.as_str()) || !capturing() || !desktop() {
+    if SKIP_APPS.contains(&app.as_str()) || !capturing() || !desktop() || crate::secure_target::any() {
         return;
     }
     if store_glue::with(|s| s.add_capture("app", &app, &title, "")).flatten().is_some() {

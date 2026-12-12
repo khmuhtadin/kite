@@ -26,6 +26,14 @@ pub struct OpenAiSession {
     rx: Receiver<Event>,
 }
 
+// An authenticated request, including its conversation body, is authorized for one
+// registered endpoint. Keep existing behavior for keyless local providers.
+fn chat_http(authenticated: bool) -> ureq::Agent {
+    let config = ureq::Agent::config_builder().http_status_as_error(false);
+    let config = if authenticated { config.max_redirects(0) } else { config };
+    config.build().into()
+}
+
 impl OpenAiSession {
     pub fn start(base_url: &str, model: &str, cfg: SessionConfig) -> anyhow::Result<Self> {
         let mut tools = builtin_tools();
@@ -59,7 +67,7 @@ impl OpenAiSession {
         let mut lp = Loop {
             url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
             model: cfg.model.clone().unwrap_or_else(|| model.to_string()),
-            http: ureq::Agent::config_builder().http_status_as_error(false).build().into(),
+            http: chat_http(cfg.api_key.is_some()),
             messages: vec![json!({"role": "system", "content": system_prompt(&cfg.cwd)})],
             tools,
             mcps,
@@ -270,12 +278,18 @@ impl Loop {
         let body = json!({"model": self.model, "messages": self.messages, "tools": self.tools, "stream": true});
         let mut req = self.http.post(&self.url);
         if let Some(k) = &self.cfg.api_key {
-            req = req.header("Authorization", &format!("Bearer {k}"));
+            let mut value = ureq::http::HeaderValue::from_str(&format!("Bearer {k}")).map_err(|_| anyhow::anyhow!("invalid provider credential"))?;
+            value.set_sensitive(true);
+            req = req.header("Authorization", value);
         }
         let resp = req.send_json(&body)?;
         let status = resp.status();
         let mut body = resp.into_body();
         if !status.is_success() {
+            if self.cfg.api_key.is_some() {
+                // A provider can reflect its Authorization header in an error body.
+                anyhow::bail!("provider returned {status}");
+            }
             anyhow::bail!("{} {status}: {}", self.url, body.read_to_string()?);
         }
         let mut reply = Reply::default();
@@ -287,6 +301,9 @@ impl Loop {
             }
             let chunk: Value = serde_json::from_str(data)?;
             if let Some(e) = chunk.get("error") {
+                if self.cfg.api_key.is_some() {
+                    anyhow::bail!("provider stream error");
+                }
                 anyhow::bail!("{}", e["message"].as_str().unwrap_or("provider error"));
             }
             for e in reply.feed(&chunk) {
@@ -422,6 +439,43 @@ pub fn builtin(cwd: &Path, name: &str, a: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authenticated_chat_never_follows_redirects() {
+        assert_eq!(chat_http(true).config().max_redirects(), 0);
+        assert_eq!(chat_http(false).config().max_redirects(), ureq::Agent::new_with_defaults().config().max_redirects());
+    }
+
+    #[test]
+    fn authenticated_chat_cannot_redirect_or_echo_the_key_in_errors() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        for (status, body, expected) in [
+            ("307 Temporary Redirect", "Bearer fixture-token", "307"),
+            ("401 Unauthorized", "Bearer fixture-token", "401"),
+            ("200 OK", "data: {\"error\":{\"message\":\"Bearer fixture-token\"}}\n\n", "stream error"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                drop(listener); // a followed redirect would fail instead of returning the original status
+                let mut req = BufReader::new(&stream);
+                let headers: Vec<_> = req.by_ref().lines().map(Result::unwrap).take_while(|s| !s.is_empty()).collect();
+                assert!(headers.iter().any(|s| s.eq_ignore_ascii_case("Authorization: Bearer fixture-token")));
+                let len = headers.iter().find_map(|s| s.to_ascii_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok()).unwrap();
+                req.read_exact(&mut vec![0; len]).unwrap();
+                write!(stream, "HTTP/1.1 {status}\r\nLocation: /other\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let cfg = SessionConfig { api_key: Some("fixture-token".into()), ..Default::default() };
+            let mut session = OpenAiSession::start(&base, "fixture", cfg).unwrap();
+            session.send("test").unwrap();
+            assert!(matches!(session.next_event(), Some(Event::Error(e)) if e.contains(expected) && !e.contains("fixture-token")));
+            assert!(matches!(session.next_event(), Some(Event::Done { .. })));
+            server.join().unwrap();
+        }
+    }
 
     #[test]
     fn sse_reports_the_served_model_once() {

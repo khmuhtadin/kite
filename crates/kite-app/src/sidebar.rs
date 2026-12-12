@@ -239,17 +239,28 @@ pub fn register_png(name: &str, png: &[u8]) -> bool {
     true
 }
 
-/// The active tab's url and title.
+/// Never infer permission from a missing snapshot entry: private and shielded tabs
+/// are both absent. Read the active ID and its permitted metadata together.
 fn active_page() -> Option<(TabId, String, String)> {
-    let snapshot = tabs::SNAPSHOT.lock().unwrap().clone();
-    if let Some(t) = snapshot.into_iter().find(|t| t.active) {
-        return Some((t.id, t.url, t.title));
+    tabs::with(|t| {
+        let (id, url, title) = t.sidebar_page(t.active_id()?)?;
+        Some((id, url.to_owned(), title.to_owned()))
+    }).flatten()
+}
+
+/// A tab drop is resolved at dispatch, never from a stale drag payload. Keep
+/// explicit URL bookmarks separate; an invalid tab must not fall back to one.
+fn bookmark_source(arg: &Json) -> Option<(String, String)> {
+    if let Some(tab) = arg.get("tab") {
+        let id = tab.as_u64()?;
+        return tabs::with(|t| {
+            let (_, url, title) = t.sidebar_page(id)?;
+            Some((url.to_owned(), if title.is_empty() { url } else { title }.to_owned()))
+        }).flatten();
     }
-    // A private tab is not in the snapshot.
-    let id = tabs::with(|t| t.active_id()).flatten()?;
-    let browser = tabs::with(|t| t.browser(id)).flatten()?;
-    let url = CefString::from(&browser.main_frame()?.url()).to_string();
-    Some((id, url.clone(), url))
+    let url = arg["url"].as_str()?;
+    let title = arg["title"].as_str().filter(|title| !title.is_empty()).unwrap_or(url);
+    Some((url.to_owned(), title.to_owned()))
 }
 
 // --- Site info ---
@@ -265,30 +276,54 @@ pub fn security(url: &str) -> &'static str {
     }
 }
 
-/// `kite.site_info` for the active tab (main thread).
+/// The site-info popup may already be open when protection begins. Invalidate
+/// it synchronously on every change of eligibility, tab or URL, before the tab
+/// model publishes. Do not keep a second copy of the URL in a sidebar cache.
+pub fn clear_stale_site_info(host: &ScriptHost, page: Option<(TabId, &str, &str)>) {
+    let info = host.shared("kite.site_info", Value::Nil);
+    let stale = info.signal().with_untracked(|value| stale_site_info(value, page));
+    if stale {
+        info.set(Value::Nil);
+    }
+}
+
+fn stale_site_info(value: &Value, page: Option<(TabId, &str, &str)>) -> bool {
+    !matches!(value, Value::Nil) && !page.is_some_and(|(id, url, _)| {
+        matches!(value.field("tab"), Some(Value::Num(n)) if *n == id as f64)
+            && matches!(value.field("url"), Some(Value::Str(s)) if s.as_ref() == url)
+    })
+}
+
+/// Fail closed on missing state and recheck after CEF: redirects and selection
+/// changes can race the queued address event or a nested run loop.
+fn current_site_info() -> Option<Json> {
+    let (id, url, _) = active_page()?;
+    let browser = tabs::with(|t| t.browser(id)).flatten()?;
+    let devtools = browser.host()?.has_dev_tools() == 1;
+    let frame_url = CefString::from(&browser.main_frame()?.url()).to_string();
+    let (current, current_url, _) = active_page()?;
+    if current != id || current_url != url || frame_url != url {
+        return None;
+    }
+    Some(json!({
+        "tab": id,
+        "url": url,
+        "host": crate::pages::site(&url),
+        "security": security(&url),
+        "devtools": devtools,
+    }))
+}
+
 fn publish_site_info() {
-    let Some(id) = tabs::with(|t| t.active_id()).flatten() else { return };
-    let Some(browser) = tabs::with(|t| t.browser(id)).flatten() else {
-        agent_runner::set_shared("kite.site_info", Json::Null);
-        return;
-    };
-    let Some(host) = browser.host() else { return };
-    let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
-    agent_runner::set_shared(
-        "kite.site_info",
-        json!({
-            "tab": id,
-            "url": url,
-            "host": crate::pages::site(&url),
-            "security": security(&url),
-            "devtools": host.has_dev_tools() == 1,
-        }),
-    );
+    agent_runner::set_shared("kite.site_info", current_site_info().unwrap_or(Json::Null));
 }
 
 // --- Page tools ---
 
 fn open_devtools() {
+    let Some(tab) = tabs::with(|t| t.active_id()).flatten() else { return };
+    if kite_mcp::is_verifying(tab) { return; }
+    crate::secure_target::scripted(tab);
     let Some(browser) = crate::pages::active_browser() else { return };
     let Some(host) = browser.host() else { return };
     // A window of its own (no parent): Chrome style, as CEF makes it.
@@ -422,11 +457,10 @@ pub fn invoke(name: &str, arg: &Value) {
             publish_bookmarks();
         }
         "add_bookmark" => {
-            let url = s("url");
+            let Some((url, title)) = bookmark_source(&a) else { return };
             if url.is_empty() {
                 return;
             }
-            let title = if s("title").is_empty() { url.clone() } else { s("title") };
             let folder = a["folder"].as_str().unwrap_or(TOP_FOLDER).to_string();
             match a["index"].as_u64() {
                 Some(index) => store_glue::with_mut(|st| st.add_bookmark_at(&url, &title, &folder, &profile(), index as usize)),
@@ -529,6 +563,25 @@ mod tests {
         std::fs::write(&path, "wide").unwrap();
         assert_eq!(load_width(&path), DEFAULT_WIDTH);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn site_info_expires_on_shield_redirect_switch_or_close() {
+        let url = "https://fixture.invalid/account?synthetic=before";
+        let info = Value::from_json(&json!({"tab": 19, "url": url}).to_string()).unwrap();
+        assert!(!stale_site_info(&info, Some((19, url, "same page"))));
+        assert!(stale_site_info(&info, None), "shielded or closed");
+        assert!(stale_site_info(&info, Some((19, "https://fixture.invalid/redirect", ""))));
+        assert!(stale_site_info(&info, Some((20, url, ""))));
+        assert!(!stale_site_info(&Value::Nil, None));
+    }
+
+    #[test]
+    fn dropped_tab_never_falls_back_to_a_supplied_url() {
+        let url = "https://fixture.invalid/private?synthetic=never-save";
+        assert_eq!(bookmark_source(&json!({"tab": 42, "url": url})), None);
+        assert_eq!(bookmark_source(&json!({"tab": "bad", "url": url})), None);
+        assert_eq!(bookmark_source(&json!({"url": url})), Some((url.into(), url.into())));
     }
 
     #[test]

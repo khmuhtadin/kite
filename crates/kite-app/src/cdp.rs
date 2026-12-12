@@ -34,11 +34,12 @@ pub struct TabCdp {
 
 impl kite_automation::Cdp for TabCdp {
     fn send(&self, method: &str, params: Value) -> anyhow::Result<Value> {
-        self.call(method, params, true, None)
+        self.call(method, params, true, false, None)
     }
 
     /// The listener runs on the main thread, under a CEF callback: it must not block, nor touch zgx or the tabs.
     fn subscribe(&self, event: &str, listener: kite_automation::Listener) {
+        if kite_mcp::is_verifying(self.tab) { return; }
         LISTENERS.lock().unwrap().insert((self.tab, event.to_string()), Arc::new(listener));
     }
 }
@@ -56,6 +57,7 @@ fn observe(tab: TabId, host: &BrowserHost) -> bool {
 
 /// Send a DevTools message without waiting for its reply (main thread). Nothing for a sleeping or closed tab.
 pub fn post(tab: TabId, method: &str, params: Value) {
+    if kite_mcp::is_verifying(tab) && !matches!(method, "Page.stopScreencast" | "Runtime.releaseObject") { return; }
     let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
     let Some(host) = browser.host().filter(|host| observe(tab, host)) else { return };
     let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
@@ -65,18 +67,42 @@ pub fn post(tab: TabId, method: &str, params: Value) {
 impl TabCdp {
     /// An extension's scoped capture must not wake a sleeping target or run after a tab switch.
     pub fn capture_if(&self, params: Value, guard: impl FnOnce() -> bool + Send + 'static) -> anyhow::Result<Value> {
-        self.call("Page.captureScreenshot", params, false, Some(Box::new(guard)))
+        self.call("Page.captureScreenshot", params, false, false, Some(Box::new(guard)))
     }
 
-    fn call(&self, method: &str, params: Value, first: bool, guard: Option<Box<dyn FnOnce() -> bool + Send>>) -> anyhow::Result<Value> {
+    /// Only the private field broker uses this path. No waking, retrying,
+    /// logging of renderer errors, or fallback to the public CDP path.
+    pub(crate) fn secure(&self, method: &str, params: Value, guard: impl FnOnce() -> bool + Send + 'static) -> anyhow::Result<Value> {
+        anyhow::ensure!(matches!(method, "Page.getFrameTree" | "Page.createIsolatedWorld" | "Runtime.evaluate" | "Runtime.callFunctionOn"), "private step unavailable");
+        self.call(method, params, false, true, Some(Box::new(guard)))
+    }
+
+    fn call(&self, method: &str, mut params: Value, first: bool, secure: bool, guard: Option<Box<dyn FnOnce() -> bool + Send>>) -> anyhow::Result<Value> {
+        anyhow::ensure!(secure == kite_mcp::is_verifying(self.tab), "tab unavailable");
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         PENDING.lock().unwrap().insert(id, self.tab, tx);
-        let message = json!({"id": id, "method": method, "params": &params}).to_string();
+        // Do not clone the private call's structured arguments into another
+        // JSON value. Scrub the Rust transport buffers on every exit.
+        let message = if secure {
+            use zeroize::Zeroize;
+            let mut request = json!({"id": id, "method": method});
+            request["params"] = params.take();
+            let wire = zeroize::Zeroizing::new(request.to_string());
+            if let Some(Value::String(secret)) = request.pointer_mut("/params/arguments/3/value") {
+                secret.zeroize();
+            }
+            wire
+        } else {
+            zeroize::Zeroizing::new(json!({"id": id, "method": method, "params": &params}).to_string())
+        };
         let tab = self.tab;
         main_thread::run(move || {
             if !PENDING.lock().unwrap().waiting(id) {
                 return; // Timed out, closed, or its renderer stopped while still queued.
+            }
+            if secure != kite_mcp::is_verifying(tab) {
+                return reply(id, Err("tab unavailable".into()));
             }
             let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else {
                 if guard.is_some() {
@@ -99,7 +125,7 @@ impl TabCdp {
                 reply(id, Err(format!("tab {tab}: DevTools unavailable")));
                 return;
             };
-            if guard.is_some_and(|allowed| !allowed()) {
+            if secure != kite_mcp::is_verifying(tab) || guard.is_some_and(|allowed| !allowed()) {
                 return reply(id, Err("capture no longer authorized".into()));
             }
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
@@ -115,19 +141,23 @@ impl TabCdp {
                 break;
             }
             // The snapshot leaves out the peek and private tabs: those wait as before.
-            let listed = tabs::PEEK.load(Ordering::Acquire) != tab && !crate::private::is_private(tab);
+            let listed = !secure && tabs::PEEK.load(Ordering::Acquire) != tab && !crate::private::is_private(tab);
             if listed && !tabs::SNAPSHOT.lock().unwrap().iter().any(|t| t.id == tab) {
                 PENDING.lock().unwrap().remove(id);
                 anyhow::bail!("{method}: tab {tab} is closed");
             }
         }
         PENDING.lock().unwrap().remove(id);
+        if secure {
+            return result.ok().and_then(Result::ok).ok_or_else(|| anyhow::anyhow!("private step unavailable"));
+        }
+        anyhow::ensure!(!kite_mcp::is_verifying(tab), "tab unavailable");
         match result {
             Ok(Ok(v)) => Ok(v),
             // Woken just now (see above): give the page a moment, then once more.
             Ok(Err(e)) if e.contains("was asleep") && first => {
                 std::thread::sleep(Duration::from_secs(2));
-                self.call(method, params, false, None)
+                self.call(method, params, false, false, None)
             }
             Ok(Err(e)) => anyhow::bail!("{method}: {e}"),
             Err(_) => match crate::dialogs::open_dialog(tab) {
@@ -146,6 +176,16 @@ fn reply(id: i32, r: Reply) {
 
 pub fn cancel_pending(tab: TabId, reason: &str) {
     PENDING.lock().unwrap().cancel(tab, reason);
+}
+
+/// Cancel any pre-existing callbacks before private data can arrive. Keep
+/// the registered observer so the isolated field capability can use it.
+pub fn isolate(tab: TabId) {
+    crate::extension_bridge::revoke(tab);
+    cancel_pending(tab, "tab unavailable");
+    LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
+    post(tab, "Page.stopScreencast", json!({}));
+    crate::activity::forget(tab);
 }
 
 /// A closed tab's observer goes with it (main thread).
@@ -174,6 +214,8 @@ wrap_dev_tools_message_observer! {
                     None => Ok(msg["result"].clone()),
                 };
                 reply(id as i32, r);
+            } else if kite_mcp::is_verifying(self.tab) {
+                return 1;
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extension_bridge::BINDING {

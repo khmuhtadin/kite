@@ -5,6 +5,7 @@
 //! thread until `answer` is called. A chat's card shows when that chat is open
 //! (`kite.chat.pending`); `kite.pending_count` counts them all. Never call
 //! `check` on the main thread.
+mod full_latch;
 use crate::{agent_runner, appearance, approval_edits, click_preview, main_thread, store_glue};
 use kite_perm::{Action, Category, Check, Decision, Mode, Policy, Scope};
 use serde_json::{json, Value};
@@ -16,19 +17,25 @@ use std::{
     },
 };
 
-static POLICY: LazyLock<Mutex<Policy>> = LazyLock::new(|| Mutex::new(Policy::load(&rules_path()).unwrap_or_default()));
+static POLICY: LazyLock<Mutex<Policy>> = LazyLock::new(|| {
+    Mutex::new(FULL_ACCESS.load_policy(&rules_path(), agent_runner::cli_full_access()))
+});
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Chats the CLI started with `--permission full-access` (tasks.rs): nothing they do is asked. Until Kite quits.
 static FULL_CHATS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// A process launched with broad access can outlive a change back to Guard.
+static FULL_ACCESS: full_latch::FullAccessLatch = full_latch::FullAccessLatch::new();
 
 pub fn set_full_access(chat: i64) {
+    FULL_ACCESS.observe(true);
     eprintln!("kite: chat {chat} runs with FULL ACCESS (asked for by the CLI)");
     FULL_CHATS.lock().unwrap().push(chat);
 }
 
 /// The composer's confirmation toggle: Full Access for this chat only (on), or asking again (off). Until Kite quits.
 pub fn set_chat_full_access(chat: i64, on: bool) {
+    FULL_ACCESS.observe(on);
     let mut list = FULL_CHATS.lock().unwrap();
     list.retain(|c| *c != chat);
     if on {
@@ -45,6 +52,38 @@ pub fn chat_full_access(chat: i64) -> bool {
 /// Whether nothing `chat` does is asked: the Full Access mode, or a chat the CLI started that way.
 pub fn full_access(chat: i64) -> bool {
     permission_mode() == "full" || FULL_CHATS.lock().unwrap().contains(&chat)
+}
+
+/// Snapshot and latch the grant before it leaves Kite in a SessionConfig.
+/// Subagents and automations still follow only the global mode.
+pub fn launch_full_access(chat: Option<i64>) -> bool {
+    FULL_ACCESS.observe(match chat {
+        Some(id) => full_access(id),
+        None => permission_mode() == "full",
+    })
+}
+
+pub fn set_cli_full_access(enabled: bool) {
+    // The CLI preference might be changed before the lazy policy is loaded.
+    FULL_ACCESS.observe(enabled || agent_runner::cli_full_access());
+    crate::prefs::set("cli_full_access", json!(enabled));
+}
+
+/// Trusted input is not available alongside processes granted Full Access. An
+/// already-running process does not necessarily adopt a stricter setting, so
+/// require a Guard-mode relaunch rather than treating a toggle as revocation.
+pub fn ensure_secure_input_allowed() -> anyhow::Result<()> {
+    anyhow::ensure!(
+        std::env::var_os("KITE_DEBUG").is_none() && std::env::var_os("KITE_DATA_DIR").is_none(),
+        "Secure input requires a regular Kite session."
+    );
+    let broad = permission_mode() == "full" || crate::agent_runner::cli_full_access();
+    FULL_ACCESS.observe(broad);
+    anyhow::ensure!(
+        !FULL_ACCESS.used(),
+        "Secure input needs Guard mode. Turn off Full Access and restart Kite."
+    );
+    Ok(())
 }
 
 struct Waiting {
@@ -218,6 +257,7 @@ pub fn permission_mode() -> &'static str {
 /// Codex's sandbox follows at its next session (codex::thread_params).
 pub fn set_permission_mode(value: &str) {
     let mode = if value == "full" { Mode::Full } else { Mode::Guard };
+    FULL_ACCESS.observe(mode == Mode::Full);
     {
         let mut policy = POLICY.lock().unwrap();
         policy.mode = mode;

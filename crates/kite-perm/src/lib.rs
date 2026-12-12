@@ -382,7 +382,7 @@ pub fn classify(a: &Action) -> Category {
         "autofill_card" => Category::Pay,
         "sign_in" | "signin" => Category::Signin,
         // Filling a saved login from Kite's vault (the agent never gets the values).
-        "autofill" => Category::Signin,
+        "autofill" | "secure_input" => Category::Signin,
         // A new password typed in and saved to the vault (sign-up, reset); one-time codes from text messages.
         "new_password" | "sms_codes" => Category::Signin,
         // Driving other Mac apps (kite-mcp computer.rs). Listing what runs is a read.

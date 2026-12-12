@@ -2140,6 +2140,7 @@ return function(H: any): { [string]: any }
 
 	-- ── Passwords (wc/vault): saved logins, the autofill chip, a save offer, Settings › Passwords ───────────────
 	H.passwords:set({
+		secure = {},
 		entries = {
 			{ id = 1, origin = "https://accounts.google.com", username = "maya.kite@gmail.com", note = "", created = now - 86400 * 200, updated = now - 86400 * 30, last_used = now - 3600 },
 			{ id = 2, origin = "https://github.com", username = "maya-kite", note = "", created = now - 86400 * 90, updated = now - 86400 * 90, last_used = now - 86400 * 2 },
@@ -2189,6 +2190,8 @@ return function(H: any): { [string]: any }
 		end
 	end
 	mock.passwords_refresh = function() end
+	mock.secure_credential_replace = function() notify("Secure input requires the native app") end
+	mock.secure_credential_delete = function() notify("Secure input requires the native app") end
 	local revealed = 0
 	mock.password_reveal = function(id: number)
 		revealed += 1

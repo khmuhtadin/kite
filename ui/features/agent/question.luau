@@ -94,8 +94,48 @@ local function pager(st: any, q: any): any
 	}
 end
 
+-- A control surface only. No editable widget, answer list, destination text or value
+-- is accepted here. The user reviews the real destination in a trusted native dialog.
+local function secure(q: any): any
+	local state = q.secure.state
+	local ready = state == "ready"
+	local copy: { [string]: string } = {
+		preparing = "Checking the destination…",
+		ready = "Review the destination in Kite’s private window. Never send passwords, keys or codes in chat.",
+		working = "Finish in Kite’s private window. Your agent receives only the status.",
+		selecting = "In the protected Gmail tab, select the code and right-click it. Confirm the destination in Kite.",
+		committing = "Finishing your approved action…",
+	}
+	local function act(action: string)
+		H.act("secure_input_action", { id = q.id, action = action })
+	end
+	return ui.column {
+		mx = 8, mb = 12, p = 14, gap = 10,
+		rounded = T.radius.xl, bg = C.elevated, border = 1.5, border_color = C.accent,
+		role = "dialog", label = "Private input",
+		ui.row {
+			gap = 8, items = "center", color = C.accent_text,
+			Icons.icon("lock", 16),
+			ui.text { "Private input", weight = 600, text_size = T.type.body.size, color = C.text },
+		},
+		ui.text { copy[state] or "Private input unavailable.", wrap = true, text_size = T.type.body.size, color = C.text_muted },
+		if state == "committing" then nil else ui.row {
+			justify = "end", gap = 8,
+			B.button { "Cancel", tone = "ghost", on_click = function()
+				act("cancel")
+			end },
+			if ready then B.button { "Review privately", tone = "primary", on_click = function()
+				act("open")
+			end } else nil,
+		},
+	}
+end
+
 local function card(): any
 	local q = current() :: any
+	if q.secure then
+		return secure(q)
+	end
 	if q.form then
 		return Form.card(q)
 	end
@@ -200,7 +240,7 @@ end
 function Question.view(): any
 	return ui.switch(function()
 		local q = current()
-		return if q then q.id else ""
+		return if q and q.secure then q.id .. ":" .. q.secure.state elseif q then q.id else ""
 	end, {
 		[""] = function()
 			return ui.div {}

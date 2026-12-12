@@ -6,7 +6,81 @@ use std::sync::{Arc, OnceLock};
 
 pub const KINDS: &[&str] = &["comparison", "products", "sources", "checklist", "table"];
 
+/// Capabilities, not form fields. There is intentionally no free-form text, secret, selector,
+/// account, destination URL, or source mailbox on either side of this interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecureRequest {
+    Password(u64),
+    ApiKey(u64),
+    Otp(u64),
+    ProviderKey(&'static str),
+}
+
+const PROVIDERS: &[&str] = &["OpenAI", "OpenRouter", "Gemini", "xAI"];
+
+impl SecureRequest {
+    fn parse(args: &Value) -> Option<Self> {
+        // Schema validation isn't guaranteed for all clients. Require the *exact* pair here too.
+        if args.as_object()?.len() != 2 {
+            return None;
+        }
+        let kind = args["kind"].as_str()?;
+        if kind == "provider_key" {
+            let p = args["provider"].as_str()?;
+            return PROVIDERS.iter().copied().find(|id| *id == p).map(Self::ProviderKey);
+        }
+        let tab = args["tab"].as_u64().filter(|&id| id > 0)?;
+        match kind {
+            "password" => Some(Self::Password(tab)),
+            "api_key" => Some(Self::ApiKey(tab)),
+            "otp" => Some(Self::Otp(tab)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecureStatus {
+    Filled,
+    Saved,
+    SavedAndFilled,
+    SavedNotFilled,
+    Verified,
+    Cancelled,
+    Expired,
+    Unavailable,
+    Failed,
+}
+
+fn secure(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
+    let request = SecureRequest::parse(args).ok_or_else(|| anyhow::anyhow!("invalid secure input request"))?;
+    let chat = chat.and_then(|s| s.parse::<i64>().ok()).filter(|&i| i > 0).ok_or_else(|| anyhow::anyhow!("Kite chat required"))?;
+    let status = match request {
+        SecureRequest::ProviderKey(_) if crate::capabilities::hidden("request") => SecureStatus::Unavailable,
+        _ => PANEL.get().map_or(SecureStatus::Unavailable, |p| p.secure_input(chat, request)),
+    };
+    Ok(json!([{"type":"text", "text": json!({"status": status}).to_string()}]))
+}
+
+// A tripwire, not a classifier. Ordinary forms return plaintext by design. Inspect *before*
+// looking up any remembered data, including when a harmless label masks a sensitive key.
+fn confidential(text: &str) -> bool {
+    let words = text.to_ascii_lowercase();
+    let simple: String = words.chars().filter(char::is_ascii_alphanumeric).collect();
+    ["password", "passphrase", "passwd", "passcode", "apikey", "accesskey", "privatekey", "secret", "token",
+     "recoverycode", "recoveryphrase", "seedphrase", "backupcode", "verificationcode", "onetimecode", "securitycode",
+     "creditcard", "cardnumber", "katasandi", "kodeverifikasi", "kodeotp", "kunciapi", "authcode", "authenticatorcode"]
+        .iter().any(|w| simple.contains(w))
+        || words.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "pwd" | "otp" | "cvc" | "cvv" | "pin" | "totp" | "mfa" | "2fa"))
+}
+
+const PRIVATE: &str = "Do not collect private values in chat. Use secure_input, card_add or verify_in_tab.";
+
 pub trait Panel: Send + Sync {
+    fn secure_input(&self, _chat: i64, _request: SecureRequest) -> SecureStatus {
+        SecureStatus::Unavailable
+    }
     /// Add a block `{kind, data}` to the chat's transcript.
     fn show(&self, chat: Option<&str>, kind: &str, data: Value) -> anyhow::Result<()>;
     /// Queue an automation for the user to confirm. Returns its id.
@@ -66,11 +140,21 @@ Keep a short text answer too; the block is shown right where you call this.",
             "annotations": {"readOnlyHint": false},
         }),
         json!({
+            "name": "secure_input",
+            "description": "Ask for a private, user-approved action. For a focused, supported HTTPS field pass ONLY kind (password, api_key or otp) and tab. The user chooses what to enter or save privately. For otp the user selects a code from a protected Gmail message. For a registered provider pass ONLY kind=provider_key and provider to check or save a fresh key. Never ask for or provide values in arguments or chat. Only a status returns; no auto-submit. Do not retry cancelled requests.",
+            "inputSchema": {"type":"object", "properties": {
+                "kind": {"type":"string","enum":["password","api_key","otp","provider_key"]},
+                "tab": {"type":"integer","minimum":1},
+                "provider":{"type":"string","enum":PROVIDERS}
+            }, "required":["kind"], "minProperties":2, "maxProperties":2, "additionalProperties":false},
+            "annotations": {"readOnlyHint":false},
+        }),
+        json!({
             "name": "ask_form",
             "description": "Ask the user for details a page needs (a billing or shipping address, contact details, a company's \
 details) with a form card in Kite's panel, instead of asking in chat or making them open the tab. The user fills it in \
 the panel and can save it to Kite's vault; next time the same `kind` comes pre-filled. Returns each field's value; then \
-fill them into the page yourself. Never use it for passwords (use `new_password` / `autofill`) or card numbers.\n\
+fill them into the page yourself. Never request secrets, passwords, codes, API keys or cards. Use secure_input or card_add instead.\n\
 For an address use kind \"address\" with these keys (drop the ones the page has no field for): first_name, last_name, \
 street, street2 (optional), city, region, postal_code, country, phone (optional).",
             "inputSchema": {"type": "object", "properties": {
@@ -115,6 +199,9 @@ the user may also type their own answer. Several questions are shown one at a ti
 
 /// A panel tool's MCP content, or None when `name` is not one.
 pub fn call(name: &str, args: &Value, chat: Option<&str>) -> Option<anyhow::Result<Value>> {
+    if name == "secure_input" {
+        return Some(secure(args, chat));
+    }
     if name == "ask_user" {
         return Some(ask(args, chat));
     }
@@ -167,6 +254,7 @@ fn ask(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
         let text = q["question"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("each question needs a question"))?;
         let options: Vec<&str> = q["options"].as_array().map(|o| o.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         let allow_text = q["allow_text"].as_bool().unwrap_or(true) || options.is_empty();
+        anyhow::ensure!(!allow_text || !confidential(text), PRIVATE);
         questions.push(json!({"question": text, "options": options, "allow_text": allow_text}));
     }
     let answers = panel.ask(chat, Value::Array(questions.clone()))?;
@@ -186,11 +274,13 @@ fn ask(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
 fn form(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
     let panel = PANEL.get().ok_or_else(|| anyhow::anyhow!("no Kite panel here"))?;
     let word = |k: &str| args[k].as_str().map(str::trim).unwrap_or("").to_string();
+    anyhow::ensure!(!["title", "kind", "site"].iter().any(|&k| confidential(&word(k))), PRIVATE);
     let list = args["fields"].as_array().filter(|l| !l.is_empty()).ok_or_else(|| anyhow::anyhow!("fields: give at least one"))?;
     let mut fields = Vec::new();
     for f in list {
         let key = f["key"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("each field needs a key"))?;
         let label = f["label"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(key);
+        anyhow::ensure!(!confidential(key) && !confidential(label), PRIVATE);
         fields.push(json!({"key": key, "label": label, "optional": f["optional"].as_bool().unwrap_or(false)}));
     }
     let form = json!({"title": word("title"), "kind": word("kind").to_lowercase(), "site": word("site"), "fields": fields});
@@ -204,4 +294,42 @@ fn form(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
             .join("\n"),
     };
     Ok(json!([{"type": "text", "text": text}]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secure_input_is_an_exact_capability_not_a_value_channel() {
+        for (kind, expected) in [("password", SecureRequest::Password(1)), ("api_key", SecureRequest::ApiKey(1)), ("otp", SecureRequest::Otp(1))] {
+            assert_eq!(SecureRequest::parse(&json!({"kind":kind,"tab":1})), Some(expected));
+        }
+        for &p in PROVIDERS {
+            assert_eq!(SecureRequest::parse(&json!({"kind":"provider_key","provider":p})), Some(SecureRequest::ProviderKey(p)));
+        }
+        for bad in [
+            json!({"kind":"otp","tab":1,"gmail_tab":2}), json!({"kind":"otp","tab":0}),
+            json!({"kind":"password","tab":-1}), json!({"kind":"password","tab":"1"}),
+            json!({"kind":"password","tab":1,"value":"synthetic"}), json!({"kind":"api_key","tab":1,"selector":"synthetic"}),
+            json!({"kind":"provider_key","provider":"https://synthetic.invalid"}), json!({"kind":"provider_key","tab":1}),
+            json!({"kind":"otp","provider":"OpenAI"}), json!({"kind":"api_key"}), json!({}),
+        ] {
+            let err = call("secure_input", &bad, Some("1")).unwrap().unwrap_err();
+            assert_eq!(err.to_string(), "invalid secure input request");
+        }
+        assert!(secure(&json!({"kind":"otp","tab":1}), None).is_err());
+        assert_eq!(serde_json::to_value(SecureStatus::SavedNotFilled).unwrap(), "saved_not_filled");
+        assert!(crate::capabilities::hidden_by("secure_input", &["browser".to_owned()]));
+    }
+
+    #[test]
+    fn ordinary_forms_are_not_for_secrets() {
+        for s in ["Password", "API_key", "your API-key", "accessToken", "Client Secret", "One-time code", "kode OTP", "Kata Sandi", "CVC"] {
+            assert!(confidential(s), "{s}");
+        }
+        for s in ["address", "ZIP or postal code", "phone", "Company details", "account", "shipping", "city", "Which account?"] {
+            assert!(!confidential(s), "{s}");
+        }
+    }
 }

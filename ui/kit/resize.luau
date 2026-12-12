@@ -11,6 +11,9 @@ return ui.component(function(props: {
 	value: any,
 	min: number,
 	max: number,
+	-- A temporary layout cap is not a saved preference. Start drags at the visible edge.
+	limit: (() -> number)?,
+	displayed: (() -> number)?,
 	default: number,
 	side: string?,
 	label: string?,
@@ -33,7 +36,7 @@ return ui.component(function(props: {
 		role = "slider",
 		min = props.min,
 		max = props.max,
-		value = props.value,
+		value = props.displayed or props.value,
 		label = props.label or "Panel width",
 		on_hover = function(inside: boolean)
 			hot:set(inside)
@@ -42,13 +45,17 @@ return ui.component(function(props: {
 			if props.on_start then
 				props.on_start()
 			end
-			from = { x = e.x, v = props.value:peek() }
+			from = { x = e.x, v = if props.displayed then props.displayed() else props.value:peek() }
 			dragging:set(true)
 		end,
 		on_pointer_move = function(e: any)
 			if from then
 				local dx = if right then e.x - from.x else from.x - e.x
-				props.value:set(math.clamp(from.v + dx, props.min, props.max))
+				local limit = if props.limit then props.limit() else props.max
+				local nextWidth = math.clamp(from.v + dx, props.min, limit)
+				if nextWidth ~= limit or props.value:peek() < limit then
+					props.value:set(nextWidth)
+				end
 			end
 		end,
 		on_release = function()

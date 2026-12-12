@@ -12,6 +12,7 @@
 -- Top to bottom: pinned tabs, Bookmarks, recent agent chats, Tidy, New Tab and the space's tabs,
 -- and the foot (downloads, the space's name with its menu).
 local T = require("../kit/tokens")
+local Focus = require("../kit/focus")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Logos = require("../kit/logos")
@@ -55,9 +56,18 @@ local cancelHide: (() -> ())? = nil
 -- else `kite.sidebar_width` (tracked).
 local dragging = ui.state("sidebar_dragging", false)
 local dragWidth = ui.state("sidebar_drag_width", S.sidebar)
-function Sidebar.width(): number
-	return if dragging:get() then math.max(dragWidth:get(), S.sidebar_min) else H.sidebar_width:get()
+-- The shell supplies the current constraints; standalone gallery scenes have none.
+Sidebar.limit = function(): number return S.sidebar_max end
+Sidebar.floating = function(): boolean return false end
+function Sidebar.docked(): boolean
+	return H.sidebar:get() and not Sidebar.floating()
 end
+
+function Sidebar.width(): number
+	local want = if dragging:get() then math.max(dragWidth:get(), S.sidebar_min) else H.sidebar_width:get()
+	return math.min(want, Sidebar.limit())
+end
+Tabtools.sidebarWidth = Sidebar.width
 
 -- Compact: rows drop their hints and keep × for the pointer.
 local NARROW = 200
@@ -90,11 +100,19 @@ local function hoverChanged()
 end
 
 -- The page eases horizontally only. Keep CEF at the wider size during the slide.
-function Sidebar.toggle()
+local function toggle(preference: boolean?)
 	edgeHot, sidebarHot = false, false
+	if Sidebar.floating() and not preference then
+		if cancelHide then
+			cancelHide()
+			cancelHide = nil
+		end
+		Sidebar.peek:set(not Sidebar.peek:peek())
+		return
+	end
 	Sidebar.peek:set(false)
 	hoverChanged()
-	if not M.reduced then
+	if not M.reduced and not Sidebar.floating() then
 		local hiding = H.sidebar:peek()
 		H.act("hold_pages", { w = if hiding then Sidebar.width() - S.gap else 0 })
 	end
@@ -102,7 +120,10 @@ function Sidebar.toggle()
 end
 
 -- Shared by the search palette and Appearance without a settings/sidebar import cycle.
-Tabtools.toggleSidebar = Sidebar.toggle
+Tabtools.toggleSidebar = toggle
+function Sidebar.toggle()
+	toggle(false)
+end
 
 -- ⌘D: bookmark the page.
 function Sidebar.commands()
@@ -115,6 +136,7 @@ function Sidebar.focusOmnibox()
 	if locked:peek() then return end
 	local el = Sidebar.omnibox:get()
 	if el then
+		Focus.claim()
 		el:focus()
 		el:select_all()
 	end
@@ -446,8 +468,10 @@ local function omnibox(viewport: any)
 			text_size = T.type.body.size,
 			caret_color = C.accent,
 			focus = { border = 0 },
+			on_press = Focus.claim,
 			on_focus = function()
 				if locked:peek() then return end
+				Focus.claim()
 				focused:set(true)
 				text:set(activeUrl())
 				local el = Sidebar.omnibox:get()
@@ -620,7 +644,7 @@ function Sidebar.toolbar(viewport: any): any
 			justify = "center",
 			items = "center",
 			ui.show(function()
-				return not H.sidebar:get()
+				return not Sidebar.docked()
 			end, Activity.button),
 		},
 	}
@@ -2165,6 +2189,11 @@ local function dropped(w: number)
 		end)
 		return
 	end
+	-- A press on an already constrained edge isn't a request to replace the saved width.
+	if w == Sidebar.limit() and w < H.sidebar_width:peek() then
+		dragging:set(false)
+		return
+	end
 	local keep = math.max(w, S.sidebar_min)
 	settle(keep, function()
 		H.sidebar_width:set(keep)
@@ -2190,18 +2219,29 @@ end
 -- left edge peeks it in over the page, lifted on the raised shadow. Returns the spacer, the edge and the sidebar:
 -- put the spacer first in the window's row and the other two last.
 function Sidebar.dock(): (any, any, any)
+	local floating = Sidebar.floating()
+	ui.effect(function()
+		local nextFloating = Sidebar.floating()
+		if nextFloating ~= floating then
+			floating = nextFloating
+			edgeHot, sidebarHot = false, false
+			Sidebar.peek:set(false)
+			dragging:set(false)
+			hoverChanged()
+		end
+	end)
 	local hidden = ui.computed(function()
-		return not H.sidebar:get()
+		return not Sidebar.docked()
 	end)
 	local shown = ui.computed(function()
-		return H.sidebar:get() or Sidebar.peek:get()
+		return Sidebar.docked() or Sidebar.peek:get()
 	end)
 	-- While a drag resizes it the spacer follows the pointer at once (under the minimum too: the sidebar slides off
 	-- over it); otherwise width changes (folding) ease.
 	local spacer = ui.show(dragging, function()
 		return ui.div {
 			w = function()
-				return if H.sidebar:get() then math.max(dragWidth:get(), 0) else 0
+				return if Sidebar.docked() then math.clamp(dragWidth:get(), 0, Sidebar.limit()) else 0
 			end,
 			shrink = 0,
 			h_full = true,
@@ -2209,8 +2249,10 @@ function Sidebar.dock(): (any, any, any)
 	end, function()
 		return ui.div {
 			w = Sidebar.fold(function()
-				return if H.sidebar:get() then Sidebar.width() else 0
+				return if Sidebar.docked() then Sidebar.width() else 0
 			end),
+			-- Enforce the budget even while an older (wider) tween is in flight.
+			max_w = function() return if Sidebar.floating() then 0 else Sidebar.limit() end,
 			shrink = 0,
 			h_full = true,
 		}
@@ -2250,19 +2292,19 @@ function Sidebar.dock(): (any, any, any)
 			-- Slide exactly the width that was reserved, even after a resize. Travelling the maximum
 			-- width left compact sidebars off screen for part of the fold.
 			x = Sidebar.fold(function()
-				return if shown:get() then 0 else -H.sidebar_width:get()
+				return if shown:get() then 0 else -Sidebar.width()
 			end),
 			-- Docked it sits on the window's ground with no fill of its own (the focused split pane's glow reaches
 			-- its edge); peeking, a raised card over the page, hairlined.
 			relative = true,
 			bg = function()
-				return if H.sidebar:get() then C.clear else C.elevated
+				return if Sidebar.docked() then C.clear else C.elevated
 			end,
 			rounded = function()
-				return if H.sidebar:get() then 0 else T.radius.lg
+				return if Sidebar.docked() then 0 else T.radius.lg
 			end,
 			shadow = function()
-				return if not H.sidebar:get() and Sidebar.peek:get() then T.shadow.raised else false
+				return if not Sidebar.docked() and Sidebar.peek:get() then T.shadow.raised else false
 			end,
 			on_hover = function(inside: boolean)
 				sidebarHot = inside
@@ -2283,16 +2325,19 @@ function Sidebar.dock(): (any, any, any)
 				}
 			end),
 			-- Peeking too: dragged out from there, it docks.
-			ui.show(shown, function()
+			ui.show(function()
+				return shown:get() and not Sidebar.floating()
+			end, function()
 				return Resize {
 					value = dragWidth,
 					min = 0,
 					max = S.sidebar_max,
+					limit = Sidebar.limit,
 					default = S.sidebar,
 					side = "right",
 					label = "Sidebar width",
 					on_start = function()
-						dragWidth:set(H.sidebar_width:peek())
+						dragWidth:set(Sidebar.width())
 						dragging:set(true)
 					end,
 					on_end = dropped,

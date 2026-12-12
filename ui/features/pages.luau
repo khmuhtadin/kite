@@ -79,6 +79,10 @@ local function activePrivate(): boolean
 end
 Pages.activePrivate = activePrivate
 
+function Pages.privateLocked(): boolean
+	return H.private:get().locked and activePrivate()
+end
+
 local function chip(props: { [string]: any }): any
 	props.h = props.h or 24
 	props.px = props.px or 6
@@ -149,6 +153,12 @@ end
 local shieldOpen = ui.state("shield_open", false)
 local boostOpen = ui.state("boost_open", false)
 Pages.shieldOpen, Pages.boostOpen = shieldOpen, boostOpen
+
+function Pages.closeAddressMenus()
+	shieldOpen:set(false)
+	boostOpen:set(false)
+	Passwords.sheetOpen:set(false)
+end
 local function shield(): any
 	return Popover {
 		items = "stretch",
@@ -940,9 +950,7 @@ end
 -- While private tabs are locked (Kite was in the background a while) Rust hides their pages; this covers the card
 -- until Touch ID (or the login password) unlocks them.
 local function lock(): any
-	return ui.show(function()
-		return H.private:get().locked and activePrivate()
-	end, function()
+	return ui.show(Pages.privateLocked, function()
 		local ref = ui.ref()
 		return ui.column {
 			ref = ref,

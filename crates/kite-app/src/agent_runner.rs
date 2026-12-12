@@ -1097,6 +1097,7 @@ fn deliver(chat: i64, mut event: Option<Event>) {
     }
     let streaming = matches!(event, Some(Event::Text(_)));
     main_thread::run(move || {
+        let mut saved_reply = false;
         // More after a Done (a steer started another turn) for a chat that was put away.
         if event.is_some() && with(|st| st.chats.contains_key(&chat)) == Some(false) && SESSIONS.working(chat) {
             load_chat(chat);
@@ -1166,11 +1167,15 @@ fn deliver(chat: i64, mut event: Option<Event>) {
                 if c.status == "working" {
                     c.status = "idle";
                 }
+                saved_reply = c.saved < c.messages.len();
                 c.persist();
                 memory::turn_ended(chat);
                 st.tidy();
             }
         });
+        if saved_reply {
+            publish_chats();
+        }
         if streaming {
             publish_soon();
         } else {
@@ -1267,6 +1272,7 @@ pub fn local_reply(chat: i64, reply: anyhow::Result<String>) {
             store_glue::with(|s| s.add_message(chat, &m.role, &serde_json::to_value(&m)?));
         }
     }
+    publish_chats();
 }
 
 /// A `show` block (or an automation proposal) into a chat: in memory when loaded, else straight to kite.db.
@@ -1629,16 +1635,17 @@ fn running() -> Json {
     Json::Array(list)
 }
 
-/// `kite.chats`, newest first.
+/// `kite.chats`, by latest activity, including replies in older conversations.
 pub fn publish_chats() {
-    let list = store_glue::with(|s| s.list_chats()).unwrap_or_default();
+    let list = store_glue::with(|s| s.chat_history()).unwrap_or_default();
     // The newest chats carry the first lines of the agent's answer (the history's hover card).
     let list: Vec<Json> = list
         .iter()
         .enumerate()
-        .map(|(i, c)| {
+        .map(|(i, (c, last))| {
             let preview = if i < 60 { store_glue::with(|s| s.chat_preview(c.id)).flatten().map(|t| clip(&t, 240)) } else { None };
-            json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": c.created_at, "project": c.project_id, "parent": c.parent_id,
+            json!({"id": c.id, "title": c.title, "agent": c.agent, "updated": last.unwrap_or(c.created_at),
+                   "draft": last.is_none() && c.title == "New chat", "project": c.project_id, "parent": c.parent_id,
                    "origin": c.origin, "preview": preview, "archived": c.archived})
         })
         .collect();

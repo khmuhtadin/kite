@@ -23,6 +23,8 @@ local C, S, M = T.color, T.size, T.motion
 local Tabtools = {}
 -- Set by the new-tab page (newtab.luau, which needs this module): give its field the keyboard.
 Tabtools.focusNewTab = function() end
+-- Set by sidebar.luau: all entry points must use the same peek reset and native resize hold.
+Tabtools.toggleSidebar = function() end
 
 -- Space and group colours are names (tokens.luau `group_colors`, `group_tint`).
 Tabtools.COLORS = T.group_colors
@@ -1622,6 +1624,23 @@ end
 -- (`set_divider`), a double click closes the split.
 local function dividers(): any
 	local width = ui.use_state(0)
+	-- The native panes hold their wider frames until the fold settles. Don't
+	-- offer a draggable divider at the intermediate (and incorrect) location.
+	local folding = ui.use_state(false)
+	local docked = H.sidebar:peek()
+	local cancel: (() -> ())? = nil
+	ui.effect(function()
+		local nextDocked = H.sidebar:get()
+		if not M.reduced and nextDocked ~= docked then
+			docked = nextDocked
+			if cancel then cancel() end
+			folding:set(true)
+			cancel = ui.after(M.sidebar + 50, function()
+				cancel = nil
+				folding:set(false)
+			end)
+		end
+	end)
 	local function room(): number
 		local split = H.split:get()
 		return width:get() - split.gap * math.max(#split.ratios - 1, 0)
@@ -1701,7 +1720,7 @@ local function dividers(): any
 		ui.each(ui.computed(function(): { number }
 			local split = H.split:get()
 			local list = {}
-			if split.shown then
+			if split.shown and not folding:get() then
 				for i = 0, #split.ratios - 2 do
 					table.insert(list, i)
 				end

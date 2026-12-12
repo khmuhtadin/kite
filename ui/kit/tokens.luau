@@ -281,7 +281,7 @@ T.motion = {
 	overlay_enter = 120, -- menus, popovers and tooltips appearing
 	overlay_exit = 80,
 	press_scale = 0.97,
-	sidebar = 260, -- the sidebar folding away or peeking in
+	sidebar = 180, -- the horizontal sidebar fold; CEF settles just after (tabs.rs hold_pages)
 	spring = { stiffness = 420, damping = 32 },
 	-- Rows and tiles sliding aside while a tab is dragged, and the dropped one settling: no bounce (a row that
 	-- overshoots under the pointer reads as a tremor), settled in about 200 ms.

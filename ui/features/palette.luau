@@ -35,7 +35,7 @@ local COMMANDS = {
 	{ "Reopen closed tab", "⇧⌘T", "history", function() H.act("reopen_closed") end },
 	{ "New chat", "⇧⌘E", "compose", newChat },
 	{ "Toggle agent panel", "⌘E", "panel", function() H.act("toggle_panel") end },
-	{ "Toggle sidebar", "⌘S", "sidebar", function() H.act("toggle_sidebar") end },
+	{ "Toggle sidebar", "⌘S", "sidebar", function() Tabtools.toggleSidebar() end },
 	{ "Agent activity", "", "activity", function() H.act("toggle_activity") end },
 	{ "Summarize page", "", "sparkle", function() H.act("summarize_page") end },
 	{ "Split view", "", "columns", function() H.act("split_tabs") end },

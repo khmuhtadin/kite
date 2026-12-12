@@ -11,7 +11,7 @@ local Logos = require("../kit/logos")
 local Resize = require("../kit/resize")
 local LightGrid = require("../kit/lightgrid")
 local H = require("../host")
-local Sidebar = require("./sidebar")
+local Pages = require("./pages")
 local Header = require("./agent/header")
 local Messages = require("./agent/messages")
 local Approval = require("./agent/approval")
@@ -264,21 +264,8 @@ local function left(): any
 		bg = C.window .. "99", -- the window's ink at 60% over the grid
 		border_sides = { 0, 1, 0, 0 },
 		border_color = C.line,
-		-- The sidebar hidden: the traffic lights and the way to bring it back sit here.
-		ui.show(function()
-			return not H.sidebar:get()
-		end, function()
-			return ui.row {
-				h = S.titlebar,
-				shrink = 0,
-				window_drag = true,
-				items = "center",
-				pl = Sidebar.lightsInset() - 12,
-				Sidebar.toggleButton(),
-			}
-		end, function()
-			return ui.div { h = 20, shrink = 0, window_drag = true }
-		end),
+		-- The window toolbar always owns the traffic lights and sidebar toggle.
+		ui.div { h = 12, shrink = 0 },
 		B.button {
 			"New chat",
 			icon = "plus",
@@ -630,27 +617,22 @@ local function tabStrip(): any
 	}
 end
 
--- Back, forward, reload and the page's host, over the page.
-local function navBar(): any
-	return ui.row {
+-- Navigation lives in the window toolbar. Keep this line aligned with the Live pane header.
+local function pageHost(): any
+	return ui.text {
+		function()
+			if Pages.privateLocked() then return "Private tabs locked" end
+			local t = H.active()
+			return if t then string.match(t.url, "^%a+://([^/?#]+)") or t.url else ""
+		end,
 		h = 34,
+		line_height = 34,
 		shrink = 0,
-		gap = 2,
-		items = "center",
-		ui.row { gap = 2, Sidebar.navButtons() },
-		ui.text {
-			function()
-				local t = H.active()
-				return if t then string.match(t.url, "^%a+://([^/?#]+)") or t.url else ""
-			end,
-			pl = 8,
-			grow = 1,
-			truncate = true,
-			min_w = 0,
-			color = C.text,
-			text_size = 13,
-			weight = T.type.label.weight,
-		},
+		truncate = true,
+		min_w = 0,
+		color = C.text,
+		text_size = 13,
+		weight = T.type.label.weight,
 	}
 end
 
@@ -794,7 +776,7 @@ local function pane(page: () -> any): any
 		ui.switch(Full.paneMode, {
 			live = live,
 		}, function()
-			return ui.column { grow = 1, min_h = 0, navBar(), ui.row { grow = 1, min_h = 0, rounded = T.radius.md, overflow = "hidden", border = 1, border_color = C.line, page() } }
+			return ui.column { grow = 1, min_h = 0, pageHost(), ui.row { grow = 1, min_h = 0, rounded = T.radius.md, overflow = "hidden", border = 1, border_color = C.line, page() } }
 		end),
 	}
 end

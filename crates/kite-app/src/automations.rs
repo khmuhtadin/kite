@@ -64,7 +64,7 @@ pub fn parse(text: &str) -> Result<Schedule, String> {
             if n < 1 {
                 return Err(bad());
             }
-            Ok(Schedule::Every(n * secs))
+            Ok(Schedule::Every(n.checked_mul(secs).ok_or_else(bad)?))
         }
         [days, time] => {
             let (h, m) = time.split_once(':').ok_or_else(bad)?;
@@ -135,14 +135,15 @@ impl Cron {
 /// The first run strictly after `t` (unix seconds). `fields` gives a moment's calendar fields (local time).
 pub fn next_after(s: &Schedule, t: i64, fields: impl Fn(i64) -> Tm) -> i64 {
     match s {
-        Schedule::Every(secs) => t + secs,
+        Schedule::Every(secs) => t.saturating_add(*secs),
         Schedule::Cron(c) => {
-            let mut m = (t.div_euclid(60) + 1) * 60;
-            for _ in 0..366 * 24 * 60 {
+            let Some(mut m) = (t.div_euclid(60) + 1).checked_mul(60) else { return i64::MAX };
+            for _ in 0..8 * 366 * 24 * 60 {
                 if c.matches(fields(m)) {
                     return m;
                 }
-                m += 60;
+                let Some(next) = m.checked_add(60) else { return i64::MAX };
+                m = next;
             }
             i64::MAX // never (e.g. Feb 31)
         }
@@ -668,5 +669,18 @@ mod tests {
         assert_eq!(next("0 0 1 * 1", MON), MON + 7 * 86400);
         assert_eq!(next("0 0 1 1 *", MON), 1_798_761_600); // 2027-01-01
         assert_eq!(next("0 0 31 2 *", MON), i64::MAX);
+    }
+
+    #[test]
+    fn oversized_intervals_are_rejected() {
+        assert!(parse("every 9223372036854775807 days").is_err());
+        assert!(parse("every 153722867280912931 min").is_err());
+        assert_eq!(next_after(&Schedule::Every(i64::MAX), MON, utc_fields), i64::MAX);
+    }
+
+    #[test]
+    fn leap_day_schedules_find_the_next_leap_year() {
+        assert_eq!(next("0 0 29 2 *", MON), 1_835_395_200);
+        assert_eq!(next("0 0 29 2 *", 4_007_836_800), 4_233_686_400);
     }
 }

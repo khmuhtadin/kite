@@ -1228,7 +1228,9 @@ impl Tabs {
             self.open(next_id(), &url);
             return;
         };
-        browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
+        if let Some(frame) = browser.main_frame() {
+            frame.load_url(Some(&CefString::from(url.as_str())));
+        }
         self.update(id, |t| t.set_url(url));
         self.layout();
         self.focus_page();
@@ -1237,8 +1239,9 @@ impl Tabs {
     /// Run JavaScript in the active page's main frame (no result).
     pub fn eval(&self, code: &str) {
         if let Some(browser) = self.active_browser() {
-            let frame = browser.main_frame().unwrap();
-            frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+            if let Some(frame) = browser.main_frame() {
+                frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+            }
         }
     }
 
@@ -1394,17 +1397,27 @@ fn host(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
+/// Whether the text starts with a dotted IPv4 address (a port or path may follow).
+fn is_ipv4(text: &str) -> bool {
+    let host = text.split(['/', '?', '#', ':']).next().unwrap_or("");
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// What was typed: a URL as is, a host gets https, anything else a search.
 pub fn fix_url(text: &str) -> String {
     let text = text.trim();
     if text.contains("://") || text.starts_with("about:") || text.starts_with("data:") {
         return text.to_string();
     }
+    if text.starts_with('/') {
+        return format!("file://{text}");
+    }
     let host_like = !text.contains(' ')
         && (text.contains('.') || text.starts_with("localhost"))
         && !text.ends_with('.');
     if host_like {
-        let scheme = if text.starts_with("localhost") || text.starts_with("127.") { "http" } else { "https" };
+        let scheme = if text.starts_with("localhost") || is_ipv4(text) { "http" } else { "https" };
         return format!("{scheme}://{text}");
     }
     let mut query = String::new();
@@ -1843,6 +1856,12 @@ mod tests {
         assert_eq!(fix_url("example.com"), "https://example.com");
         assert_eq!(fix_url("localhost:3000"), "http://localhost:3000");
         assert_eq!(fix_url("kite browser"), "https://www.google.com/search?q=kite+browser");
+        assert_eq!(fix_url("192.168.1.1:8080/x"), "http://192.168.1.1:8080/x");
+        assert_eq!(fix_url("1.2.3.4.5"), "https://1.2.3.4.5");
+        assert_eq!(fix_url("/tmp/a b.html"), "file:///tmp/a b.html");
+        assert_eq!(fix_url("file:///tmp/a.html"), "file:///tmp/a.html");
+        assert_eq!(fix_url("about:blank"), "about:blank");
+        assert_eq!(fix_url("café.com"), "https://café.com");
         assert_eq!(fix_url("a&b"), "https://www.google.com/search?q=a%26b");
     }
 

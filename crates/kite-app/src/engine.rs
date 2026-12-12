@@ -7,12 +7,14 @@ use std::{cell::Cell, ffi::c_void};
 /// Chromium features Kite never uses. Each one costs memory, CPU or network.
 /// AperitifHelpers would launch children as `Kite Helper (Aperitif …)`;
 /// Kite bundles the classic helpers CEF documents ((GPU), (Renderer), …).
+/// FedCm: a page asking for its sign-in dialog ("Continue with Google" on many sign-up pages) crashes the browser
+/// process, since Kite's pages have no Chrome window to show it in. Without it, those pages use their other sign-in.
 const DISABLED_FEATURES: &str = "OptimizationGuideModelDownloading,OptimizationHintsFetching,\
 OptimizationTargetPrediction,OptimizationHints,OnDeviceModelPerformanceParams,Translate,\
 MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,InterestFeedContentSuggestions,\
 CertificateTransparencyComponentUpdater,SafeBrowsingDownloadProtection,PrivacySandboxSettings4,\
 SpareRendererForSitePerProcess,BackForwardCache,\
-AperitifHelpers,\
+AperitifHelpers,FedCm,\
 DisableLoadExtensionCommandLineSwitch";
 
 /// Switches for the browser process (inherited by the helpers where relevant).

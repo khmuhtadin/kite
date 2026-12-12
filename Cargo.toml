@@ -5,7 +5,7 @@ exclude = ["patches/zgx-text"]
 
 [workspace.package]
 edition = "2021"
-version = "0.1.9"
+version = "0.1.10"
 license = "MIT"
 
 [workspace.dependencies]

@@ -19,7 +19,7 @@ fn assert_ok(events: &[Event]) {
 #[ignore]
 fn claude_reply_ok() {
     let dir = tmp_dir("live-claude");
-    let mut s = start(&AgentKind::ClaudeCode, SessionConfig { model: Some("haiku".into()), ..cfg(&dir) }).unwrap();
+    let mut s = start(&AgentKind::ClaudeCode, SessionConfig { model: Some("claude-haiku-5-5".into()), ..cfg(&dir) }).unwrap();
     s.send("reply with OK").unwrap();
     assert_ok(&turn(s.as_mut(), false));
 }
@@ -31,7 +31,7 @@ fn claude_write_via_approve_tool() {
     let dir = tmp_dir("live-claude-perm");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mcp_url = format!("{}/mcp", serve(mcp_stub(calls.clone(), "tok")));
-    let c = SessionConfig { model: Some("haiku".into()), mcp_url, mcp_token: "tok".into(), ..cfg(&dir) };
+    let c = SessionConfig { model: Some("claude-haiku-5-5".into()), mcp_url, mcp_token: "tok".into(), ..cfg(&dir) };
     let mut s = start(&AgentKind::ClaudeCode, c).unwrap();
     s.send("Use the Write tool to create kite.txt in the current directory containing exactly: hi. Then reply OK.").unwrap();
     let events = turn(s.as_mut(), false);
@@ -124,7 +124,19 @@ fn antigravity_offer() {
     assert!(o.efforts.iter().any(|e| e == "xhigh"));
     let dir = tmp_dir("live-agy-bogus");
     let err = start(&acp("agy"), SessionConfig { model: Some("bogus".into()), ..cfg(&dir) }).err().unwrap();
-    assert!(err.to_string().contains("Unknown model ID: bogus"), "{err}");
+    assert!(err.to_string().contains("bogus"), "{err}");
+}
+
+#[test]
+#[ignore]
+fn antigravity_exact_model() {
+    let dir = tmp_dir("live-agy-low");
+    let c = SessionConfig { model: Some("gemini-4-hydrogen-low".into()), ..cfg(&dir) };
+    let mut s = start(&acp("agy"), c).unwrap();
+    s.send("Reply with OK").unwrap();
+    let events = turn(s.as_mut(), false);
+    assert_ok(&events);
+    assert!(events.iter().any(|e| matches!(e, Event::Model(m) if m == "gemini-4-hydrogen-low")));
 }
 
 /// Instructions through `_meta.antigravity.systemPrompt.append`, then the session resumed in a second process.

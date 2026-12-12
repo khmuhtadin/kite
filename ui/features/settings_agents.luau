@@ -55,9 +55,9 @@ local function saved(name: string): any
 end
 
 -- The saved provider's `/models` list (`kite.providers[].models`, its saved model first); empty: none listed.
-local function listed(list: { any }, name: string): { any }
+local function listed(list: { any }, name: string, url: string): { any }
 	for _, p in list do
-		if p.name == name and p.models and #p.models > 1 then
+		if p.name == name and p.base_url == url and p.models and (p.listed or #p.models > 1) then
 			return p.models
 		end
 	end
@@ -66,12 +66,20 @@ end
 
 -- The Model field: a select over the provider's list once it is saved and its endpoint listed models, else free text.
 local function modelField(save: () -> ()): any
-	return ui.show(function()
-		return #listed(H.providers:get(), form.name:get()) > 0
+	return ui.presence(function()
+		local parts = {}
+		for _, m in listed(H.providers:get(), form.name:get(), form.base_url:get()) do
+			table.insert(parts, m.id)
+			table.insert(parts, m.name)
+		end
+		return table.concat(parts, "\31")
 	end, function()
 		local options = {}
-		for _, m in listed(H.providers:peek(), form.name:peek()) do
-			table.insert(options, { m.id, m.id })
+		for _, m in listed(H.providers:peek(), form.name:peek(), form.base_url:peek()) do
+			table.insert(options, { m.id, m.name, if m.id ~= m.name then m.id else nil })
+		end
+		if #options == 0 then
+			return Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1, on_enter = save }
 		end
 		return ui.column {
 			gap = 7,
@@ -83,8 +91,6 @@ local function modelField(save: () -> ()): any
 				form.model:set(id)
 			end, w = 240 },
 		}
-	end, function()
-		return Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1, on_enter = save }
 	end)
 end
 
@@ -110,13 +116,18 @@ local function providerForm(kind: string): any
 			return
 		end
 		local key = form.api_key:peek()
+		local prior = saved(form.name:peek())
+		if prior and prior.has_key and key == "" and string.gsub(prior.base_url, "/+$", "") ~= string.gsub(form.base_url:peek(), "/+$", "") then
+			Toast.show("Enter a key for this new URL, or use a new provider name.", { kind = "info" })
+			return
+		end
 		H.act("save_provider", {
 			name = form.name:peek(),
 			base_url = form.base_url:peek(),
 			model = form.model:peek(),
 			api_key = if key ~= "" then key else nil,
 		})
-		Toast.show("Saved " .. form.name:peek(), { kind = "success" })
+		form.api_key:set("")
 		formFor:set(nil)
 	end
 	return ui.column {
@@ -264,6 +275,7 @@ local function planRow(a: any): any
 		title = Names.name(a),
 		note = if signedIn
 			then (if version ~= "" then "Version " .. version else "Signed in")
+			elseif a.id == "acp:agy" then "Not signed in. Run agy in Terminal once and sign in, then reopen Kite."
 			else "Not signed in. Run it once in Terminal and sign in there; Kite picks it up.",
 		control = if signedIn then K.pill("Ready", C.done, C.done_wash) else K.pill("Not signed in", C.text_muted, C.raised),
 	}

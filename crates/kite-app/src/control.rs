@@ -70,7 +70,9 @@ impl kite_mcp::KiteControl for KiteControl {
                 if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
                     bail!("base_url must start with http:// or https://");
                 }
-                providers::save(providers::Provider { name: name.into(), base_url: base_url.into(), model: model.into() }, None);
+                if !providers::save(providers::Provider { name: name.into(), base_url: base_url.into(), model: model.into() }, None) {
+                    bail!("Provider not saved. Use a different provider name or update the URL and key in Settings.");
+                }
                 main_thread::run(agent_runner::publish_settings);
                 open_settings("providers", Some(name.to_string()));
                 let key = if providers::key(name).is_some() {

@@ -34,8 +34,8 @@ pub fn from_json(v: &Json) -> Option<Vec<Loadout>> {
             .filter(|l| !l.name.trim().is_empty() && !l.agent.is_empty())
             .map(|mut l| {
                 l.name = l.name.trim().to_string();
-                l.model = l.model.filter(|m| !m.is_empty());
-                l.effort = l.effort.filter(|e| !e.is_empty());
+                l.model = l.model.filter(|m| !m.trim().is_empty());
+                l.effort = l.effort.filter(|e| !e.trim().is_empty());
                 l.instructions = l.instructions.trim().chars().take(2000).collect();
                 l
             })
@@ -87,7 +87,7 @@ fn saved() -> Option<Vec<Loadout>> {
 fn full_ids(list: &mut [Loadout]) -> bool {
     let mut changed = false;
     for l in list.iter_mut().filter(|l| l.agent == "claude-code") {
-        let Some(alias) = l.model.as_deref() else { continue };
+        let Some(alias @ ("opus" | "sonnet" | "haiku" | "fable")) = l.model.as_deref() else { continue };
         if let Some((id, _)) = kite_agents::CLAUDE_MODELS.iter().find(|(id, _)| id.starts_with(&format!("claude-{alias}-"))) {
             l.model = Some(id.to_string());
             changed = true;
@@ -167,6 +167,21 @@ mod tests {
     fn any_agent_effort_is_kept() {
         let list = from_json(&json!([{"name": "Agy", "agent": "acp:agy", "effort": "xhigh"}])).unwrap();
         assert_eq!(list[0].effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn migration_only_rewrites_exact_claude_aliases() {
+        let mut list = from_json(&json!([
+            {"name":"Partial","agent":"claude-code","model":"opus-5","effort":"  "},
+            {"name":"Fable","agent":"claude-code","model":"fable"},
+            {"name":"Sonnet","agent":"claude-code","model":"sonnet"},
+        ])).unwrap();
+        assert!(full_ids(&mut list));
+        assert_eq!(list[0].model.as_deref(), Some("opus-5"));
+        assert_eq!(list[0].effort, None);
+        assert_eq!(list[1].model.as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(list[2].model.as_deref(), Some("claude-sonnet-5-5"));
+        assert!(!full_ids(&mut list));
     }
 
     #[test]

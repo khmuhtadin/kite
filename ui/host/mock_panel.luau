@@ -8,6 +8,15 @@ return function(H: any, mock: { [string]: any })
 			a.efforts = if a.kind == "claude" or a.kind == "codex" then table.clone(EFFORTS)
 				elseif a.id == "acp:agy" then { "low", "medium", "high", "xhigh" }
 				else {}
+			if a.kind == "codex" then
+				a.efforts_by_model = {
+					["gpt-5-codex"] = table.clone(EFFORTS),
+					["gpt-5"] = { "low", "medium", "high", "xhigh", "ultra" },
+					["gpt-5-mini"] = { "low", "medium" },
+				}
+			elseif a.id == "acp:agy" then
+				a.name = "Antigravity"
+			end
 		end
 	end)
 	-- The last one names a model Claude Code no longer lists (its editor warns).
@@ -16,7 +25,7 @@ return function(H: any, mock: { [string]: any })
 		{ name = "Sonnet", agent = "claude-code", model = "claude-sonnet-5-5", effort = "medium" },
 		{ name = "Codex", agent = "codex", model = "gpt-5-codex", effort = "high" },
 		{ name = "Codex Mini", agent = "codex", model = "gpt-5-mini", effort = "low" },
-		{ name = "Gemini", agent = "acp:agy", model = "gemini-4-hydrogen-high", effort = "xhigh" },
+		{ name = "Gemini", agent = "acp:agy", model = "gemini-4-hydrogen-xhigh", effort = "xhigh" },
 		{ name = "Opus 4.1", agent = "claude-code", model = "claude-opus-4-1", effort = "high" },
 	})
 	local PREVIEWS: { [number]: string } = {
@@ -41,11 +50,25 @@ return function(H: any, mock: { [string]: any })
 		end
 	end
 
+	mock.refresh_agent_models = function() end
 	mock.set_chat_model = function(arg: { agent: string, model: string?, effort: string? })
+		local a = H.agent(arg.agent)
+		if arg.model then
+			local valid = false
+			for _, m in (if a then a.models else {}) do
+				if m.id == arg.model then
+					valid = true
+					break
+				end
+			end
+			if not valid then
+				H.notice:set({ id = os.clock(), text = (if a then a.name else arg.agent) .. " no longer offers " .. arg.model, kind = "info" })
+				return
+			end
+		end
 		if H.chat:peek() == nil then
 			mock.new_chat({ agent = arg.agent })
 		end
-		local a = H.agent(arg.agent)
 		local first = if a and #a.models > 0 then a.models[1].id else nil
 		editChat(function(c)
 			c.agent, c.model, c.effort = arg.agent, arg.model, arg.effort

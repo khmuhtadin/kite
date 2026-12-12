@@ -487,8 +487,8 @@ impl TabModel {
 
     // --- Archive ---
 
-    /// Unpinned tabs unused for `archive_hours`, but never `active` or a split pane.
-    pub fn archive_due(&self, now: u64, active: Option<TabId>) -> Vec<TabId> {
+    /// Only persistable unpinned tabs unused for `archive_hours`, never the active tab or a split pane.
+    pub fn archive_due(&self, now: u64, active: Option<TabId>, allowed: impl Fn(TabId) -> bool) -> Vec<TabId> {
         if self.archive_hours == 0 {
             return Vec::new();
         }
@@ -496,7 +496,7 @@ impl TabModel {
         self.places
             .iter()
             .filter(|p| !p.pinned && Some(p.id) != active && !self.split.contains(&p.id))
-            .filter(|p| now.saturating_sub(p.used) >= after)
+            .filter(|p| now.saturating_sub(p.used) >= after && allowed(p.id))
             .map(|p| p.id)
             .collect()
     }
@@ -842,12 +842,13 @@ mod tests {
         m.used(2, 11 * h);
         m.pin(3, true);
         m.set_split(&[1, 4]);
-        assert_eq!(m.archive_due(12 * h, Some(2)), Vec::<TabId>::new(), "split panes stay");
+        assert_eq!(m.archive_due(12 * h, Some(2), |_| true), Vec::<TabId>::new(), "split panes stay");
         m.close_split();
-        assert_eq!(m.archive_due(12 * h, Some(2)), vec![1, 4]);
-        assert_eq!(m.archive_due(23 * h, Some(1)), vec![2, 4]);
+        assert_eq!(m.archive_due(12 * h, Some(2), |_| true), vec![1, 4]);
+        assert_eq!(m.archive_due(12 * h, Some(2), |id| id != 1), vec![4], "leave private tabs open");
+        assert_eq!(m.archive_due(23 * h, Some(1), |_| true), vec![2, 4]);
         m.archive_hours = 0;
-        assert!(m.archive_due(100 * h, None).is_empty());
+        assert!(m.archive_due(100 * h, None, |_| true).is_empty());
         m.archived("https://a".into(), "A".into(), 1);
         m.archived("https://b".into(), "B".into(), 2);
         assert_eq!(m.unarchive(0).unwrap().title, "B");

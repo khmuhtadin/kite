@@ -150,7 +150,7 @@ function P.page(): any
 				note = "When off, the sidebar hides and slides in when you point at the window's left edge.",
 				on = H.sidebar,
 				on_change = function(_: boolean)
-					Tabtools.toggleSidebar()
+					Tabtools.toggleSidebar(true)
 				end,
 			},
 			lookRow("full_url", "Show full URL", "The omnibox shows the whole address, https:// and all, not just the site."),

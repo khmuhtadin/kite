@@ -689,7 +689,7 @@ end
 
 local function activeDialog(): any
 	local t = H.active()
-	if not t then
+	if not t or Pages.privateLocked() then
 		return nil
 	end
 	for _, d in H.dialogs:get() do
@@ -855,7 +855,7 @@ local PERMISSION = {
 
 local function activePermission(): any
 	local t = H.active()
-	if not t then
+	if not t or Pages.privateLocked() then
 		return nil
 	end
 	for _, q in H.permission_prompt:get() do
@@ -947,9 +947,47 @@ local function permission(): any
 	end)
 end
 
--- While private tabs are locked (Kite was in the background a while) Rust hides their pages; this covers the card
--- until Touch ID (or the login password) unlocks them.
-local function lock(): any
+-- Match the native split's shares, leaving public neighbours and divider gaps interactive.
+-- A small pane is itself the unlock button; even a narrow pane has a named keyboard target.
+local function splitLocks(): any
+	return ui.switch(function()
+		local split = H.split:get()
+		return if split.shown then table.concat(split.tabs, ",") else ""
+	end, {}, function()
+		local split = H.split:peek()
+		local row: { [any]: any } = {
+			absolute = true, left = 0, right = 0, top = 0, bottom = 0,
+			gap = split.gap, pointer_events = false,
+		}
+		for i, id in split.tabs do
+			table.insert(row, ui.column {
+				grow = function()
+					return H.split:get().ratios[i] or 1
+				end,
+				basis = 0, min_w = 0, h_full = true, pointer_events = false,
+				ui.show(function()
+					return Pages.private(id)
+				end, function()
+					return B.pressable {
+						role = "button", label = "Unlock private pane " .. i,
+						focusable = true, pointer_events = true, press_scale = 1,
+						grow = 1, w_full = true, overflow = "hidden", rounded = T.radius.card,
+						bg = C.window, color = C.text, hover = { bg = C.elevated },
+						direction = "column", justify = "center", gap = 10,
+						on_click = function()
+							H.act("unlock_private")
+						end,
+						Icons.icon("lock", 18),
+						ui.text { "Unlock", text_size = T.type.label.size, max_w = "100%", truncate = true },
+					}
+				end),
+			})
+		end
+		return ui.row(row)
+	end)
+end
+
+local function singleLock(): any
 	return ui.show(Pages.privateLocked, function()
 		local ref = ui.ref()
 		return ui.column {
@@ -1015,6 +1053,18 @@ local function lock(): any
 				ui.text { "Unlock with Touch ID" },
 			},
 		}
+	end)
+end
+
+-- Rust hides each private CEF view immediately. Keep the unlock controls inside
+-- its pane, never over a public page, the switcher, a peek or Activity.
+local function lock(): any
+	return ui.show(function()
+		return H.private:get().locked and H.switcher:get() == nil and H.peek:get() == nil and not H.activity_open:get()
+	end, function()
+		return ui.show(function()
+			return H.split:get().shown
+		end, splitLocks, singleLock)
 	end)
 end
 

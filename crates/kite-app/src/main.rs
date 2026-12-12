@@ -196,7 +196,6 @@ fn main() {
                 zgx::web_view::native_view(NativeContent::Platform(content.clone()))
             });
 
-            private::set_container(container.clone());
             actions(&host);
             agent_runner::install(&host);
             safety::install(&host);

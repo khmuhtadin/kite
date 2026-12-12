@@ -53,14 +53,13 @@ pub fn site(url: &str) -> String {
 
 /// The active tab's page URL.
 fn active_url() -> Option<String> {
-    let id = crate::tabs::with(|t| t.active_id()).flatten()?;
-    let browser = crate::tabs::with(|t| t.browser(id)).flatten()?;
+    let browser = active_browser()?;
     Some(CefString::from(&browser.main_frame()?.url()).to_string())
 }
 
 pub fn active_browser() -> Option<Browser> {
-    let id = crate::tabs::with(|t| t.active_id()).flatten()?;
-    crate::tabs::with(|t| t.browser(id)).flatten()
+    // Page tools and shortcuts honor the same private lock as navigation.
+    crate::tabs::with(|t| t.active_browser().cloned()).flatten()
 }
 
 // --- Hooks from tabs.rs's load handler (main thread). ---

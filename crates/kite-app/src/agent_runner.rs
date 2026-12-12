@@ -1589,6 +1589,7 @@ fn offered(agent: &str, model: Option<&str>) -> bool {
     let name = match agent {
         "claude-code" => "Claude Code",
         "codex" => "Codex",
+        "acp:agy" => "Antigravity",
         a => a.split_once(':').map_or(a, |(_, n)| n),
     };
     notice(json!({"text": format!("{name} no longer offers {m}"), "kind": "info"}));

@@ -175,6 +175,14 @@ Kite never starts an agent in a bypass mode (`bypassPermissions`, `--dangerously
 - ACP agents send `session/request_permission`.
 - OpenAI-compatible providers are checked by `kite-perm` directly.
 
+## Private input and Kite Vault
+
+When an agent requests a password or API key for a supported field, use the **Private input** card, not the chat composer. The native prompt lets you use the value once, save it in Kite Vault without filling, or do both. Reuse requires your confirmation for a matching profile, website, and field purpose. Manage saved entries in Vault Settings; the agent receives only a status. Kite does not click Submit, but the website can read or submit what you fill.
+
+For a sign-in code, open the protected Gmail tab from the request, check the account and sender yourself, highlight the code in one message, and choose **Use selected sign-in code once…**. Confirm the destination. Kite does not search your inbox, keep the code, or solve CAPTCHA. Complete verification manually if private input is unavailable.
+
+Private input requires Guard mode and an active personal chat. Turn off Full Access and restart Kite before using it if that session used broad permissions. Browser filling also requires a supported, focused field in a fresh HTTPS document without extensions; Kite stops if the destination or authorization changes. Existing saved passwords are not migrated automatically.
+
 ## Data locations
 
 - `~/Library/Application Support/Kite/`: `kite.db` (history, bookmarks, tabs, chats, messages, the memory index and change log), `rules.json`, `providers.json`, `mcp.json`, and `Web/` (CEF profile and cache).

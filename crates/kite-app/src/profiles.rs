@@ -45,6 +45,10 @@ pub struct Profiles {
     /// Spaces whose new tabs open in a profile other than `default` (the sidebar's profile switcher).
     #[serde(default)]
     pub spaces: BTreeMap<u64, String>,
+    /// Private, random identity of a profile which has saved secure input.
+    /// A recreated profile may have the same slug but must not inherit its secrets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    credential_generations: BTreeMap<String, String>,
 }
 
 impl Default for Profiles {
@@ -53,6 +57,7 @@ impl Default for Profiles {
             profiles: vec![Profile { id: DEFAULT.into(), name: "Default".into(), color: "gray".into(), source: None }],
             chats: BTreeMap::new(),
             spaces: BTreeMap::new(),
+            credential_generations: BTreeMap::new(),
         }
     }
 }
@@ -121,6 +126,7 @@ impl Profiles {
             n += 1;
         }
         let name = if name.trim().is_empty() { id.clone() } else { name.trim().to_string() };
+        self.credential_generations.remove(&id);
         self.profiles.push(Profile { id: id.clone(), name, color: color.into(), source: None });
         id
     }
@@ -142,9 +148,24 @@ impl Profiles {
             return false;
         }
         self.profiles.retain(|p| p.id != id);
+        self.credential_generations.remove(id);
         self.chats.retain(|_, p| p != id);
         self.spaces.retain(|_, p| p != id);
         true
+    }
+
+    fn generation(&mut self, id: &str, create: bool, path: &Path) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(self.exists(id), "profile unavailable");
+        if !create || self.credential_generations.contains_key(id) {
+            return Ok(self.credential_generations.get(id).cloned());
+        }
+        let generation = kite_store::vault::credentials::new_identity()?;
+        self.credential_generations.insert(id.to_string(), generation.clone());
+        if let Err(e) = self.save(path) {
+            self.credential_generations.remove(id);
+            return Err(e.into());
+        }
+        Ok(Some(generation))
     }
 
     pub fn chat(&self, chat: i64) -> &str {
@@ -274,6 +295,11 @@ pub fn by_source(source: &str) -> Option<String> {
 /// Any thread.
 pub fn exists(id: &str) -> bool {
     STATE.lock().unwrap().saved.exists(id)
+}
+
+/// Only the native vault can create a generation, on the first explicit save.
+pub(crate) fn credential_generation(id: &str, create: bool) -> anyhow::Result<Option<String>> {
+    STATE.lock().unwrap().saved.generation(id, create, &path())
 }
 
 /// A new profile for an import (main thread).
@@ -592,6 +618,28 @@ mod tests {
         assert!(old.spaces.is_empty());
         p.delete(&work);
         assert_eq!(p.space(1), DEFAULT, "a deleted profile's spaces go back to default");
+    }
+
+    #[test]
+    fn secure_profile_identity_survives_rename_but_not_deletion_or_slug_reuse() {
+        let path = temp("credential-generation");
+        let mut p = Profiles::default();
+        let work = p.create("Work", "blue", |_| false);
+        assert!(p.generation(&work, false, &path).unwrap().is_none());
+        assert!(p.generation(&work, true, &path.join("missing/file")).is_err());
+        assert!(p.generation(&work, false, &path).unwrap().is_none(), "uncommitted identity is never used");
+        let first = p.generation(&work, true, &path).unwrap().unwrap();
+        p.edit(&work, Some("Company"), None);
+        p.save(&path).unwrap();
+        let mut p = Profiles::load(&path);
+        assert_eq!(p.generation(&work, false, &path).unwrap().as_ref(), Some(&first));
+        assert!(p.delete(&work));
+        p.save(&path).unwrap();
+        let mut p = Profiles::load(&path);
+        assert!(p.generation(&work, true, &path).is_err());
+        assert_eq!(p.create("Work", "pink", |_| false), work);
+        assert!(p.generation(&work, false, &path).unwrap().is_none());
+        assert_ne!(p.generation(&work, true, &path).unwrap().unwrap(), first);
     }
 
     #[test]

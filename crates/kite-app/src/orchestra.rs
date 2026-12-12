@@ -451,7 +451,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
         .context("cannot save the subagent's chat")?;
         crate::profiles::set_chat(id, &crate::profiles::of_chat(caller));
         agent_runner::set_picks(id, model.clone(), effort.clone());
-        let (url, token) = mcp_host::endpoint();
+        let (url, token) = mcp_host::endpoint(id);
         let cfg = SessionConfig {
             cwd,
             mcp_url: format!("{url}?chat={id}"),
@@ -462,7 +462,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             resume: None,
             plugin_dir: Some(library::plugin_dir()),
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
-            full_access: approvals::permission_mode() == "full",
+            full_access: approvals::launch_full_access(None),
             mcp_servers: crate::mcp_servers::load(),
             // Loadout instructions go in the first prompt (the preface), for every agent alike.
             system_prompt: String::new(),

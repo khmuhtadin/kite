@@ -177,10 +177,7 @@ local function dropInto(p: any, folder: string, index: number?)
 	if p.bookmark then
 		H.act("move_bookmark", { id = p.bookmark, folder = folder, index = index })
 	elseif p.tab then
-		local t = H.tab(p.tab)
-		if t then
-			H.act("add_bookmark", { url = t.url, title = t.title, folder = folder, index = index })
-		end
+		H.act("add_bookmark", { tab = p.tab, folder = folder, index = index })
 	end
 end
 

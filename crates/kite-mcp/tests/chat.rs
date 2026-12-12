@@ -50,14 +50,32 @@ fn http_query_names_the_chat() {
     let ap = rec.clone();
     std::thread::spawn(move || kite_mcp::serve_http(listener, "tok".into(), Arc::new(NoBrowser), ap, Arc::new(Notes::default()), Arc::new(Kite::default())).unwrap());
     let body = approve_msg().to_string();
-    for path in ["/mcp?chat=42", "/mcp"] {
+    let token = kite_mcp::chat_token(42).unwrap();
+    for (path, bearer, status) in [
+        ("/mcp?chat=42", "tok", 401),
+        ("/mcp?chat=43", token.as_str(), 401),
+        ("/mcp?chat=42&client=cli", token.as_str(), 401),
+        ("/mcp?chat=42", token.as_str(), 200),
+        ("/mcp", "tok", 200),
+    ] {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        write!(s, "POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {bearer}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         let mut resp = String::new();
         s.read_to_string(&mut resp).unwrap();
-        assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+        assert!(resp.starts_with(&format!("HTTP/1.1 {status}")), "{resp}");
     }
     assert_eq!(*rec.chats.lock().unwrap(), [Some("42".to_string()), None]);
+
+    // Both reservations are global to the browser server, not one chat.
+    let destination = kite_mcp::secure_lease(701).unwrap();
+    let source = kite_mcp::secure_lease(702).unwrap();
+    assert!(kite_mcp::is_verifying(701) && kite_mcp::is_verifying(702));
+    assert!(kite_mcp::secure_lease(701).is_err());
+    drop(source);
+    assert!(kite_mcp::is_verifying(701) && !kite_mcp::is_verifying(702));
+    drop(destination);
+    assert!(!kite_mcp::is_verifying(701));
+    assert!(kite_mcp::secure_lease(701).is_ok());
 }
 
 fn call(name: &str, args: Value) -> Value {

@@ -123,6 +123,11 @@ static REGISTRY: Mutex<()> = Mutex::new(());
 /// The ids `--load-extension` loaded at launch: the others run after a restart.
 static LOADED: OnceLock<Vec<String>> = OnceLock::new();
 
+/// Per-profile disable happens AFTER process-wide loading. Unknown also fails closed.
+pub fn clean_launch() -> bool {
+    LOADED.get().is_some_and(|list| list.is_empty())
+}
+
 /// The ids whose worker files `wrap_worker` changed at launch.
 static REWRAPPED: OnceLock<Vec<String>> = OnceLock::new();
 

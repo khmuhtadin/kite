@@ -53,6 +53,10 @@ pub fn math_spans(text: &str) -> Vec<Json> {
 pub struct KitePanel;
 
 impl kite_mcp::Panel for KitePanel {
+    fn secure_input(&self, chat: i64, request: kite_mcp::SecureRequest) -> kite_mcp::SecureStatus {
+        crate::secure_input::run(chat, request)
+    }
+
     fn show(&self, chat: Option<&str>, kind: &str, data: Json) -> anyhow::Result<()> {
         let chat = chat.and_then(|c| c.parse::<i64>().ok()).ok_or_else(|| anyhow::anyhow!("show works in Kite chats only"))?;
         let block = json!({"kind": kind, "data": data});

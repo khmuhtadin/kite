@@ -8,9 +8,10 @@ use std::sync::OnceLock;
 
 const MENU_SUMMARIZE: i32 = 26500; // MENU_ID_USER_FIRST
 const MENU_TRANSLATE: i32 = 26501;
+const MENU_PRIVATE_CODE: i32 = 26502;
 
 fn allowed(tab: TabId) -> bool {
-    ai::enabled() && !crate::private::is_private(tab)
+    ai::enabled() && !crate::private::is_private(tab) && !kite_mcp::is_verifying(tab)
 }
 
 /// A page finished loading (main frame): put the popup in it.
@@ -28,6 +29,7 @@ pub fn page_loaded(tab: TabId) {
 
 /// The popup's binding was called (cdp.rs): payload `{kind, text}`.
 pub fn called(tab: TabId, payload: &str) {
+    if !allowed(tab) { return; }
     let Ok(v) = serde_json::from_str::<Json>(payload) else { return };
     let (kind, text) = (v["kind"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
     main_thread::run(move || {
@@ -39,6 +41,7 @@ pub fn called(tab: TabId, payload: &str) {
 
 /// `selection_action` {kind: "summarize" | "translate", text}: a new chat with the selection and its answer.
 pub fn run(kind: &str, text: &str) {
+    if crate::secure_target::any() { return; }
     let text = agent_runner::clip(text.trim(), 20_000);
     if !ai::enabled() || text.is_empty() || !matches!(kind, "summarize" | "translate") {
         return;
@@ -113,12 +116,21 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
             let (Some(params), Some(model)) = (params, model) else { return };
+            if kite_mcp::is_verifying(self.tab) {
+                model.clear();
+                if let (Some(b), Some(f)) = (browser, frame) {
+                    if params.is_editable() == 0 && crate::secure_target::arm_menu(self.tab, b, f) {
+                        model.add_item(MENU_PRIVATE_CODE, Some(&CefString::from("Use selected sign-in code once…")));
+                    }
+                }
+                return;
+            }
             if !allowed(self.tab) || CefString::from(&params.selection_text()).to_string().trim().is_empty() {
                 return;
             }
@@ -129,12 +141,20 @@ wrap_context_menu_handler! {
 
         fn on_context_menu_command(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>,
             command_id: i32,
             _event_flags: EventFlags,
         ) -> i32 {
+            if command_id == MENU_PRIVATE_CODE {
+                if let (Some(b), Some(f), Some(p)) = (browser, frame, params) {
+                    crate::secure_target::choose(self.tab, b, f, p);
+                }
+                return 1;
+            }
+            if kite_mcp::is_verifying(self.tab) { return 1; }
+            if !allowed(self.tab) { return 0; }
             let kind = match command_id {
                 MENU_SUMMARIZE => "summarize",
                 MENU_TRANSLATE => "translate",

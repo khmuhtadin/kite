@@ -2218,6 +2218,7 @@ dependencies = [
  "sha2",
  "tiny_http",
  "ureq",
+ "zeroize",
  "zgx",
  "zgx-desktop",
  "zgx-run",
@@ -2268,6 +2269,8 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

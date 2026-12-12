@@ -179,6 +179,7 @@ pub fn forget(tab: TabId) {
 
 /// A screencast frame (main thread, under a CEF callback): show it, and ask for the next one in a while.
 fn on_frame(tab: TabId, params: &Json) {
+    if kite_mcp::is_verifying(tab) { return; }
     let Some((jpeg, session)) = screencast::frame(params) else { return };
     let delay = STATE.with(|s| s.borrow_mut().casting.get_mut(&tab).map(|t| t.delay(Instant::now())));
     // A frame of a screencast that was stopped meanwhile.
@@ -188,6 +189,7 @@ fn on_frame(tab: TabId, params: &Json) {
     if let Some(image) = click_preview::decode(&jpeg).filter(|_| shown) {
         // On the run loop: zgx may be borrowed under this callback.
         engine::run_after(Duration::ZERO, move || {
+            if kite_mcp::is_verifying(tab) { return; }
             if let Some(host) = crate::pages::host() {
                 host.image(&format!("cast{tab}"), Some(Arc::new(image)));
             }

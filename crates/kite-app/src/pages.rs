@@ -69,6 +69,7 @@ pub fn on_load_start(tab: TabId, browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    crate::secure_target::navigating(tab, &CefString::from(&frame.url()).to_string());
     crate::extension_bridge::navigating(tab);
     RECOVERY.with(|r| r.borrow_mut().navigating(browser.identifier()));
     crate::permissions::forget_tab(tab);
@@ -79,6 +80,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
     if frame.is_main() != 1 {
         return;
     }
+    if kite_mcp::is_verifying(tab) { return; }
     if crate::errors::show(tab, frame) {
         return;
     }
@@ -92,6 +94,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
         js.push_str(&crate::boosts::style_js("kite-adblock", &css));
     }
     if let Some(boost) = crate::boosts::lookup(&crate::boosts::dir(), &site(&url)).filter(|b| b.enabled) {
+        crate::secure_target::scripted(tab);
         js.push_str(&crate::boosts::script(&boost));
     }
     if !js.is_empty() {
@@ -100,6 +103,7 @@ pub fn on_load_end(tab: TabId, _browser: &Browser, frame: &Frame) {
 }
 
 pub fn on_load_error(tab: TabId, frame: &Frame, code: Errorcode, text: &str, url: &str) {
+    if crate::secure_target::protected(tab) { crate::secure_target::invalidate(tab); return; }
     if frame.is_main() == 1 {
         crate::errors::failed(tab, frame, *code.as_ref() as i32, text, url);
     }
@@ -109,6 +113,7 @@ pub fn on_load_error(tab: TabId, frame: &Frame, code: Errorcode, text: &str, url
 /// a nested run loop can fire while a previous tab operation still owns it.
 pub fn renderer_crashed(tab: TabId, id: i32, status: TerminationStatus, code: i32) {
     use std::time::{Duration, Instant};
+    crate::secure_target::invalidate(tab);
     let retry = RECOVERY.with(|r| r.borrow_mut().crash(id, Instant::now()));
     if retry == Retry::AlreadyScheduled {
         return;

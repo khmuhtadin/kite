@@ -120,7 +120,7 @@ pub fn default_folder() -> PathBuf {
     if path.is_absolute() && path.is_dir() {
         return PathBuf::from(picked);
     }
-    PathBuf::from(std::env::var("HOME").unwrap()).join("Kite")
+    crate::library::plugin_dir()
 }
 
 /// A capability of `CAPABILITIES` (on unless turned off).

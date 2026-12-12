@@ -72,7 +72,7 @@ impl Browser for KiteBrowser {
 
     fn answer_dialog(&self, tab: TabId, accept: bool, text: Option<String>) -> anyhow::Result<()> {
         anyhow::ensure!(!private::is_private(tab) && dialogs::open_dialog(tab).is_some(), "no dialog is open in tab {tab}");
-        main_thread::run(move || dialogs::respond(tab, accept, text));
+        main_thread::run(move || dialogs::respond(tab, accept, text, None));
         Ok(())
     }
 

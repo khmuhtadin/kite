@@ -113,6 +113,46 @@ fn gemini_reply_ok() {
     assert_ok(&turn(s.as_mut(), false));
 }
 
+/// Antigravity's models and efforts; a model it does not offer fails the start with its message.
+#[test]
+#[ignore]
+fn antigravity_offer() {
+    let AgentKind::Acp { command, .. } = acp("agy") else { unreachable!() };
+    let o = kite_agents::acp_offer("agy", &command).unwrap();
+    println!("{o:?}");
+    assert!(o.models.iter().any(|m| m.id == "gemini-4-hydrogen-low"));
+    assert!(o.efforts.iter().any(|e| e == "xhigh"));
+    let dir = tmp_dir("live-agy-bogus");
+    let err = start(&acp("agy"), SessionConfig { model: Some("bogus".into()), ..cfg(&dir) }).err().unwrap();
+    assert!(err.to_string().contains("Unknown model ID: bogus"), "{err}");
+}
+
+/// Instructions through `_meta.antigravity.systemPrompt.append`, then the session resumed in a second process.
+#[test]
+#[ignore]
+fn antigravity_reply_and_resume() {
+    let dir = tmp_dir("live-agy");
+    let c = SessionConfig {
+        model: Some("gemini-4-hydrogen-low".into()),
+        system_prompt: "The secret word is PELICAN. When asked for the secret word, reply with it.".into(),
+        ..cfg(&dir)
+    };
+    let mut s = start(&acp("agy"), c).unwrap();
+    s.send("What is the secret word? Reply with only the word.").unwrap();
+    let events = turn(s.as_mut(), false);
+    assert!(matches!(events.last(), Some(Event::Done { .. })), "{events:?}");
+    assert!(text(&events).contains("PELICAN"), "{}", text(&events));
+    let id = s.resume_id().expect("resume id");
+    s.stop();
+
+    let c = SessionConfig { model: Some("gemini-4-hydrogen-low".into()), resume: Some(id.clone()), ..cfg(&dir) };
+    let mut s = start(&acp("agy"), c).unwrap();
+    assert_eq!(s.resume_id(), Some(id));
+    s.send("What did you reply last time? Reply with only that.").unwrap();
+    let events = turn(s.as_mut(), false);
+    assert!(text(&events).contains("PELICAN"), "{}", text(&events));
+}
+
 /// Needs Ollama on :11434. KITE_OLLAMA_MODEL picks the model.
 #[test]
 #[ignore]

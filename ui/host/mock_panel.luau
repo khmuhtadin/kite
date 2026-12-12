@@ -5,14 +5,19 @@ return function(H: any, mock: { [string]: any })
 	local EFFORTS = { "low", "medium", "high", "max" }
 	H.agents:update(function(list)
 		for _, a in list do
-			a.efforts = if a.kind == "claude" or a.kind == "codex" then table.clone(EFFORTS) else {}
+			a.efforts = if a.kind == "claude" or a.kind == "codex" then table.clone(EFFORTS)
+				elseif a.id == "acp:agy" then { "low", "medium", "high", "xhigh" }
+				else {}
 		end
 	end)
+	-- The last one names a model Claude Code no longer lists (its editor warns).
 	H.loadouts:set({
-		{ name = "Opus", agent = "claude-code", model = "opus", effort = "high" },
-		{ name = "Sonnet", agent = "claude-code", model = "sonnet", effort = "medium" },
+		{ name = "Opus", agent = "claude-code", model = "claude-opus-5-5", effort = "high" },
+		{ name = "Sonnet", agent = "claude-code", model = "claude-sonnet-5-5", effort = "medium" },
 		{ name = "Codex", agent = "codex", model = "gpt-5-codex", effort = "high" },
 		{ name = "Codex Mini", agent = "codex", model = "gpt-5-mini", effort = "low" },
+		{ name = "Gemini", agent = "acp:agy", model = "gemini-4-hydrogen-high", effort = "xhigh" },
+		{ name = "Opus 4.1", agent = "claude-code", model = "claude-opus-4-1", effort = "high" },
 	})
 	local PREVIEWS: { [number]: string } = {
 		[7] = "Here's the summary of Q3-report.pdf (14 pages): revenue grew 18% quarter over quarter, to $4.2M. Churn fell from 3.1% to 2.4%.",
@@ -40,8 +45,11 @@ return function(H: any, mock: { [string]: any })
 		if H.chat:peek() == nil then
 			mock.new_chat({ agent = arg.agent })
 		end
+		local a = H.agent(arg.agent)
+		local first = if a and #a.models > 0 then a.models[1].id else nil
 		editChat(function(c)
 			c.agent, c.model, c.effort = arg.agent, arg.model, arg.effort
+			c.model_used = arg.model or first
 		end)
 	end
 	mock.set_effort = function(effort: string?)
@@ -94,17 +102,21 @@ return function(H: any, mock: { [string]: any })
 			end)
 			return
 		elseif string.sub(name, 1, 8) == "loadouts" then
-			-- "loadouts" (High) or "loadouts-low", "loadouts-max"…: the popover at that effort.
+			-- "loadouts" (High) or "loadouts-low", "loadouts-max"…: the popover at that effort; "loadouts-models":
+			-- its models view.
 			before("empty")
+			local effort = string.match(name, "^loadouts%-(%a+)$")
 			editChat(function(c)
-				c.model, c.effort = "opus", string.match(name, "^loadouts%-(%a+)$") or "high"
+				c.model, c.model_used = "claude-opus-5-5", "claude-opus-5-5"
+				c.effort = if effort and effort ~= "models" then effort else "high"
 			end)
 			return
 		end
 		before(name)
 		editChat(function(c)
 			c.effort = if c.agent == "claude-code" then "high" else nil
-			c.model = if c.agent == "claude-code" then "opus" else c.model
+			c.model = if c.agent == "claude-code" then "claude-opus-5-5" else c.model
+			c.model_used = c.model
 		end)
 	end
 end

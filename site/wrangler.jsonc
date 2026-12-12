@@ -1,0 +1,8 @@
+// The landing page on Cloudflare: the built site as static files, at kite.khaisa.studio.
+// Deploy: pnpm build && npx wrangler deploy
+{
+  "name": "kite-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" },
+  "routes": [{ "pattern": "kite.khaisa.studio", "custom_domain": true }]
+}

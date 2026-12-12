@@ -23,7 +23,7 @@ use std::{
 };
 use zgx_script::{ScriptHost, Value};
 
-pub const ACTIONS: &[&str] = &["extension_open", "extension_toggle", "extension_remove", "extensions_import", "extensions_reveal"];
+pub const ACTIONS: &[&str] = &["extension_open", "extension_toggle", "extension_remove", "extensions_import", "extensions_reveal", "extension_options"];
 
 pub fn dir() -> PathBuf {
     crate::data_dir().join("Extensions")
@@ -33,27 +33,83 @@ pub fn dir() -> PathBuf {
 /// other unpacked ones. Its `key` fixes its id.
 const SWITCH_DIR: &str = "KiteExtension";
 const SWITCH_URL: &str = "https://kite-extensions.invalid/";
+/// Its id, from its `key` (in BRIDGE_JS too).
+#[cfg(test)]
+const SWITCH_ID: &str = "gddehpaoaoiijmbgbohbddgekdfaobgd";
+/// A new `key` (so a new id, here and in BRIDGE_JS) whenever SWITCH_JS changes: Chromium keeps running the worker it
+/// registered for an id, even after the extension changed on disk.
 const SWITCH_MANIFEST: &str = r#"{
   "manifest_version": 3,
   "name": "Kite",
-  "version": "1.0",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5vf26F7y0COq8VIYcx+/R+Y/8PdpFK1tQf/pekrhsgLVNoGOBghdB2xC+F5d1dJEm92kTpvRDtsL/vTZJOQ58g8Zwhn4L9NpNtf+ExtQ91PJYLsgnPPbs8Z9rExeNQoeeAXK4x7M117HO1P4uQDdcQsOYLEfIlkjwyRWN4Jo7BwMv4iBgi5QPky7K6FDX9uyAVyxr8NvOohOCcMzjaxm+BTcx2OkMwHPZrkHaV0V3Mp89d89IN2ONWnGWJY1FgF8bfLdCMaml8jnJXAgcieQuLXsK6x4Q0dMWOKCMki8SsHyo2P1Zv9hMsNJFS0fLj9ANOAliGvXnKHD8RschtM7UQIDAQAB",
-  "permissions": ["management", "cookies"],
-  "host_permissions": ["https://kite-extensions.invalid/*"],
-  "background": {"service_worker": "switch.js"}
+  "version": "3",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAszJpuHwwQqh7XG0DrBNojoiSxZr5MernupJL2TRBw66VItNTI81QSHkdSPhoow7093oF0PVrpd6u1q5gei4ehS7QFYPtgmvFfgCAL5xbbeAcru4IEu/fCcOCXP+f1eCA5Gd/k1ylEA/Wd6aFkp0yb6tO62S9beqbPSnMNwzwFhAHQFawMZklJiz6V+tWjJEItnSGzk1hXoJHI4HLRNgAmz07Hyj8czXIIfdt21VbxJRSmnSuqENBtSR0UMnuFd7OX22wMSWu4Ga09f+PrwjUwZPfIURPO+l8mEw3t3I60OOHDDw7NMKF83bxZCUTxj6MBSkouo812wPhVWdYmDsZ3wIDAQAB",
+  "permissions": ["management", "cookies", "storage"],
+  "host_permissions": ["https://kite-extensions.invalid/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "switch.js"},
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["seen.js"], "run_at": "document_start"}]
 }"#;
+/// In every page (Kite's extension's content script): tell it the page shows, or stopped showing.
+const SEEN_JS: &str = r#"(() => {
+  const tell = () => chrome.runtime.sendMessage({ kite: "seen", visible: document.visibilityState === "visible" }).catch(() => {});
+  tell();
+  document.addEventListener("visibilitychange", tell);
+})();
+"#;
 const SWITCH_JS: &str = r#"// Kite (extensions.rs): this profile's extensions are the ones its "on" cookie lists, by id.
+
 const URL = "https://kite-extensions.invalid/";
+async function ids(name) {
+  const cookie = await chrome.cookies.get({ url: URL, name });
+  return new Set(cookie && cookie.value ? cookie.value.split(".") : []);
+}
 async function apply() {
-  const cookie = await chrome.cookies.get({ url: URL, name: "on" });
-  const on = new Set(cookie ? cookie.value.split(".") : []);
+  const on = await ids("on");
+  // Kite changed these extensions' worker files at launch: Chromium runs the worker it registered until the extension
+  // restarts. Once per launch (session storage).
+  const restart = await ids("restart");
+  const restarted = (await chrome.storage.session.get("restarted")).restarted || [];
   for (const e of await chrome.management.getAll()) {
-    if (e.id !== chrome.runtime.id && e.installType === "development" && e.enabled !== on.has(e.id)) {
+    if (e.id === chrome.runtime.id || e.installType !== "development") continue;
+    if (e.enabled !== on.has(e.id)) {
       await chrome.management.setEnabled(e.id, on.has(e.id));
+    } else if (e.enabled && restart.has(e.id) && !restarted.includes(e.id)) {
+      restarted.push(e.id);
+      await chrome.storage.session.set({ restarted });
+      await chrome.management.setEnabled(e.id, false);
+      await chrome.management.setEnabled(e.id, true);
     }
   }
 }
 chrome.cookies.onChanged.addListener((change) => { if (change.cookie.domain === "kite-extensions.invalid") apply(); });
+
+// Chromium sees no browser window in Kite, so `chrome.tabs.query` finds no tab. Every page tells this extension
+// when it shows (seen.js), with the tab id Chromium gave it; extension_bridge.rs asks for them.
+async function seen() {
+  return (await chrome.storage.session.get("seen")).seen || { active: null, tabs: [] };
+}
+chrome.runtime.onMessage.addListener((m, sender) => {
+  if (!m || m.kite !== "seen" || !sender.tab) return;
+  seen().then((s) => {
+    const id = sender.tab.id;
+    s.tabs = s.tabs.filter((t) => t !== id).concat(id).slice(-200);
+    if (m.visible) s.active = id;
+    chrome.storage.session.set({ seen: s });
+  });
+});
+// The other extensions' workers (extension_bridge.rs BRIDGE_JS) ask for the pages seen, and ask Kite for what only it
+// can do: open a tab, take a picture of the page. Kite's server for those is in the "bridge" cookie: port:token.
+async function bridge(m) {
+  const cookie = await chrome.cookies.get({ url: URL, name: "bridge" });
+  const [port, token] = cookie.value.split(":");
+  const r = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", headers: { Authorization: token }, body: JSON.stringify(m) });
+  return r.json();
+}
+chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
+  if (m && m.kite === "tabs") seen().then(reply);
+  else if (m && m.kite === "bridge") bridge(m.m).then(reply, () => reply(null));
+  else return;
+  return true;
+});
 chrome.runtime.onStartup.addListener(apply);
 chrome.runtime.onInstalled.addListener(apply);
 "#;
@@ -66,6 +122,9 @@ static REGISTRY: Mutex<()> = Mutex::new(());
 
 /// The ids `--load-extension` loaded at launch: the others run after a restart.
 static LOADED: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The ids whose worker files `wrap_worker` changed at launch.
+static REWRAPPED: OnceLock<Vec<String>> = OnceLock::new();
 
 fn registry_path() -> PathBuf {
     crate::data_dir().join("extensions.json")
@@ -183,17 +242,54 @@ pub fn load_switch() -> String {
     let _ = std::fs::create_dir_all(&switch);
     let _ = std::fs::write(switch.join("manifest.json"), SWITCH_MANIFEST);
     let _ = std::fs::write(switch.join("switch.js"), SWITCH_JS);
+    let _ = std::fs::write(switch.join("seen.js"), SEEN_JS);
     adopt_orphans();
     let r = load_registry();
     let list: Vec<Extension> =
         list_in(&dir()).into_iter().filter(|e| e.manifest_version >= 3 && r.values().any(|exts| exts.contains_key(&e.id))).collect();
     let mut dirs = vec![switch.to_string_lossy().into_owned()];
+    let mut rewrapped = Vec::new();
     for e in &list {
         let _ = std::fs::remove_dir_all(e.path.join("_metadata"));
+        if wrap_worker(&e.path) {
+            rewrapped.push(e.id.clone());
+        }
         dirs.push(e.path.to_string_lossy().into_owned());
     }
     let _ = LOADED.set(list.into_iter().map(|e| e.id).collect());
+    let _ = REWRAPPED.set(rewrapped);
     dirs.join(",")
+}
+
+/// The service worker an extension's manifest names (kept there as `kite_service_worker`) gets BRIDGE_JS first: the
+/// manifest names `kite-worker.js` instead, which runs `kite-bridge.js` and then it.
+/// True when its files changed: Chromium runs the worker it registered until the extension restarts (SWITCH_JS).
+fn wrap_worker(dir: &Path) -> bool {
+    let path = dir.join("manifest.json");
+    let Some(mut manifest) = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Json>(&s).ok()) else { return false };
+    let background = &mut manifest["background"];
+    let Some(named) = background["service_worker"].as_str().map(str::to_string) else { return false };
+    if named != "kite-worker.js" {
+        background["kite_service_worker"] = json!(named);
+        background["service_worker"] = json!("kite-worker.js");
+        let _ = std::fs::write(&path, serde_json::to_string_pretty(&manifest).unwrap_or_default());
+    }
+    let Some(own) = manifest["background"]["kite_service_worker"].as_str() else { return false };
+    let own = own.trim_start_matches('/');
+    let wrapper = if manifest["background"]["type"] == "module" {
+        format!("import \"./kite-bridge.js\";\nimport {};\n", json!(format!("./{own}")))
+    } else {
+        format!("importScripts(\"kite-bridge.js\", {});\n", json!(own))
+    };
+    let bridge = format!("{}\n", crate::extension_bridge::BRIDGE_JS);
+    let mut changed = false;
+    for (file, text) in [("kite-bridge.js", bridge), ("kite-worker.js", wrapper)] {
+        if std::fs::read_to_string(dir.join(file)).ok().as_deref() != Some(text.as_str()) {
+            let _ = std::fs::write(dir.join(file), text);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Extensions in `Extensions/` that no profile has (put there before extensions were per profile) go to "default", on.
@@ -212,18 +308,23 @@ fn loaded(id: &str) -> bool {
 
 /// Main thread, once `profile`'s request context is up and after each change: tell Kite's switch extension in
 /// that profile which extensions are on there.
+/// It also tells it where the workers' requests go (extension_bridge.rs `address`), and which extensions to restart
+/// once for their new worker files (`wrap_worker`).
 pub fn apply(profile: &str) {
     let on: Vec<String> = load_registry().get(profile).into_iter().flatten().filter(|(_, on)| **on).map(|(id, _)| id.clone()).collect();
     let Some(manager) = crate::profiles::cookie_manager(profile) else { return };
-    let cookie = Cookie {
-        name: CefString::from("on"),
-        value: CefString::from(on.join(".").as_str()),
-        path: CefString::from("/"),
-        secure: 1,
-        ..Default::default()
-    };
-    if manager.set_cookie(Some(&CefString::from(SWITCH_URL)), Some(&cookie), None) != 1 {
-        eprintln!("kite: extensions: could not set the switch cookie in {profile}");
+    let restart = REWRAPPED.get().map(|ids| ids.join(".")).unwrap_or_default();
+    for (name, value) in [("on", on.join(".")), ("bridge", crate::extension_bridge::address().to_string()), ("restart", restart)] {
+        let cookie = Cookie {
+            name: CefString::from(name),
+            value: CefString::from(value.as_str()),
+            path: CefString::from("/"),
+            secure: 1,
+            ..Default::default()
+        };
+        if manager.set_cookie(Some(&CefString::from(SWITCH_URL)), Some(&cookie), None) != 1 {
+            eprintln!("kite: extensions: could not set the {name} cookie in {profile}");
+        }
     }
 }
 
@@ -432,7 +533,7 @@ pub fn invoke(name: &str, arg: &Value) {
     let profile = a["profile"].as_str().map(str::to_string).unwrap_or_else(active_profile);
     let notice = |text: String, kind: &str| agent_runner::notice(json!({"text": text, "kind": kind}));
     match name {
-        // Its popup in a peek over the page (in that profile), else its options page in a tab.
+        // Its popup in a small card over the page, sized to it (in that profile), else its options page in a tab.
         "extension_open" => {
             let Some(l) = list(&profile).into_iter().find(|l| l.extension.id == id) else {
                 return notice("This extension is not in this profile".into(), "info");
@@ -445,11 +546,21 @@ pub fn invoke(name: &str, arg: &Value) {
                 return notice(format!("{} is off in this profile", e.name), "info");
             }
             if let Some(popup) = e.popup {
-                crate::tabs::with(|t| t.open_peek_in(&format!("chrome-extension://{}/{popup}", e.id), &profile));
+                if let Some(peek) = crate::tabs::with(|t| t.open_popup("about:blank", &profile, &e.name)).flatten() {
+                    crate::extension_bridge::go(peek, format!("chrome-extension://{}/{popup}", e.id), true);
+                }
             } else if let Some(options) = e.options {
                 crate::profiles::open(&profile, &format!("chrome-extension://{}/{options}", e.id));
             } else {
                 notice(format!("{} has no popup: it works on the pages it is made for", e.name), "info");
+            }
+        }
+        // Its options page in a tab of that profile.
+        "extension_options" => {
+            let Some(l) = list(&profile).into_iter().find(|l| l.extension.id == id) else { return };
+            match l.extension.options {
+                Some(options) => crate::profiles::open(&profile, &format!("chrome-extension://{id}/{options}")),
+                None => notice(format!("{} has no options page", l.extension.name), "info"),
             }
         }
         "extension_toggle" => {
@@ -505,7 +616,8 @@ mod tests {
     #[test]
     fn switch_extension_has_a_fixed_id() {
         let manifest: Json = serde_json::from_str(SWITCH_MANIFEST).unwrap();
-        assert_eq!(extension_id(manifest["key"].as_str(), Path::new("/x")), "dbkppjpjcojjeadgkcpmljkhcghadigj");
+        assert_eq!(extension_id(manifest["key"].as_str(), Path::new("/x")), SWITCH_ID);
+        assert!(crate::extension_bridge::BRIDGE_JS.contains(SWITCH_ID));
     }
 
     #[test]

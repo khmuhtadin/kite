@@ -93,7 +93,7 @@ pub fn install() {
 /// A tab's page finished loading (pages.rs): captured a moment later, when it is the visible tab.
 pub fn page_loaded(tab: TabId) {
     if capturing() {
-        crate::engine::run_after(Duration::from_secs(2), move || capture(tab));
+        crate::engine::run_after(Duration::from_secs(2), move || crate::main_thread::run(move || capture(tab)));
     }
 }
 

@@ -57,8 +57,8 @@ pub fn post(tab: TabId, method: &str, params: Value) {
     let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
     let host = browser.host().unwrap();
     observe(tab, &host);
-    let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params}).to_string();
-    host.send_dev_tools_message(Some(message.as_bytes()));
+    let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
+    host.send_dev_tools_message(Some(message.to_string().as_bytes()));
 }
 
 impl TabCdp {
@@ -89,12 +89,19 @@ impl TabCdp {
                 reply(id, Err("CEF refused the DevTools message".into()));
             }
         });
-        // A page dialog freezes the page: report it instead of waiting out the timeout.
+        // A page dialog freezes the page, and a closed tab never answers: report them instead of waiting out the
+        // timeout.
         let mut result = Err(mpsc::RecvTimeoutError::Timeout);
         for _ in 0..300 {
             result = rx.recv_timeout(Duration::from_millis(100));
             if result.is_ok() || crate::dialogs::open_dialog(tab).is_some() {
                 break;
+            }
+            // The snapshot leaves out the peek and private tabs: those wait as before.
+            let listed = tabs::PEEK.load(Ordering::Acquire) != tab && !crate::private::is_private(tab);
+            if listed && !tabs::SNAPSHOT.lock().unwrap().iter().any(|t| t.id == tab) {
+                PENDING.lock().unwrap().remove(&id);
+                anyhow::bail!("{method}: tab {tab} is closed");
             }
         }
         PENDING.lock().unwrap().remove(&id);
@@ -146,6 +153,8 @@ wrap_dev_tools_message_observer! {
                 reply(id as i32, r);
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
+            } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extension_bridge::BINDING {
+                crate::extension_bridge::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::login::LOGIN_BINDING {
                 // Saved logins (vault.rs). The payload can hold what the user typed as a password: never logged.
                 crate::vault::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));

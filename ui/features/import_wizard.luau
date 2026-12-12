@@ -940,6 +940,8 @@ function W.welcome(): any
 	end
 	return ui.column {
 		w_full = true,
+		grow = 1,
+		min_h = 0,
 		on_mount = function()
 			H.act("scan_import_sources")
 		end,
@@ -947,52 +949,67 @@ function W.welcome(): any
 			return W.step:get() == "browsers"
 		end, function()
 			return ui.column {
-				gap = 28,
-				ui.text {
-					"WELCOME TO KITE",
-					color = C.text_muted,
-					text_size = 12,
-					weight = T.type.caps.weight,
-					letter_spacing = 12 * 0.08,
-				},
-				ui.text {
-					"A light browser with an agent that can work on your files.",
-					max_w = 880,
-					wrap = true,
-					font = T.font.display,
-					text_size = T.type.hero.size,
-					weight = T.type.hero.weight,
-					line_height = 76,
-					letter_spacing = T.type.hero.size * -0.02,
-				},
-				ui.text {
-					"Bring your tabs, bookmarks and logins from your old browser. Pick one to start.",
-					max_w = 560,
-					wrap = true,
-					color = C.text_muted,
-					text_size = 18,
-					line_height = 24,
+				grow = 1,
+				min_h = 0,
+				ui.scroll {
+					grow = 1,
+					ui.column {
+						pl = 80,
+						pr = 80,
+						pt = 56,
+						pb = 16,
+						gap = 28,
+							ui.text {
+								"WELCOME TO KITE",
+								color = C.text_muted,
+								text_size = 12,
+								weight = T.type.caps.weight,
+								letter_spacing = 12 * 0.08,
+							},
+							ui.text {
+								"A light browser with an agent that can work on your files.",
+								max_w = 880,
+								wrap = true,
+								font = T.font.display,
+								text_size = T.type.hero.size,
+								weight = T.type.hero.weight,
+								line_height = 76,
+								letter_spacing = T.type.hero.size * -0.02,
+							},
+							ui.text {
+								"Bring your tabs, bookmarks and logins from your old browser. Pick one to start.",
+								max_w = 560,
+								wrap = true,
+								color = C.text_muted,
+								text_size = 18,
+								line_height = 24,
+							},
+							ui.row {
+								gap = 16,
+								flex_wrap = "wrap",
+								ui.each(H.import_sources, function(s: any) return browserCard(s, true, true) end, { key = function(s: any)
+									return s.browser
+								end }),
+							},
+							ui.show(function()
+								for _, s in H.import_sources:get() do
+									if W.chosen:get()[s.browser] and #s.profiles > 0 and locked(s.profiles[1]) then
+										return true
+									end
+								end
+								return false
+							end, function()
+								return appear { fullDiskNote() }
+							end),
+					},
 				},
 				ui.row {
-					gap = 16,
-					flex_wrap = "wrap",
-					ui.each(H.import_sources, function(s: any) return browserCard(s, true, true) end, { key = function(s: any)
-						return s.browser
-					end }),
-				},
-				ui.show(function()
-					for _, s in H.import_sources:get() do
-						if W.chosen:get()[s.browser] and #s.profiles > 0 and locked(s.profiles[1]) then
-							return true
-						end
-					end
-					return false
-				end, function()
-					return appear { fullDiskNote() }
-				end),
-				ui.row {
-					pt = 12,
+					pl = 80,
+					pr = 80,
+					pt = 16,
+					pb = 32,
 					gap = 20,
+					shrink = 0,
 					items = "center",
 					next("Continue", ready, function()
 						W.step:set("profiles")
@@ -1003,7 +1020,7 @@ function W.welcome(): any
 				},
 			}
 		end, function()
-			return W.view()
+			return ui.scroll { grow = 1, ui.column { pl = 80, pr = 80, pt = 56, pb = 40, W.view() } }
 		end),
 	}
 end
@@ -1017,7 +1034,7 @@ function W.welcomeScreen(): any
 		overflow = "hidden",
 		bg = C.window,
 		LightGrid(),
-		ui.scroll { grow = 1, ui.column { pl = 80, pr = 80, pt = 56, pb = 40, W.welcome() } },
+		W.welcome(),
 	}
 end
 

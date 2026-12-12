@@ -81,7 +81,7 @@ fn publish() {
 /// Every 2 s: lock after a minute in the background, and keep the page hidden
 /// while a locked private tab is shown.
 fn watch() {
-    crate::engine::run_after(Duration::from_secs(2), || {
+    crate::engine::run_after(Duration::from_secs(2), || crate::main_thread::run(|| {
         let mtm = objc2::MainThreadMarker::new().unwrap();
         let active = objc2_app_kit::NSApp(mtm).isActive();
         let away = if active { None } else { Some(AWAY_SINCE.get().unwrap_or_else(Instant::now)) };
@@ -101,7 +101,7 @@ fn watch() {
             }
         });
         watch();
-    });
+    }));
 }
 
 /// Drop closed tabs from the private ones; once none is left, the in-memory session (cookies, cache) goes with

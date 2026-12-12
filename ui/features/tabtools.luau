@@ -292,12 +292,12 @@ end
 function Tabtools.header(narrow: () -> boolean): any
 	local over = ui.use_state(false)
 	return ui.row {
-		h = 20,
+		h = 24,
 		shrink = 0,
 		mx = Tabtools.PAD,
+		pl = 10,
 		pr = 4,
 		items = "center",
-		justify = "end",
 		rounded = T.radius.xs,
 		bg = function()
 			return if over:get() then C.accent_wash else C.clear
@@ -319,6 +319,9 @@ function Tabtools.header(narrow: () -> boolean): any
 			over:set(false)
 			H.act("move_to_space", { tab = p.tab, space = H.space:peek() })
 		end,
+		-- Named like Bookmarks and Chats above it, so the tabs read as a section and Tidy as its action.
+		caps("TABS"),
+		ui.div { grow = 1 },
 		ui.show(function()
 			return not narrow() or H.tidying:get()
 		end, tidyButton),
@@ -870,7 +873,7 @@ function Tabtools.folderRow(id: number): any
 	-- Another folder of the same space (or pinned area) and parent: a dragged one moves among them.
 	local function sibling(other: number): boolean
 		local a, b = folder(), H.folder(other)
-		return other ~= id and a ~= nil and b ~= nil and a.space == b.space and a.parent == b.parent
+		return other ~= id and a ~= nil and b ~= nil and a.space == b.space and a.pinned == b.pinned and a.parent == b.parent
 	end
 	-- Dragged: its place stays open in the list (the lifted copy follows the pointer), its rows folded meanwhile.
 	local lifted = ui.computed(function()
@@ -997,7 +1000,7 @@ function Tabtools.folderRow(id: number): any
 				end },
 				Menu.submenu { label = "Colour", open = ui.state("folder_color_sub", false), table.unpack(colors) },
 				ui.menu_item { "New Folder Inside", on_click = function()
-					H.act("new_folder", { name = "Folder", pinned = f ~= nil and f.space == nil, parent = id })
+					H.act("new_folder", { name = "Folder", pinned = f ~= nil and f.pinned, parent = id })
 				end },
 				ui.menu_item { if f and f.color then "Ungroup" else "Delete Folder", on_click = function()
 					H.act("delete_folder", id)
@@ -1107,7 +1110,7 @@ function Tabtools.tabMenu(id: number): { any }
 	end
 	local folders = {}
 	for _, f in H.folders:peek() do
-		if f.id ~= tab.folder and (f.space == nil or f.space == H.space:peek()) then
+		if f.id ~= tab.folder and f.space == H.space:peek() then
 			table.insert(folders, ui.menu_item { f.name, on_click = function()
 				H.act("move_to_folder", { tab = id, folder = f.id })
 			end })
@@ -1165,7 +1168,8 @@ local function peekFrame(): any
 		return ui.div(props)
 	end
 	return ui.show(function()
-		return H.peek:get() ~= nil
+		local p = H.peek:get() :: any
+		return p ~= nil and p.popup == nil
 	end, function()
 		local ref = ui.ref()
 		return ui.div {
@@ -1238,6 +1242,170 @@ local function peekFrame(): any
 				end, function()
 					return ui.div(Sh.fill({ w = 40, h = 4, rounded = 2, bg = C.field }, Sh.recipe.loading, C.accent, 0.8))
 				end),
+				B.button { "Open as Tab", size = "sm", icon = "external", on_click = function()
+					H.act("peek_to_tab")
+				end },
+				B.icon { icon = "close", tooltip = "Close", keys = "esc", on_click = function()
+					H.act("close_peek")
+				end },
+			},
+		}
+	end)
+end
+
+-- An extension's popup: a small card by the top left, sized to its page as Chrome sizes popups. Rust shows the page
+-- 12 points in from the left and 60 from the top (tabs.rs POPUP_INSET), over everything Kite draws there; so this
+-- draws only around it: the page under the popup (hidden: its picture, dimmed) in four bands, where a click closes
+-- the popup as in Chrome, a slim header above it (the extension's name, Open as Tab, close), and a hairline frame.
+local function popupFrame(): any
+	local X, TOP, HEAD = 12, 60, 40
+	local function popup(): any
+		local p = H.peek:get() :: any
+		return p and p.popup
+	end
+	-- A band of the backdrop at (left, top): the picture is laid at the content's size and shifted, so the four bands
+	-- line up as one picture.
+	local function band(rect: () -> (number, number, number, number)): any
+		local function get(i: number): number
+			local a, b, c, d = rect()
+			return ({ a, b, c, d })[i]
+		end
+		return ui.div {
+			absolute = true,
+			left = function()
+				return get(1)
+			end,
+			top = function()
+				return get(2)
+			end,
+			w = function()
+				return math.max(get(3), 0)
+			end,
+			h = function()
+				return math.max(get(4), 0)
+			end,
+			overflow = "hidden",
+			pointer_events = true,
+			on_click = function()
+				H.act("close_peek")
+			end,
+			ui.show(function()
+				local pp = popup()
+				return pp ~= nil and pp.backdrop ~= nil
+			end, function()
+				return ui.image {
+					src = function()
+						local pp = popup()
+						return pp and pp.backdrop or ""
+					end,
+					absolute = true,
+					left = function()
+						return -get(1)
+					end,
+					top = function()
+						return -get(2)
+					end,
+					w = function()
+						local pp = popup()
+						return if pp then pp.content_w else 0
+					end,
+					h = function()
+						local pp = popup()
+						return if pp then pp.content_h else 0
+					end,
+					fit = "cover",
+					object_position = { 0.5, 0 },
+				}
+			end),
+			ui.div { absolute = true, left = 0, right = 0, top = 0, bottom = 0, bg = C.scrim },
+		}
+	end
+	local function geometry(): (number, number, number, number)
+		local pp = popup()
+		if not pp then
+			return 0, 0, 0, 0
+		end
+		return pp.w, pp.h, pp.content_w, pp.content_h
+	end
+	return ui.show(function()
+		return popup() ~= nil
+	end, function()
+		local ref = ui.ref()
+		return ui.div {
+			ref = ref,
+			absolute = true,
+			left = 0,
+			right = 0,
+			top = 0,
+			bottom = 0,
+			on_mount = function()
+				if not M.reduced then
+					anime.animate(ref, { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out })
+				end
+			end,
+			-- Above, below, left of and right of the popup's page.
+			band(function()
+				local _, _, cw, _ = geometry()
+				return 0, 0, cw, TOP
+			end),
+			band(function()
+				local _, h, cw, ch = geometry()
+				return 0, TOP + h, cw, ch - TOP - h
+			end),
+			band(function()
+				local _, h = geometry()
+				return 0, TOP, X, h
+			end),
+			band(function()
+				local w, h, cw = geometry()
+				return X + w, TOP, cw - X - w, h
+			end),
+			-- A hairline just outside the page.
+			ui.div {
+				absolute = true,
+				left = X - 1,
+				top = TOP - 1,
+				w = function()
+					local w = geometry()
+					return w + 2
+				end,
+				h = function()
+					local _, h = geometry()
+					return h + 2
+				end,
+				border = 1,
+				border_color = C.line,
+				pointer_events = false,
+			},
+			ui.row {
+				absolute = true,
+				left = X,
+				top = TOP - HEAD - 6,
+				h = HEAD,
+				w = function()
+					local w = geometry()
+					return math.max(w, 300)
+				end,
+				pl = 12,
+				pr = 6,
+				gap = 8,
+				items = "center",
+				rounded = T.radius.lg,
+				bg = C.elevated,
+				border = 1,
+				border_color = C.line,
+				shadow = T.shadow.raised,
+				pointer_events = true,
+				ui.text {
+					function()
+						local p = H.peek:get() :: any
+						return if p then p.title else ""
+					end,
+					grow = 1,
+					truncate = true,
+					weight = T.type.label.weight,
+					text_size = T.type.label.size,
+				},
 				B.button { "Open as Tab", size = "sm", icon = "external", on_click = function()
 					H.act("peek_to_tab")
 				end },
@@ -1754,6 +1922,7 @@ function Tabtools.overlay(): any
 		frames(),
 		dividers(),
 		peekFrame(),
+		popupFrame(),
 		switcher(),
 		splitDrop(),
 	}

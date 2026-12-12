@@ -1,5 +1,5 @@
 //! Where each tab lives and how it was used, without CEF: spaces, pinned
-//! tabs (shown in every space), folders (nestable; a folder with a colour is a
+//! tabs (each in its space), folders (nestable; a folder with a colour is a
 //! tab group), the most-recently-used order (⌃Tab), the archive of tabs closed
 //! for being unused, and split view. tabs.rs owns one and saves it with the
 //! session (serde).
@@ -28,8 +28,12 @@ pub struct Space {
 pub struct Folder {
     pub id: FolderId,
     pub name: String,
-    /// None: the pinned area (every space).
-    pub space: Option<SpaceId>,
+    /// 0 only while loading a session saved before folders had a space of their own (it was null: the pinned area).
+    #[serde(deserialize_with = "null_as_zero")]
+    pub space: SpaceId,
+    /// In the space's pinned area.
+    #[serde(default)]
+    pub pinned: bool,
     pub parent: Option<FolderId>,
     /// Some: a tab group, tinted.
     pub color: Option<String>,
@@ -97,7 +101,75 @@ impl Default for TabModel {
     }
 }
 
+fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SpaceId, D::Error> {
+    Ok(Option::<SpaceId>::deserialize(d)?.unwrap_or(0))
+}
+
 impl TabModel {
+    /// Make a loaded session safe to use: an older build's pinned-area folders get a space, and a damaged file
+    /// (no spaces, folders that are each other's parent, split sizes that don't match the split) can't crash or hang.
+    pub fn repair(&mut self) {
+        if self.spaces.is_empty() {
+            self.spaces = Self::default().spaces;
+        }
+        if !self.spaces.iter().any(|s| s.id == self.space) {
+            self.space = self.spaces[0].id;
+        }
+        let spaces: Vec<SpaceId> = self.spaces.iter().map(|s| s.id).collect();
+        let first = spaces[0];
+        for p in &mut self.places {
+            if !spaces.contains(&p.space) {
+                p.space = first;
+            }
+        }
+        for i in 0..self.folders.len() {
+            let id = self.folders[i].id;
+            if self.folders[i].space == 0 {
+                self.folders[i].pinned = true;
+                self.folders[i].space = self.places.iter().find(|p| p.folder == Some(id)).map_or(first, |p| p.space);
+            }
+            if !spaces.contains(&self.folders[i].space) {
+                self.folders[i].space = first;
+            }
+        }
+        // A parent chain longer than the folders there are loops: cut it at this folder.
+        for i in 0..self.folders.len() {
+            let mut parent = self.folders[i].parent;
+            let mut steps = 0;
+            while let Some(id) = parent {
+                steps += 1;
+                if steps > self.folders.len() {
+                    self.folders[i].parent = None;
+                    break;
+                }
+                parent = self.folders.iter().find(|f| f.id == id).and_then(|f| f.parent);
+            }
+        }
+        // A nested folder lives where its top folder does, and a tab where its folder does.
+        for i in 0..self.folders.len() {
+            let mut top = i;
+            while let Some(parent) = self.folders[top].parent.and_then(|id| self.folders.iter().position(|f| f.id == id)) {
+                top = parent;
+            }
+            (self.folders[i].space, self.folders[i].pinned) = (self.folders[top].space, self.folders[top].pinned);
+        }
+        for p in &mut self.places {
+            match p.folder.and_then(|id| self.folders.iter().find(|f| f.id == id)) {
+                Some(f) => (p.space, p.pinned) = (f.space, f.pinned),
+                None => p.folder = None,
+            }
+        }
+        self.split.retain(|t| self.places.iter().any(|p| p.id == *t));
+        if self.split.len() < 2 || self.split.len() > MAX_SPLIT {
+            self.split.clear();
+        }
+        if self.ratios.len() != self.split.len() {
+            self.ratios = vec![1.0 / self.split.len().max(1) as f64; self.split.len()];
+        }
+        let top = self.spaces.iter().map(|s| s.id).chain(self.folders.iter().map(|f| f.id)).max().unwrap_or(0);
+        self.next = self.next.max(top + 1);
+    }
+
     fn next_id(&mut self) -> u64 {
         self.next += 1;
         self.next - 1
@@ -138,23 +210,14 @@ impl TabModel {
     pub fn used(&mut self, id: TabId, now: u64) {
         let Some(place) = self.place_mut(id) else { return };
         place.used = now;
-        let space = (!place.pinned).then_some(place.space);
-        if let Some(space) = space {
-            self.space = space;
-        }
+        self.space = place.space;
         self.mru.retain(|&t| t != id);
         self.mru.insert(0, id);
     }
 
-    /// Shown in the current space: the space's own, and the pinned ones of the space's profile.
+    /// Shown in the current space: its own tabs, pinned or not.
     pub fn visible(&self, id: TabId) -> bool {
-        self.place(id).is_some_and(|p| {
-            if p.pinned {
-                crate::profiles::of_tab(id) == crate::profiles::of_space(self.space)
-            } else {
-                p.space == self.space
-            }
-        })
+        self.place(id).is_some_and(|p| p.space == self.space)
     }
 
     /// The current space's tabs in MRU order (⌃Tab), then the never-used ones.
@@ -207,16 +270,23 @@ impl TabModel {
     }
 
     /// Delete a space (never the last one). Returns its unpinned tabs, for the
-    /// caller to close; the current space moves to the first one left.
+    /// caller to close; its pinned tabs and their folders go to the first space left, which becomes the current
+    /// one if the deleted one was.
     pub fn delete_space(&mut self, id: SpaceId) -> Vec<TabId> {
         if self.spaces.len() < 2 || !self.spaces.iter().any(|s| s.id == id) {
             return Vec::new();
         }
         self.spaces.retain(|s| s.id != id);
-        self.folders.retain(|f| f.space != Some(id));
+        let first = self.spaces[0].id;
+        self.folders.retain(|f| f.space != id || f.pinned);
+        for f in &mut self.folders {
+            if f.space == id {
+                f.space = first;
+            }
+        }
         for p in &mut self.places {
             if p.pinned && p.space == id {
-                p.space = self.spaces[0].id;
+                p.space = first;
             }
         }
         if self.space == id {
@@ -279,27 +349,23 @@ impl TabModel {
         Some(home)
     }
 
-    /// Pin a tab (last in the pinned grid) or unpin it (into the current space).
+    /// Pin a tab (last in its space's pinned grid) or unpin it.
     pub fn pin(&mut self, tab: TabId, pinned: bool) {
-        let space = self.space;
         let Some(from) = self.places.iter().position(|p| p.id == tab) else { return };
         let mut place = self.places.remove(from);
         place.folder = None;
-        if !pinned {
-            place.space = space;
-        }
         let at = if pinned && !place.pinned { self.places.iter().rposition(|p| p.pinned).map_or(0, |i| i + 1) } else { from };
         place.pinned = pinned;
         self.places.insert(at, place);
     }
 
-    /// A folder in the pinned area (`pinned`) or in the current space; with a
+    /// A folder in the current space, in its pinned area (`pinned`) or among its tabs; with a
     /// colour it is a tab group.
     pub fn new_folder(&mut self, name: &str, pinned: bool, parent: Option<FolderId>, color: Option<&str>) -> FolderId {
         let id = self.next_id();
-        let space = (!pinned).then_some(self.space);
-        let parent = parent.filter(|p| self.folders.iter().any(|f| f.id == *p && f.space == space));
-        self.folders.push(Folder { id, name: name.into(), space, parent, color: color.map(Into::into), open: true });
+        let space = self.space;
+        let parent = parent.filter(|p| self.folders.iter().any(|f| f.id == *p && f.space == space && f.pinned == pinned));
+        self.folders.push(Folder { id, name: name.into(), space, pinned, parent, color: color.map(Into::into), open: true });
         id
     }
 
@@ -334,13 +400,13 @@ impl TabModel {
 
     /// Put a tab in a folder (None: out of any). A pinned-area folder pins it.
     pub fn move_to_folder(&mut self, tab: TabId, folder: Option<FolderId>) {
-        let target = folder.and_then(|id| self.folders.iter().find(|f| f.id == id)).map(|f| f.space);
+        let target = folder.and_then(|id| self.folders.iter().find(|f| f.id == id)).map(|f| (f.space, f.pinned));
         let Some(p) = self.place_mut(tab) else { return };
         match target {
-            Some(space) => {
+            Some((space, pinned)) => {
                 p.folder = folder;
-                p.pinned = space.is_none();
-                p.space = space.unwrap_or(p.space);
+                p.pinned = pinned;
+                p.space = space;
             }
             None => p.folder = None,
         }
@@ -371,10 +437,11 @@ impl TabModel {
     }
 
     /// A folder (or tab group) dragged onto sibling folder `dst`: it goes just before it, or after it with `after`.
-    /// Only among folders of the same space (or the pinned area) and parent.
+    /// Only among folders of the same space, area (pinned or not) and parent.
     pub fn move_folder(&mut self, folder: FolderId, dst: FolderId, after: bool) {
         let (Some(from), Some(to)) = (self.folders.iter().position(|f| f.id == folder), self.folders.iter().position(|f| f.id == dst)) else { return };
-        if folder == dst || self.folders[from].space != self.folders[to].space || self.folders[from].parent != self.folders[to].parent {
+        let (a, b) = (&self.folders[from], &self.folders[to]);
+        if folder == dst || a.space != b.space || a.pinned != b.pinned || a.parent != b.parent {
             return;
         }
         let f = self.folders.remove(from);
@@ -550,6 +617,45 @@ mod tests {
     }
 
     #[test]
+    fn old_session_pinned_folders_get_a_space() {
+        let json = r#"{"spaces":[{"id":1,"name":"P","icon":"home","color":"blue"},{"id":5,"name":"W","icon":"work","color":"red"}],
+            "space":5,"places":[{"id":9,"space":5,"pinned":true,"folder":7,"used":0}],
+            "folders":[{"id":7,"name":"Pins","space":null,"parent":null,"color":null,"open":true},
+                       {"id":8,"name":"Work","space":5,"parent":null,"color":null,"open":true}],
+            "mru":[],"archive":[],"archive_hours":12,"split":[],"ratios":[],"next":10}"#;
+        let mut m: TabModel = serde_json::from_str(json).unwrap();
+        m.repair();
+        assert_eq!((m.folders[0].space, m.folders[0].pinned), (5, true));
+        assert_eq!((m.folders[1].space, m.folders[1].pinned), (5, false));
+
+        // A pinned folder's tabs in two spaces, and a folder nested in it: all go where the folder does.
+        let json = json.replace(r#""places":[{"id":9,"space":5,"pinned":true,"folder":7,"used":0}]"#,
+            r#""places":[{"id":9,"space":5,"pinned":true,"folder":7,"used":0},{"id":10,"space":1,"pinned":true,"folder":6,"used":0}]"#)
+            .replace(r#""folders":["#, r#""folders":[{"id":6,"name":"Sub","space":null,"parent":7,"color":null,"open":true},"#);
+        let mut m: TabModel = serde_json::from_str(&json).unwrap();
+        m.repair();
+        assert!(m.folders.iter().all(|f| f.space == 5));
+        assert!(m.places.iter().all(|p| p.space == 5 && p.pinned));
+    }
+
+    #[test]
+    fn damaged_session_is_repaired() {
+        let mut m = model(3);
+        m.spaces.clear();
+        m.folders.push(Folder { id: 50, name: "a".into(), space: 1, pinned: false, parent: Some(51), color: None, open: true });
+        m.folders.push(Folder { id: 51, name: "b".into(), space: 1, pinned: false, parent: Some(50), color: None, open: true });
+        m.places[0].folder = Some(50);
+        m.split = vec![1, 2];
+        m.ratios = vec![1.0];
+        m.repair();
+        assert_eq!(m.spaces.len(), 1);
+        assert!(m.unfolded(1));
+        assert_eq!(m.ratios.len(), 2);
+        assert_eq!(m.switch_space(m.spaces[0].id).is_some(), true);
+        assert!(m.next > 51);
+    }
+
+    #[test]
     fn spaces_have_their_own_tabs() {
         let mut m = model(2);
         let work = m.new_space("Work", "briefcase", "green");
@@ -583,16 +689,23 @@ mod tests {
     }
 
     #[test]
-    fn pinned_tabs_show_in_every_space() {
+    fn pinned_tabs_and_folders_stay_in_their_space() {
         let mut m = model(2);
         m.pin(1, true);
+        let docs = m.new_folder("Docs", true, None, None);
         let work = m.new_space("Work", "", "");
-        m.switch_space(work);
-        assert!(m.visible(1) && !m.visible(2));
+        assert_eq!(m.switch_space(work), None, "a new space has no tab to show");
+        assert!(!m.visible(1) && !m.visible(2));
+        m.add(3, 0);
+        m.pin(3, true);
+        assert_eq!(m.place(3).unwrap().space, work);
         m.used(1, 5);
-        assert_eq!(m.space, work, "a pinned tab keeps the space");
+        assert_eq!(m.space, 1, "showing a pinned tab shows its space");
         m.pin(1, false);
-        assert_eq!(m.place(1).unwrap().space, work);
+        assert_eq!(m.place(1).unwrap().space, 1);
+        // Deleting a space keeps its pins and their folders, in the first space left.
+        m.delete_space(1);
+        assert_eq!(m.folders.iter().find(|f| f.id == docs).unwrap().space, work);
     }
 
     #[test]
@@ -681,11 +794,9 @@ mod tests {
         m.move_before(4, 3);
         assert_eq!(pinned(&m), vec![1, 4, 3]);
         assert!(m.place(4).unwrap().folder.is_none());
-        // The order is the same in every space.
+        // A tile dropped on a tab row of another space is unpinned there, in that row's space.
         let work = m.new_space("Work", "", "");
         m.switch_space(work);
-        assert_eq!(m.mru_visible(), vec![1, 4, 3]);
-        // A tile dropped on a tab row is unpinned there, in that row's space.
         m.add(5, 0);
         m.move_before(4, 5);
         assert_eq!(pinned(&m), vec![1, 3]);

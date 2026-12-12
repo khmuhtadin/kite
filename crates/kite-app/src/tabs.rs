@@ -50,12 +50,22 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub static SNAPSHOT: Mutex<Vec<TabInfo>> = Mutex::new(Vec::new());
 /// The session as saved at quit (store_glue::save_session): `{model, tabs, active}`.
 pub static SESSION: Mutex<serde_json::Value> = Mutex::new(serde_json::Value::Null);
+/// When quitting started (the log times each step of it).
+pub static QUIT_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// The saved session was read back (restore): until then, saving would overwrite it with an empty one.
+pub static RESTORED: AtomicBool = AtomicBool::new(false);
 /// The peek's browser id (0: none), for its Esc (KiteKeyboard).
-static PEEK: AtomicU64 = AtomicU64::new(0);
+pub static PEEK: AtomicU64 = AtomicU64::new(0);
 /// Points between split panes.
 const SPLIT_GAP: f64 = 6.0;
 /// Points between the content's edges and a peek (its top room holds the peek's header card: tabtools.luau).
 const PEEK_INSET: (f64, f64) = (20.0, 74.0);
+/// An extension popup's page: in from the content's left, and from its top (under the popup's header; tabtools.luau
+/// `popupFrame`).
+const POPUP_INSET: (f64, f64) = (12.0, 60.0);
+/// Chrome's popup limits.
+const POPUP_MIN: (i32, i32) = (25, 25);
+const POPUP_MAX: (i32, i32) = (800, 600);
 
 pub fn next_id() -> TabId {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
@@ -76,6 +86,8 @@ pub enum Ev {
     /// A link ⇧-clicked: open it in a peek over the page.
     Peek(String),
     ClosePeek,
+    /// An extension popup's page wants this size (on_auto_resize).
+    PopupSize(TabId, f64, f64),
     /// The page uses the camera or microphone.
     Capturing(TabId, bool),
     /// A page took the keyboard (a click in it): a split pane becomes the active tab.
@@ -261,6 +273,11 @@ pub struct Tabs {
     pub model: TabModel,
     /// The page a link ⇧-clicked opened over the active one.
     peek: Option<Tab>,
+    /// Some: the peek is an extension's popup, this size (points): a small card by the top left, sized to its page
+    /// as Chrome sizes popups (CEF's auto-resize, `on_auto_resize`).
+    popup: Option<(f64, f64)>,
+    /// The popup's extension, for its header.
+    popup_name: String,
     /// ⌃Tab: the tabs in MRU order and the one picked so far.
     switcher: Option<(Vec<TabId>, usize)>,
     /// tidy_tabs is asking the agent.
@@ -283,6 +300,8 @@ impl Tabs {
             quitting: false,
             model: TabModel::default(),
             peek: None,
+            popup: None,
+            popup_name: String::new(),
             switcher: None,
             tidying: false,
             closed: Vec::new(),
@@ -360,6 +379,13 @@ impl Tabs {
             }
             Ev::Peek(url) => self.open_peek(&url),
             Ev::ClosePeek => self.close_peek(),
+            Ev::PopupSize(id, w, h) => {
+                if self.popup.is_some() && self.peek_id() == Some(id) {
+                    self.popup = Some((w, h));
+                    self.layout();
+                    self.publish_model();
+                }
+            }
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
             Ev::Focused(id) => {
                 if self.active != Some(id) && self.peek.is_none() && self.active.is_some_and(|a| self.model.split.contains(&a)) && self.model.split.contains(&id) {
@@ -483,8 +509,16 @@ impl Tabs {
         set("kite.archive_hours", json!(m.archive_hours));
         let split_shown = self.active.is_some_and(|a| m.split.contains(&a));
         set("kite.split", json!({"tabs": m.split, "ratios": m.ratios, "shown": split_shown, "gap": SPLIT_GAP}));
+        // A popup's size in Kite's UI points (the app's zoom over AppKit's).
+        let zoom = crate::zoom::ui();
+        let backdrop = self.active.and_then(|a| self.tabs.iter().find(|t| t.id == a)).and_then(|t| t.preview.clone());
+        let (cw, ch) = (self.container.bounds().size.width, self.container.bounds().size.height);
+        let popup = self.popup_size(cw, ch).map(|(w, h)| {
+            json!({"w": w / zoom, "h": h / zoom, "content_w": cw / zoom, "content_h": ch / zoom, "backdrop": backdrop})
+        });
         let peek = self.peek.as_ref().map(|p| {
-            json!({"id": p.id, "url": p.url, "title": if p.title.is_empty() { &p.url } else { &p.title }, "loading": p.loading})
+            let title = if self.popup.is_some() { &self.popup_name } else if p.title.is_empty() { &p.url } else { &p.title };
+            json!({"id": p.id, "url": p.url, "title": title, "loading": p.loading, "popup": popup})
         });
         set("kite.peek", json!(peek));
         let switcher = self.switcher.as_ref().map(|(tabs, index)| json!({"tabs": tabs, "index": index}));
@@ -513,6 +547,7 @@ impl Tabs {
     fn restore(&mut self, saved: serde_json::Value) {
         if let Ok(model) = serde_json::from_value::<TabModel>(saved["model"].clone()) {
             self.model = model;
+            self.model.repair();
         }
         self.closed = serde_json::from_value(saved["closed"].clone()).unwrap_or_default();
         // Settings › General › On startup "Open a new tab": only pinned tabs and folders come back.
@@ -545,6 +580,7 @@ impl Tabs {
             None => self.open(next_id(), NEW_TAB_URL),
         }
         self.publish_model();
+        RESTORED.store(true, Ordering::Release);
     }
 
     /// A tab with no browser yet (an import's): it wakes when selected. The caller puts it in the model.
@@ -596,7 +632,12 @@ impl Tabs {
         let view = unsafe { Retained::retain(handle) }.expect("browser view");
         view.setAutoresizingMask(FULL_SIZE);
         view.setFrame(bounds);
-        let devtools = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id)))?;
+        let Some(devtools) = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id))) else {
+            // Nothing would own the browser: it must close, or quit waits for it forever.
+            view.setHidden(true);
+            crate::dialogs::close_browser(&browser);
+            return None;
+        };
         Some(Live { browser, view, _devtools: devtools })
     }
 
@@ -690,8 +731,14 @@ impl Tabs {
             show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
-            let (x, y) = (PEEK_INSET.0 * zoom, PEEK_INSET.1 * zoom);
-            let frame = NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)));
+            let frame = match self.popup_size(w, h) {
+                // By the top left, under its header.
+                Some((pw, ph)) => NSRect::new(NSPoint::new(POPUP_INSET.0 * zoom, h - POPUP_INSET.1 * zoom - ph), NSSize::new(pw, ph)),
+                None => {
+                    let (x, y) = (PEEK_INSET.0 * zoom, PEEK_INSET.1 * zoom);
+                    NSRect::new(NSPoint::new(x, x), NSSize::new((w - 2.0 * x).max(1.0), (h - x - y).max(1.0)))
+                }
+            };
             show(live, frame, !covered, !covered, false);
         }
     }
@@ -831,8 +878,9 @@ impl Tabs {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
         let Some(live) = tab.live.take() else { return };
         crate::cdp::forget(id);
+        crate::dialogs::forget(id);
         live.view.setHidden(true);
-        live.browser.host().unwrap().close_browser(1);
+        crate::dialogs::close_browser(&live.browser);
         tab.loading = false;
         tab.progress = 0.0;
         if let Some(image) = &tab.picture {
@@ -869,8 +917,9 @@ impl Tabs {
         let order: Vec<TabId> = self.order().into_iter().filter(|&t| self.model.visible(t) && t != id).collect();
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return false };
         if let Some(live) = tab.live.take() {
+            crate::dialogs::forget(id);
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         if !home.is_empty() {
             tab.url = home;
@@ -913,10 +962,11 @@ impl Tabs {
         self.model.remove(id);
         crate::orchestra::forget_tab(id);
         crate::cdp::forget(id);
+        crate::dialogs::forget(id);
         crate::profiles::forget_tab(id);
         if let Some(live) = &tab.live {
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         if tab.shot_shown {
             self.host.image(&format!("shot{id}"), None);
@@ -1030,15 +1080,15 @@ impl Tabs {
         self.open_peek_in(url, &profile);
     }
 
-    /// A peek in `profile` (an extension's popup: the default profile, where extensions load).
-    pub fn open_peek_in(&mut self, url: &str, profile: &str) {
+    /// A peek in `profile` (an extension's popup: the default profile, where extensions load). Returns its id.
+    pub fn open_peek_in(&mut self, url: &str, profile: &str) -> Option<TabId> {
         if self.quitting {
-            return;
+            return None;
         }
         self.close_peek();
         let id = next_id();
         crate::profiles::set_tab(id, profile);
-        let Some(live) = self.create_browser(id, url) else { return };
+        let live = self.create_browser(id, url)?;
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);
         tab.loading = true;
@@ -1046,16 +1096,52 @@ impl Tabs {
         PEEK.store(id, Ordering::Release);
         self.changed();
         self.focus_page();
+        Some(id)
+    }
+
+    /// An extension's popup: a peek that is a small card sized to its page (as in Chrome), not the large one.
+    pub fn open_popup(&mut self, url: &str, profile: &str, name: &str) -> Option<TabId> {
+        // The page under it is hidden (a page draws over Kite's own views, the popup's header too): its picture,
+        // taken now while it still shows, stands in for it.
+        let active = self.active;
+        if let Some(t) = self.tabs.iter_mut().find(|t| Some(t.id) == active) {
+            if let Some(live) = &t.live {
+                t.preview = Some(crate::previews::capture_preview(t.id, &live.browser));
+            }
+        }
+        let id = self.open_peek_in(url, profile)?;
+        if let Some(host) = self.browser(id).and_then(|b| b.host()) {
+            let min = Size { width: POPUP_MIN.0, height: POPUP_MIN.1 };
+            let max = Size { width: POPUP_MAX.0, height: POPUP_MAX.1 };
+            host.set_auto_resize_enabled(1, Some(&min), Some(&max));
+        }
+        self.popup = Some((360.0, 480.0));
+        self.popup_name = name.to_string();
+        self.changed();
+        Some(id)
+    }
+
+    /// The popup's size in content `w` x `h` (AppKit points): never past the content's edges.
+    fn popup_size(&self, w: f64, h: f64) -> Option<(f64, f64)> {
+        let zoom = crate::zoom::ui();
+        let (x, y) = (POPUP_INSET.0 * zoom, POPUP_INSET.1 * zoom);
+        self.popup.map(|(pw, ph)| (pw.min(w - 2.0 * x).max(1.0), ph.min(h - y - x).max(1.0)))
+    }
+
+    pub fn peek_id(&self) -> Option<TabId> {
+        self.peek.as_ref().map(|p| p.id)
     }
 
     pub fn close_peek(&mut self) {
+        self.popup = None;
         let Some(peek) = self.peek.take() else { return };
         PEEK.store(0, Ordering::Release);
         crate::cdp::forget(peek.id);
+        crate::dialogs::forget(peek.id);
         crate::profiles::forget_tab(peek.id);
         if let Some(live) = &peek.live {
             live.view.setHidden(true);
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
         self.changed();
         self.focus_page();
@@ -1064,6 +1150,13 @@ impl Tabs {
     /// The peek becomes a tab of its own, browser and all.
     pub fn peek_to_tab(&mut self) {
         let Some(peek) = self.peek.take() else { return };
+        // A popup becomes a whole tab: its page fills it again.
+        if self.popup.take().is_some() {
+            if let Some(host) = peek.live.as_ref().and_then(|l| l.browser.host()) {
+                host.set_auto_resize_enabled(0, None, None);
+                host.was_resized();
+            }
+        }
         PEEK.store(0, Ordering::Release);
         let id = peek.id;
         self.tabs.push(peek);
@@ -1109,8 +1202,9 @@ impl Tabs {
     }
 
     /// A tab's browser, for CDP (cdp.rs).
+    /// A tab's browser, or the peek's.
     pub fn browser(&self, id: TabId) -> Option<Browser> {
-        self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
+        self.tabs.iter().chain(&self.peek).find(|t| t.id == id).and_then(|t| t.live.as_ref().map(|l| l.browser.clone()))
     }
 
     /// Every open page's browser, the peek's too.
@@ -1134,7 +1228,9 @@ impl Tabs {
             self.open(next_id(), &url);
             return;
         };
-        browser.main_frame().unwrap().load_url(Some(&CefString::from(url.as_str())));
+        if let Some(frame) = browser.main_frame() {
+            frame.load_url(Some(&CefString::from(url.as_str())));
+        }
         self.update(id, |t| t.set_url(url));
         self.layout();
         self.focus_page();
@@ -1143,8 +1239,9 @@ impl Tabs {
     /// Run JavaScript in the active page's main frame (no result).
     pub fn eval(&self, code: &str) {
         if let Some(browser) = self.active_browser() {
-            let frame = browser.main_frame().unwrap();
-            frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+            if let Some(frame) = browser.main_frame() {
+                frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+            }
         }
     }
 
@@ -1213,6 +1310,7 @@ impl Tabs {
             return;
         }
         self.quitting = true;
+        *QUIT_AT.lock().unwrap() = Some(std::time::Instant::now());
         crate::popups::close_all();
         // The window closes once the last browser has (Ev::Closed).
         let peek = self.peek.take();
@@ -1222,7 +1320,7 @@ impl Tabs {
             return;
         }
         for live in live {
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
     }
 
@@ -1231,7 +1329,7 @@ impl Tabs {
         crate::popups::close_all();
         let peek = self.peek.take();
         for live in self.tabs.drain(..).chain(peek).filter_map(|t| t.live) {
-            live.browser.host().unwrap().close_browser(1);
+            crate::dialogs::close_browser(&live.browser);
         }
     }
 
@@ -1299,17 +1397,27 @@ fn host(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or("")
 }
 
+/// Whether the text starts with a dotted IPv4 address (a port or path may follow).
+fn is_ipv4(text: &str) -> bool {
+    let host = text.split(['/', '?', '#', ':']).next().unwrap_or("");
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// What was typed: a URL as is, a host gets https, anything else a search.
 pub fn fix_url(text: &str) -> String {
     let text = text.trim();
     if text.contains("://") || text.starts_with("about:") || text.starts_with("data:") {
         return text.to_string();
     }
+    if text.starts_with('/') {
+        return format!("file://{text}");
+    }
     let host_like = !text.contains(' ')
         && (text.contains('.') || text.starts_with("localhost"))
         && !text.ends_with('.');
     if host_like {
-        let scheme = if text.starts_with("localhost") || text.starts_with("127.") { "http" } else { "https" };
+        let scheme = if text.starts_with("localhost") || is_ipv4(text) { "http" } else { "https" };
         return format!("{scheme}://{text}");
     }
     let mut query = String::new();
@@ -1392,6 +1500,13 @@ wrap_display_handler! {
             if let Some(url) = url {
                 send(Ev::FaviconUrl(self.tab, url));
             }
+        }
+
+        fn on_auto_resize(&self, _browser: Option<&mut Browser>, new_size: Option<&Size>) -> i32 {
+            if let Some(size) = new_size {
+                send(Ev::PopupSize(self.tab, size.width as f64, size.height as f64));
+            }
+            1
         }
 
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
@@ -1510,7 +1625,10 @@ wrap_life_span_handler! {
             1
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                crate::dialogs::closed(browser);
+            }
             LIVE_BROWSERS.fetch_sub(1, Ordering::AcqRel);
             crate::permissions::forget_tab(self.tab);
             send(Ev::Closed);
@@ -1644,7 +1762,7 @@ const PLAYING_JS: &str =
 
 /// Checks for idle tabs once a minute, from now on.
 pub fn start_sleep_timer() {
-    crate::engine::run_after(Duration::from_secs(60), || {
+    crate::engine::run_after(Duration::from_secs(60), || crate::main_thread::run(|| {
         let busy = crate::agent_runner::busy_chats();
         let taken = crate::agent_runner::taken_over_tabs();
         with(|t| {
@@ -1653,7 +1771,7 @@ pub fn start_sleep_timer() {
             t.release_agent_tabs(&busy, &taken);
         });
         start_sleep_timer();
-    });
+    }));
 }
 
 fn devtools(browser: &Browser, id: i32, method: &str, params: serde_json::Value) {
@@ -1738,6 +1856,12 @@ mod tests {
         assert_eq!(fix_url("example.com"), "https://example.com");
         assert_eq!(fix_url("localhost:3000"), "http://localhost:3000");
         assert_eq!(fix_url("kite browser"), "https://www.google.com/search?q=kite+browser");
+        assert_eq!(fix_url("192.168.1.1:8080/x"), "http://192.168.1.1:8080/x");
+        assert_eq!(fix_url("1.2.3.4.5"), "https://1.2.3.4.5");
+        assert_eq!(fix_url("/tmp/a b.html"), "file:///tmp/a b.html");
+        assert_eq!(fix_url("file:///tmp/a.html"), "file:///tmp/a.html");
+        assert_eq!(fix_url("about:blank"), "about:blank");
+        assert_eq!(fix_url("café.com"), "https://café.com");
         assert_eq!(fix_url("a&b"), "https://www.google.com/search?q=a%26b");
     }
 

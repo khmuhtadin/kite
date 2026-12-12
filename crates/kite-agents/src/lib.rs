@@ -20,6 +20,8 @@ pub mod orchestra;
 mod proc;
 pub mod sessions;
 
+pub use acp::{offer as acp_offer, AcpOffer};
+pub use claude::MODELS as CLAUDE_MODELS;
 pub use codex::models as codex_models;
 pub use detect::detect;
 pub use oneshot::one_shot;
@@ -40,6 +42,14 @@ pub struct Installed {
     pub signed_in: Option<bool>,
 }
 
+/// A model an agent offers (ui/host/contract.luau `AgentModel`): `id` is what the agent takes, `name` how the UI
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentModel {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SessionConfig {
     /// Project folder the agent works in.
@@ -47,10 +57,17 @@ pub struct SessionConfig {
     /// Kite MCP server (Streamable HTTP). Empty = no browser tools.
     pub mcp_url: String,
     pub mcp_token: String,
+    /// A model id the agent offers. ACP: `session/set_model` (or the `model` config option); an id the agent
+    /// rejects fails the start. None: the agent's default.
     pub model: Option<String>,
-    /// Reasoning effort: "low" | "medium" | "high" | "max" (a loadout's). Claude `--effort`, Codex
-    /// `model_reasoning_effort` ("max" is its "xhigh"); other agents ignore it. None: the agent's default.
+    /// Reasoning effort, one of `efforts(kind)` ("low" | "medium" | "high" | "max") or, for ACP agents, of their
+    /// `AcpOffer.efforts` (Antigravity's "xhigh"). Claude `--effort`, Codex `model_reasoning_effort` (its own levels,
+    /// as is), ACP the `thought_level` option as is (agents without one ignore it). None: the agent's default.
     pub effort: Option<String>,
+    /// Instructions (a loadout's) for this session. Only ACP reads it: Antigravity gets them appended to its
+    /// system prompt (`_meta.antigravity.systemPrompt.append`), other ACP agents before the first prompt.
+    /// Other drivers ignore it; their caller puts instructions in the prompt.
+    pub system_prompt: String,
     pub api_key: Option<String>,
     /// Continue this conversation (`Session::resume_id` of an earlier process).
     pub resume: Option<String>,
@@ -91,6 +108,8 @@ pub enum Event {
     /// The agent waits until [`Session::respond`] is called with this id.
     Permission { id: String, action: kite_perm::Action },
     Done { cost_usd: Option<f64> },
+    /// The model the agent says it runs (its full id).
+    Model(String),
     Error(String),
 }
 
@@ -118,7 +137,8 @@ pub trait Session: Send {
     }
 }
 
-/// The efforts an agent kind takes (`SessionConfig.effort`); empty: none.
+/// The efforts Claude Code and Codex take (`SessionConfig.effort`); empty: none. An ACP agent's efforts are its
+/// own, read from it: `acp_offer(..).efforts`.
 pub fn efforts(kind: &AgentKind) -> &'static [&'static str] {
     match kind {
         AgentKind::ClaudeCode | AgentKind::Codex => &["low", "medium", "high", "max"],

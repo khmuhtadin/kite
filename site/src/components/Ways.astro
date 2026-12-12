@@ -1,0 +1,337 @@
+---
+import Label from './Label.astro';
+import Agent from './Agent.astro';
+
+// Each job: who does it, what the panel lists, what it asks, and the page it happens on.
+const jobs = [
+  { agent: 'Claude Code', prompt: 'Copy this page’s style into tokens.css', title: 'Copy this page’s style', rows: ['Read the page', 'Picked 8 colors, 1 font', 'Write tokens.css'], question: 'Write the tokens.css file?', page: 'site' },
+  { agent: 'Codex', prompt: 'Compare three laptop prices and make a table', title: 'Compare laptop prices', rows: ['Opened 3 tabs', 'Read 3 prices', 'Write prices.md'], question: 'Save prices.md to the Desktop?', page: 'shop' },
+  { agent: 'Gemini', prompt: 'Fill in this sign-up form from my notes', title: 'Fill the sign-up form', rows: ['Read notes.md', 'Filled 3 fields', 'Press Sign up'], question: 'Press the Sign up button?', page: 'form' },
+  { agent: 'OpenCode', prompt: 'Check my pull request and fix the failing test', title: 'Fix the failing test', rows: ['Read the pull request', 'Ran the tests', 'Edit src/cart.ts'], question: 'Edit src/cart.ts?', page: 'pr' },
+];
+---
+
+<section id="ways" class="bg-raised py-24 lg:py-30" data-ways>
+  <div class="wrap flex flex-col gap-14">
+    <div class="flex flex-col gap-5">
+      <Label>Ways to use Kite</Label>
+      <h2 class="statement">Give it a job. <span>Watch it happen.</span></h2>
+    </div>
+
+    <div class="grid gap-8 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
+      <div class="flex flex-col gap-2" role="tablist" aria-label="Jobs">
+        {
+          jobs.map((j, i) => (
+            <button type="button" role="tab" id={`job-${i}`} aria-controls={`run-${i}`} aria-selected={i === 0 ? 'true' : 'false'} class="job" data-job={i}>
+              <span class="text-lg leading-[26px]">{j.prompt}</span>
+              <span class="flex items-center justify-between text-sm text-muted">
+                <span class="flex items-center gap-2"><Agent name={j.agent} />{j.agent}</span>
+                <span class="flex gap-1" aria-hidden="true" data-progress>
+                  {Array.from({ length: 6 }, () => <span class="sq" style="width:6px;height:6px" />)}
+                </span>
+              </span>
+            </button>
+          ))
+        }
+      </div>
+
+      <div class="window">
+        {
+          jobs.map((j, i) => (
+            <div class="run" role="tabpanel" id={`run-${i}`} aria-labelledby={`job-${i}`} hidden={i !== 0} data-run>
+              <div class="page" data-page>
+                {j.page === 'site' && (
+                  <div class="flex flex-col items-start gap-3.5">
+                    <p class="text-[11px] font-semibold tracking-[0.1em] text-muted">MOKAPIN.COM</p>
+                    <p class="max-w-sm text-[28px] font-bold leading-[34px] tracking-[-0.02em] xl:text-[34px] xl:leading-10">Free 3D Device Mockup Generator</p>
+                    <p class="max-w-sm text-[15px] leading-[22px] text-muted">Upload a screenshot, set the angle and lighting, download a 2K PNG.</p>
+                    <span class="rounded-full bg-paper px-[18px] py-2.5 text-sm font-semibold text-ink" data-target>Create Mockup</span>
+                  </div>
+                )}
+                {j.page === 'shop' && (
+                  <div class="flex w-full max-w-md flex-col gap-3">
+                    <p class="text-[11px] font-semibold tracking-[0.1em] text-muted">3 TABS</p>
+                    <p class="text-2xl font-bold tracking-[-0.02em]">Laptop Air 14, 16 GB</p>
+                    {[['Shop one', '14.899.000'], ['Shop two', '14.299.000'], ['Shop three', '15.150.000']].map(([shop, price], n) => (
+                      <p class="flex items-center justify-between rounded-lg bg-ink px-4 py-3 text-[15px]" data-target={n === 1 ? '' : undefined}>
+                        {shop}
+                        <span class="tabular-nums text-muted">Rp {price}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {j.page === 'form' && (
+                  <div class="flex w-full max-w-sm flex-col gap-3">
+                    <p class="text-2xl font-bold tracking-[-0.02em]">Create your account</p>
+                    {[['Name', 'Rina Wijaya'], ['Email', 'rina@example.com'], ['City', 'Bandung']].map(([field, value]) => (
+                      <p class="flex flex-col gap-1.5 text-[13px] text-muted">
+                        {field}
+                        <span class="rounded-lg bg-ink px-3.5 py-2.5 text-[15px] text-paper ring-1 ring-line-strong">{value}</span>
+                      </p>
+                    ))}
+                    <span class="mt-1 self-start rounded-lg bg-paper px-[18px] py-2.5 text-sm font-semibold text-ink" data-target>Sign up</span>
+                  </div>
+                )}
+                {j.page === 'pr' && (
+                  <div class="flex w-full max-w-md flex-col gap-3">
+                    <p class="text-[11px] font-semibold tracking-[0.1em] text-muted">PULL REQUEST 42</p>
+                    <p class="text-2xl font-bold tracking-[-0.02em]">Round the cart total once</p>
+                    {[['build', 'passed', true], ['lint', 'passed', true], ['test: checkout', 'failing', false]].map(([check, state, ok]) => (
+                      <p class="flex items-center gap-3 rounded-lg bg-ink px-4 py-3 text-[15px]" data-target={ok ? undefined : ''}>
+                        <span class="sq" style={`background:${ok ? 'var(--color-done)' : 'var(--color-accent)'}`} />
+                        {check}
+                        <span class="ml-auto text-muted">{state}</span>
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <span class="cursor" data-cursor aria-hidden="true">
+                  <i></i>
+                  <b><Agent name={j.agent} size={12} />{j.agent}</b>
+                </span>
+              </div>
+
+              <div class="panel">
+                <p class="pb-1 text-[15px] font-semibold">{j.title}</p>
+                {
+                  j.rows.map((r, n) => (
+                    <p class="tool" data-at={n + 1}>
+                      <span class="sq sq-lit" data-status />
+                      <span class="truncate">{r}</span>
+                      <span class="ml-auto shrink-0 text-xs text-muted" data-state>done</span>
+                    </p>
+                  ))
+                }
+                <div class="ask" data-at="5">
+                  <p class="text-sm font-semibold">{j.question}</p>
+                  <p class="flex gap-2 text-[13px] font-semibold">
+                    <span class="allow rounded-lg bg-accent px-3.5 py-[7px]" data-allow>Allow</span>
+                    <span class="deny rounded-lg bg-surface px-3.5 py-[7px]">Deny</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .job {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding: 18px 20px;
+    border-radius: 10px;
+    text-align: left;
+    color: var(--color-muted);
+    background: rgb(255 255 255 / 0.04);
+    transition:
+      background-color 150ms ease-out,
+      color 150ms ease-out,
+      scale 150ms ease-out;
+  }
+  .job:active {
+    scale: 0.98;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .job:hover {
+      background: rgb(255 255 255 / 0.07);
+    }
+  }
+  .job[aria-selected='true'] {
+    background: var(--color-surface);
+    color: var(--color-paper);
+  }
+  .job :global(.sq) {
+    transition: background-color 200ms ease-out;
+  }
+
+  .window {
+    padding: 10px;
+    border-radius: 16px;
+    background: var(--color-ink);
+    box-shadow: 0 0 0 1px var(--color-line-strong);
+  }
+  .run {
+    display: grid;
+    gap: 10px;
+    min-height: 480px;
+  }
+  .run[hidden] {
+    display: none;
+  }
+  @media (width >= 48rem) {
+    .run {
+      grid-template-columns: minmax(0, 1fr) 280px;
+    }
+  }
+  .page {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 28px;
+    border-radius: 8px;
+    background: var(--color-raised);
+    overflow: hidden;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 10px 10px;
+  }
+  .tool {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: 8px;
+    background: var(--color-raised);
+    font-size: 14px;
+  }
+  .tool :global(.sq) {
+    transition: background-color 200ms ease-out;
+  }
+  .ask {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 8px;
+    background: var(--color-raised);
+    box-shadow: 0 0 0 1px rgb(204 0 89 / 0.5);
+  }
+  .allow,
+  .deny {
+    transition:
+      background-color 150ms ease-out,
+      color 150ms ease-out,
+      opacity 150ms ease-out;
+  }
+  .run[data-allowed] .allow {
+    background: rgb(92 214 160 / 0.14);
+    color: var(--color-done);
+  }
+  .run[data-allowed] .deny {
+    opacity: 0;
+  }
+
+  /* The agent's cursor: an orange square with its name. */
+  .cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transform: translate(var(--cx, 300px), var(--cy, 60px));
+    transition: transform 800ms var(--ease-brand);
+    pointer-events: none;
+  }
+  .cursor i {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--color-agent);
+    box-shadow: 0 0 0 2px #fff;
+    transition: scale 150ms ease-out;
+  }
+  .run[data-click] .cursor i {
+    scale: 0.8;
+  }
+  .cursor b {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--color-agent);
+    color: var(--color-ink);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* While a job plays, its lines arrive one at a time. */
+  .run[data-playing] [data-at] {
+    opacity: 0;
+    transform: translateY(8px);
+    transition:
+      opacity 250ms var(--ease-enter),
+      transform 250ms var(--ease-enter);
+  }
+  .run[data-playing] :global([data-at].on) {
+    opacity: 1;
+    transform: none;
+  }
+</style>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-ways]')!;
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-job]')];
+  const runs = [...root.querySelectorAll<HTMLElement>('[data-run]')];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // When each step of a job starts, in ms: three tool rows, the click, the question, Allow.
+  const TIMES = [0, 400, 1200, 2100, 3000, 3500, 4800];
+  let timers: number[] = [];
+
+  // Draw job `i` as it stands at `step` (0 nothing yet, 6 allowed and finished).
+  function draw(i: number, step: number) {
+    const run = runs[i];
+    run.querySelectorAll<HTMLElement>('[data-at]').forEach((el) => el.classList.toggle('on', Number(el.dataset.at) <= step));
+    run.querySelectorAll<HTMLElement>('.tool').forEach((row, n) => {
+      const last = n === 2;
+      const done = last ? step >= 6 : step > n + 1;
+      row.querySelector<HTMLElement>('[data-status]')!.style.background = done ? 'var(--color-done)' : '';
+      row.querySelector('[data-state]')!.textContent = done ? 'done' : last ? 'waiting for you' : 'working';
+    });
+    run.toggleAttribute('data-allowed', step >= 6);
+    run.toggleAttribute('data-click', step === 4);
+    run.querySelector('[data-allow]')!.textContent = step >= 6 ? 'Allowed' : 'Allow';
+    tabs[i].querySelectorAll('[data-progress] .sq').forEach((sq, n) => sq.classList.toggle('sq-lit', n < step));
+    // From the second row on, the cursor is on what the agent acts on.
+    const page = run.querySelector<HTMLElement>('[data-page]')!;
+    const target = run.querySelector<HTMLElement>('[data-target]')!;
+    const cursor = run.querySelector<HTMLElement>('[data-cursor]')!;
+    if (step >= 2) {
+      const a = page.getBoundingClientRect();
+      const b = target.getBoundingClientRect();
+      // On its right end, but never so far that the name is cut off.
+      const x = Math.min(b.left - a.left + b.width - 22, a.width - cursor.offsetWidth - 8);
+      cursor.style.setProperty('--cx', `${x}px`);
+      cursor.style.setProperty('--cy', `${b.top - a.top + b.height / 2 - 4}px`);
+    } else {
+      cursor.style.removeProperty('--cx');
+      cursor.style.removeProperty('--cy');
+    }
+  }
+
+  function select(i: number, play: boolean) {
+    timers.forEach(clearTimeout);
+    timers = [];
+    tabs.forEach((t, n) => t.setAttribute('aria-selected', String(n === i)));
+    runs.forEach((r, n) => {
+      r.hidden = n !== i;
+      r.removeAttribute('data-playing');
+    });
+    if (!play || still) return draw(i, 6);
+    runs[i].setAttribute('data-playing', '');
+    TIMES.forEach((ms, step) => timers.push(window.setTimeout(() => draw(i, step), ms)));
+  }
+
+  tabs.forEach((tab, i) => tab.addEventListener('click', () => select(i, true)));
+  select(0, false);
+  // The first job plays once, the first time the window is really on screen.
+  const seen = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) return;
+      seen.disconnect();
+      select(0, true);
+    },
+    { threshold: 0.6 },
+  );
+  seen.observe(root.querySelector('.window')!);
+</script>

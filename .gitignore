@@ -2,3 +2,5 @@ target/
 /vendor/cef/
 *.app
 .DS_Store
+.termul/
+.wrangler/

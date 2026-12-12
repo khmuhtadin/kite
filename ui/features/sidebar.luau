@@ -35,7 +35,7 @@ type Tab = contract.Tab
 
 local C, S, M = T.color, T.size, T.motion
 local PAD = Tabtools.PAD
-local GAP = 8 -- between the sidebar's sections
+local GAP = 16 -- between the sidebar's sections: twice a row's inner spacing, so each section reads as a group
 local Sidebar = {}
 
 -- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
@@ -1268,12 +1268,10 @@ local function splitRow(): any
 	}
 end
 
--- The pinned tiles: one row of tiles while they fit (at least 30 points each), wrapping after; three across at
--- most when there are few.
+-- The pinned tiles: three across, wrapping after.
 local GRID_GAP, TILE_H = 8, 40
 local function gridColumns(): number
-	local fit = math.max(math.floor((Sidebar.width() - 2 * PAD + GRID_GAP) / (30 + GRID_GAP)), 1)
-	return math.min(math.max(#Tabtools.pinned:get(), 3), fit)
+	return 3
 end
 local function tileWidth(): number
 	local n = gridColumns()
@@ -1426,7 +1424,7 @@ local function pinnedTile(id: number): any
 	}))) }
 end
 
--- Pinned tabs (in every space) as a grid of tiles. A tab dragged over it (a tile, or a row of the list) takes the
+-- The space's pinned tabs as a grid of tiles. A tab dragged over it (a tile, or a row of the list) takes the
 -- cell under the pointer, the other tiles making room as it moves; let go, it is pinned there. Dragged off the
 -- grid, the tiles go back. With none pinned it is empty.
 local function pinnedGrid(): any
@@ -1816,7 +1814,7 @@ local function appMenuItems(): { any }
 	}
 end
 
--- The sidebar's content, as tall as its column: its sections 8 apart, 12 in from its sides.
+-- The sidebar's content, as tall as its column: its sections GAP apart, 12 in from its sides.
 local height = ui.state("sidebar_height", 800)
 function Sidebar.view(): any
 	return ui.column {
@@ -1873,7 +1871,7 @@ function Sidebar.view(): any
 			h = 36,
 			shrink = 0,
 			mx = PAD,
-			mb = GAP,
+			mb = 8,
 			items = "center",
 			on_navigate = function(e: any)
 				H.act("space_step", if e.direction == "forward" then 1 else -1)

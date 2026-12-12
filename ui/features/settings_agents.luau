@@ -18,14 +18,14 @@ local P = {}
 
 type Preset = { name: string, logo: string, base_url: string, model: string, pitch: string, keys: string? }
 local KEYS: { Preset } = {
-	{ name = "OpenRouter", logo = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-4.5", pitch = "Models from many labs on one key.", keys = "https://openrouter.ai/settings/keys" },
-	{ name = "OpenAI", logo = "openai", base_url = "https://api.openai.com/v1", model = "gpt-5", pitch = "OpenAI's API, billed to your key.", keys = "https://platform.openai.com/api-keys" },
-	{ name = "Anthropic", logo = "claude", base_url = "https://api.anthropic.com/v1", model = "claude-sonnet-4-5", pitch = "Claude models through Anthropic's API, billed to your key.", keys = "https://console.anthropic.com/settings/keys" },
-	{ name = "Gemini", logo = "gemini", base_url = "https://generativelanguage.googleapis.com/v1beta/openai", model = "gemini-2.5-pro", pitch = "Gemini models through Google AI Studio, billed to your key.", keys = "https://aistudio.google.com/apikey" },
-	{ name = "xAI", logo = "xai", base_url = "https://api.x.ai/v1", model = "grok-4", pitch = "Grok models through xAI's API, billed to your key.", keys = "https://console.x.ai" },
+	{ name = "OpenRouter", logo = "openrouter", base_url = "https://openrouter.ai/api/v1", model = "anthropic/claude-sonnet-5.5", pitch = "Models from many labs on one key.", keys = "https://openrouter.ai/settings/keys" },
+	{ name = "OpenAI", logo = "openai", base_url = "https://api.openai.com/v1", model = "gpt-6.3-astra", pitch = "OpenAI's API, billed to your key.", keys = "https://platform.openai.com/api-keys" },
+	{ name = "Anthropic", logo = "claude", base_url = "https://api.anthropic.com/v1", model = "claude-sonnet-5-5", pitch = "Claude models through Anthropic's API, billed to your key.", keys = "https://console.anthropic.com/settings/keys" },
+	{ name = "Gemini", logo = "gemini", base_url = "https://generativelanguage.googleapis.com/v1beta/openai", model = "gemini-4-carbon", pitch = "Gemini models through Google AI Studio, billed to your key.", keys = "https://aistudio.google.com/apikey" },
+	{ name = "xAI", logo = "xai", base_url = "https://api.x.ai/v1", model = "grok-4.7", pitch = "Grok models through xAI's API, billed to your key.", keys = "https://console.x.ai" },
 }
 local LOCAL: { Preset } = {
-	{ name = "Ollama", logo = "ollama", base_url = "http://localhost:11434/v1", model = "qwen3:14b", pitch = "Models running in Ollama on this Mac." },
+	{ name = "Ollama", logo = "ollama", base_url = "http://localhost:11434/v1", model = "qwen4:35b-a3b", pitch = "Models running in Ollama on this Mac." },
 	{ name = "LM Studio", logo = "lmstudio", base_url = "http://localhost:1234/v1", model = "local-model", pitch = "Models running in LM Studio on this Mac." },
 }
 local presetNames: { [string]: boolean } = {}
@@ -52,6 +52,40 @@ local function saved(name: string): any
 		end
 	end
 	return nil
+end
+
+-- The saved provider's `/models` list (`kite.providers[].models`, its saved model first); empty: none listed.
+local function listed(list: { any }, name: string): { any }
+	for _, p in list do
+		if p.name == name and p.models and #p.models > 1 then
+			return p.models
+		end
+	end
+	return {}
+end
+
+-- The Model field: a select over the provider's list once it is saved and its endpoint listed models, else free text.
+local function modelField(save: () -> ()): any
+	return ui.show(function()
+		return #listed(H.providers:get(), form.name:get()) > 0
+	end, function()
+		local options = {}
+		for _, m in listed(H.providers:peek(), form.name:peek()) do
+			table.insert(options, { m.id, m.id })
+		end
+		return ui.column {
+			gap = 7,
+			grow = 1,
+			basis = 0,
+			min_w = 0,
+			ui.text { "Model", color = C.text_secondary, text_size = T.type.label.size, weight = T.type.label.weight },
+			K.select { label = "Model", value = form.model, options = options, on_pick = function(id: any)
+				form.model:set(id)
+			end, w = 240 },
+		}
+	end, function()
+		return Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1, on_enter = save }
+	end)
 end
 
 local function open(at: string, p: { name: string, base_url: string, model: string })
@@ -93,7 +127,7 @@ local function providerForm(kind: string): any
 		if kind == "custom" then Field { label = "Name", value = form.name, placeholder = "Groq, my vLLM box…" } else nil,
 		ui.row {
 			gap = 12,
-			Field { label = "Model", value = form.model, placeholder = "provider/model", mono = true, grow = 1, on_enter = save },
+			modelField(save),
 			Field { label = "Base URL", value = form.base_url, placeholder = "https://…/v1", mono = true, grow = 1, on_enter = save },
 		},
 		if kind ~= "local"

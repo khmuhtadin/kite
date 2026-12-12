@@ -7,6 +7,7 @@ local C, S = T.color, T.size
 
 return ui.component(function(props: { label: string, value: any, placeholder: string?, hint: string?, secure: boolean?, mono: boolean?, grow: number?, on_enter: (() -> ())? }): any
 	local focused = ui.use_state(false)
+	local hint = props.hint or (if props.secure and props.placeholder ~= "" then props.placeholder else nil)
 	return ui.column {
 		gap = 7,
 		grow = props.grow,
@@ -16,7 +17,8 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 		ui.input {
 			label = props.label,
 			value = props.value,
-			placeholder = props.placeholder,
+			-- zgx masks a password field's placeholder too: a secure field shows it as the hint instead.
+			placeholder = if props.secure then nil else props.placeholder,
 			placeholder_color = C.text_muted,
 			secure = props.secure,
 			w_full = true,
@@ -49,6 +51,6 @@ return ui.component(function(props: { label: string, value: any, placeholder: st
 				return false
 			end,
 		},
-		if props.hint then ui.text { props.hint, color = C.text_muted, text_size = T.type.small.size, wrap = true } else nil,
+		if hint then ui.text { hint, color = C.text_muted, text_size = T.type.small.size, wrap = true } else nil,
 	}
 end)

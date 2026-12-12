@@ -186,6 +186,18 @@ fn icon_cache(b: &Browser) -> Vec<u8> {
     png
 }
 
+/// Registers the images once CEF can decode them, then publishes (main thread).
+fn publish_sources(images: Vec<(String, Vec<u8>)>, list: Vec<Json>) {
+    if !crate::sidebar::CEF_READY.load(std::sync::atomic::Ordering::Acquire) {
+        crate::engine::run_after(std::time::Duration::from_millis(250), move || publish_sources(images, list));
+        return;
+    }
+    for (name, png) in images {
+        crate::sidebar::register_png(&name, &png);
+    }
+    agent_runner::set_shared("kite.import_sources", Json::Array(list));
+}
+
 /// `kite.import_sources` (a worker thread reads; the main thread registers the images and publishes).
 fn scan() {
     std::thread::spawn(|| {
@@ -211,12 +223,7 @@ fn scan() {
                 .collect();
             list.push(json!({"browser": b.id, "name": b.name, "icon": format!("host:browser-{}", b.id), "profiles": profiles}));
         }
-        main_thread::run(move || {
-            for (name, png) in images {
-                crate::sidebar::register_png(&name, &png);
-            }
-            agent_runner::set_shared("kite.import_sources", Json::Array(list));
-        });
+        main_thread::run(move || publish_sources(images, list));
     });
 }
 
@@ -389,6 +396,10 @@ fn import_item(item: &Item, keys: &mut Keys) -> Json {
         }
         publish_progress(|p| p["current"]["done"] = json!(total));
     }
+    // An import without tabs still gets the profile's space.
+    if !steps.contains(&"tabs") {
+        import_tabs(&found, k, &profile);
+    }
     result["errors"] = json!(errors);
     result
 }
@@ -549,11 +560,12 @@ fn tabs_of(nodes: &[Node], out: &mut Vec<(String, String)>) {
     }
 }
 
-/// Put a profile's tabs in the model: Favorites and pinned session tabs into the pinned grid (`pins`); each source
-/// space into a Kite space of the same name in `profile` (`spaces`; made when there is none) with its pinned tabs
-/// (`pins`) and folders, and its open tabs (`open_tabs`); open tabs not in a space, or all of them when spaces are
-/// not imported, into a space named after the profile (`home`: name, colour). A URL already in the same place is
-/// not added again. `space_profile`: the profile a space's new tabs open in.
+/// Put a profile's tabs in the model. The profile gets a space named after it (`home`: name, colour; made when
+/// there is none, even with nothing to put in it): Favorites and pinned session tabs go to its pinned grid (`pins`), and so do the open
+/// tabs not in a space, or all of them when spaces are not imported. Each source space goes into a Kite space of the
+/// same name in `profile` (`spaces`; made when there is none) with its pinned tabs (`pins`) and folders, and its
+/// open tabs (`open_tabs`). A URL already in the same place is not added again. `space_profile`: the profile a
+/// space's new tabs open in.
 pub(crate) fn place(
     model: &mut TabModel,
     existing: &[(u64, String)],
@@ -567,14 +579,16 @@ pub(crate) fn place(
     let shown = model.space;
     let mut urls: Vec<(u64, String)> = existing.to_vec();
     let mut out = Placed::default();
+    let home = space_for(model, &mut out, home.0, "globe", home.1, space_profile, profile);
     if kinds.pins {
         let mut favorites = Vec::new();
         tabs_of(&layout.favorites, &mut favorites);
         for (url, title) in favorites {
-            if urls.iter().any(|(id, u)| *u == url && model.place(*id).is_some_and(|p| p.pinned)) {
+            if urls.iter().any(|(id, u)| *u == url && model.place(*id).is_some_and(|p| p.pinned && p.space == home)) {
                 continue;
             }
             let id = next_id();
+            model.space = home;
             model.add(id, now());
             model.pin(id, true);
             urls.push((id, url.clone()));
@@ -597,11 +611,8 @@ pub(crate) fn place(
         out.pinned += fill(model, &mut out.tabs, &mut urls, space, None, &pinned, next_id);
         out.open_tabs += fill(model, &mut out.tabs, &mut urls, space, None, &open, next_id);
     }
-    if !homeless.0.is_empty() || !homeless.1.is_empty() {
-        let space = space_for(model, &mut out, home.0, "globe", home.1, space_profile, profile);
-        out.pinned += fill(model, &mut out.tabs, &mut urls, space, None, &homeless.0, next_id);
-        out.open_tabs += fill(model, &mut out.tabs, &mut urls, space, None, &homeless.1, next_id);
-    }
+    out.pinned += fill(model, &mut out.tabs, &mut urls, home, None, &homeless.0, next_id);
+    out.open_tabs += fill(model, &mut out.tabs, &mut urls, home, None, &homeless.1, next_id);
     model.space = shown;
     out
 }
@@ -646,7 +657,7 @@ fn fill(
                 n += 1;
             }
             Node::Folder { name, children } => {
-                let found = model.folders.iter().find(|f| f.name == *name && f.space == Some(space) && f.parent == folder).map(|f| f.id);
+                let found = model.folders.iter().find(|f| f.name == *name && f.space == space && !f.pinned && f.parent == folder).map(|f| f.id);
                 let id = found.unwrap_or_else(|| model.new_folder(name, false, folder, None));
                 n += fill(model, tabs, urls, space, Some(id), children, next_id);
             }
@@ -743,10 +754,11 @@ mod tests {
         let url_of = |id: u64| existing.iter().find(|(i, _)| *i == id).unwrap().1.clone();
         let pinned: Vec<String> = model.places.iter().filter(|p| p.pinned).map(|p| url_of(p.id)).collect();
         assert_eq!(pinned, ["https://mail.google.com/"]);
+        assert!(model.places.iter().all(|p| !p.pinned || p.space == home.id), "Favorites are pinned in the profile's space");
         let in_work: Vec<String> = model.places.iter().filter(|p| p.space == work.id && !p.pinned).map(|p| url_of(p.id)).collect();
         assert_eq!(in_work, ["https://linear.app/", "https://docs.rs/", "https://today.com/"]);
         let docs = model.folders.iter().find(|f| f.name == "Docs").unwrap();
-        assert_eq!(docs.space, Some(work.id));
+        assert_eq!((docs.space, docs.pinned), (work.id, false));
         let docs_tab = model.places.iter().find(|p| url_of(p.id) == "https://docs.rs/").unwrap();
         assert_eq!(docs_tab.folder, Some(docs.id));
         assert!(model.places.iter().any(|p| p.space == home.id && url_of(p.id) == "https://loose.com/"));
@@ -766,6 +778,12 @@ mod tests {
         assert_eq!((p.pinned, p.spaces, p.open_tabs), (0, 0, 2));
         assert_eq!(model.spaces.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Personal", "Arc Work"]);
         assert!(model.places.iter().all(|p| !p.pinned));
+        // With nothing to place, the profile still gets its space.
+        let mut empty = TabModel::default();
+        let none = Kinds { pins: false, spaces: false, open_tabs: false, ..all() };
+        let p = run(&mut empty, &mut Vec::new(), &mut HashMap::new(), none, &mut next);
+        assert_eq!((p.new_spaces.len(), p.tabs.len()), (1, 0));
+        assert_eq!(empty.spaces[1].name, "Arc Work");
         // A space of the same name in another profile is not reused.
         let mut other = TabModel::default();
         other.new_space("Arc Work", "globe", "blue");

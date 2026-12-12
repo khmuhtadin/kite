@@ -699,9 +699,50 @@ local function sheet(): any
 		local d = activeDialog()
 		local text = ui.state("page_dialog_text", d.default)
 		text:set(d.default)
+		local password = ui.state("page_dialog_password", "")
+		password:set("")
 		local leave = d.kind == "beforeunload"
+		local auth = d.kind == "auth"
 		local function answer(accept: boolean)
-			H.act("respond_dialog", { tab = d.tab, accept = accept, text = if d.kind == "prompt" then text:peek() else nil })
+			H.act("respond_dialog", {
+				tab = d.tab,
+				accept = accept,
+				text = if d.kind == "prompt" or auth then text:peek() else nil,
+				password = if auth then password:peek() else nil,
+			})
+		end
+		local function field(label: string, value: any, secure: boolean, first: boolean): any
+			local input = ui.input {
+				label = label,
+				value = value,
+				secure = secure,
+				h = S.field,
+				px = 12,
+				rounded = T.radius.md,
+				bg = C.inset,
+				border = 1,
+				border_color = C.line,
+				color = C.text,
+				caret_color = C.accent,
+				focus = { border_color = C.accent },
+				autofocus = first,
+				on_key = function(e)
+					if e.key == "Enter" then
+						answer(true)
+						return true
+					end
+					return false
+				end,
+			}
+			-- The sign-in's fields are named above them, not by a placeholder: zgx masks a password's placeholder too.
+			if d.kind == "prompt" then
+				return input
+			end
+			return ui.column {
+				gap = 7,
+				ui.text { label, color = C.text_secondary, text_size = T.type.label.size, weight = T.type.label.weight },
+				input,
+			}
 		end
 		local card = ui.ref()
 		local scrim = ui.ref()
@@ -757,7 +798,7 @@ local function sheet(): any
 					ui.text { site(d.url), font = T.font.mono, truncate = true },
 				},
 				ui.text {
-					if leave then "Leave this page?" elseif d.kind == "prompt" then "This page asks" else "This page says",
+					if leave then "Leave this page?" elseif auth then "Sign in" elseif d.kind == "prompt" then "This page asks" else "This page says",
 					font = T.font.display,
 					text_size = T.type.heading.size,
 					weight = 500,
@@ -768,29 +809,9 @@ local function sheet(): any
 					color = C.text_secondary,
 					line_height = 21,
 				},
-				if d.kind == "prompt"
-					then ui.input {
-						label = "Answer",
-						value = text,
-						h = S.field,
-						px = 12,
-						rounded = T.radius.md,
-						bg = C.inset,
-						border = 1,
-						border_color = C.line,
-						color = C.text,
-						caret_color = C.accent,
-						focus = { border_color = C.accent },
-						autofocus = true,
-						on_key = function(e)
-							if e.key == "Enter" then
-								answer(true)
-								return true
-							end
-							return false
-						end,
-					}
-					else nil,
+				if d.kind == "prompt" then field("Answer", text, false, true) else nil,
+				if auth then field("User name", text, false, true) else nil,
+				if auth then field("Password", password, true, false) else nil,
 				ui.row {
 					gap = 8,
 					pt = 4,
@@ -799,9 +820,9 @@ local function sheet(): any
 						answer(false)
 					end },
 					B.button {
-						if leave then "Leave" elseif d.kind == "alert" then "OK" else "OK",
+						if leave then "Leave" elseif auth then "Sign In" else "OK",
 						tone = if leave then "danger" else "primary",
-						autofocus = d.kind ~= "prompt",
+						autofocus = d.kind ~= "prompt" and not auth,
 						on_click = function()
 							answer(true)
 						end,

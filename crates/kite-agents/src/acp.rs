@@ -464,3 +464,19 @@ mod tests {
         assert_eq!(flying.load(Ordering::Relaxed), 2);
     }
 }
+
+/// What an ACP agent offers at `session/new` (its models, efforts and modes). W1 fills it in; until then empty.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AcpOffer {
+    /// The agent's models, its current (default) one first.
+    pub models: Vec<crate::AgentModel>,
+    /// Its `thought_level` values, in its order; empty: no effort choice.
+    pub efforts: Vec<String>,
+    /// Its session modes (ids).
+    pub modes: Vec<String>,
+}
+
+/// Start agent `name` (`command`), read what `session/new` offers, stop it. TODO(W1): implement.
+pub fn offer(_name: &str, _command: &[String]) -> anyhow::Result<AcpOffer> {
+    Ok(AcpOffer::default())
+}

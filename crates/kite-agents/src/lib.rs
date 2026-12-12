@@ -20,6 +20,7 @@ pub mod orchestra;
 mod proc;
 pub mod sessions;
 
+pub use acp::{offer as acp_offer, AcpOffer};
 pub use codex::models as codex_models;
 pub use detect::detect;
 pub use oneshot::one_shot;
@@ -38,6 +39,14 @@ pub struct Installed {
     pub path: PathBuf,
     pub version: String,
     pub signed_in: Option<bool>,
+}
+
+/// A model an agent offers (ui/host/contract.luau `AgentModel`): `id` is what the agent takes, `name` how the UI
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentModel {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default)]

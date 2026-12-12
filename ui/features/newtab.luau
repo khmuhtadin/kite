@@ -214,6 +214,8 @@ local function suggestions(shown: any, sel: any, go: (url: string) -> ()): any
 	end)
 end
 
+local compact = ui.state("newtab_compact", false)
+
 local function bar(): any
 	local focused = ui.state("newtab_focused", false)
 	local sel = ui.state("newtab_sel", 0)
@@ -253,7 +255,7 @@ local function bar(): any
 				value = Newtab.text,
 				-- Shorter in a split pane, so it fits on one line.
 				placeholder = function()
-					local narrow = H.split:get().shown
+					local narrow = compact:get()
 					if agentMode() then
 						return if narrow then "Ask…" else "Ask the agent to do anything"
 					end
@@ -312,7 +314,9 @@ local function bar(): any
 					return false
 				end,
 			},
-			mic(),
+			ui.show(function()
+				return not compact:get()
+			end, mic),
 			modeToggle(),
 		},
 		suggestions(shown, sel, go),
@@ -346,6 +350,10 @@ function Newtab.view(): any
 		end
 		return Tabtools.pane(width:get(), i)
 	end
+	ui.effect(function()
+		local _, w = box()
+		compact:set(w > 0 and w < 560)
+	end)
 	return ui.div {
 		absolute = true,
 		left = 0,
@@ -373,7 +381,7 @@ function Newtab.view(): any
 			bottom = 0,
 			-- Narrower in a split pane.
 			px = function()
-				return if H.split:get().shown then 20 else 48
+				return if compact:get() then 20 else 48
 			end,
 			pb = 72,
 			gap = 28,

@@ -54,6 +54,11 @@ impl AcpSession {
         let preface = Arc::new(Mutex::new(if opened.system_prompt { String::new() } else { cfg.system_prompt.clone() }));
 
         let (tx, rx) = channel();
+        // The model it runs: the one Kite set, else its default (first in its offer).
+        let used = cfg.model.clone().or_else(|| read_offer(&opened.reply).models.first().map(|m| m.id.clone()));
+        if let Some(m) = used {
+            let _ = tx.send(Event::Model(m));
+        }
         let pending: Pending = Arc::default();
         let terminals: Terminals = Arc::default();
         let in_flight = Arc::new(AtomicU64::new(0));

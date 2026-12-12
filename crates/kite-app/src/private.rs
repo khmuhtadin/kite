@@ -9,7 +9,6 @@ use crate::tabs::{self, TabId};
 use block2::RcBlock;
 use cef::*;
 use objc2::{msg_send, rc::Retained, runtime::{AnyClass, AnyObject, Bool}};
-use objc2_app_kit::NSView;
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
@@ -24,7 +23,6 @@ static PRIVATE: LazyLock<Mutex<HashSet<TabId>>> = LazyLock::new(Default::default
 
 thread_local! {
     static CONTEXT: RefCell<Option<RequestContext>> = const { RefCell::new(None) };
-    static CONTAINER: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
     static LOCKED: Cell<bool> = const { Cell::new(false) };
     static AWAY_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -37,9 +35,16 @@ pub fn is_private(tab: TabId) -> bool {
     PRIVATE.lock().unwrap().contains(&tab)
 }
 
-/// The view holding every tab's page (main.rs), hidden while locked.
-pub fn set_container(view: Retained<NSView>) {
-    CONTAINER.with(|c| *c.borrow_mut() = Some(view));
+/// Main thread only. A split can contain any mixture of public and private pages.
+pub fn is_locked(id: TabId) -> bool {
+    LOCKED.get() && is_private(id)
+}
+
+fn set_locked(locked: bool) {
+    LOCKED.set(locked);
+    // Change native visibility and redact the UI before returning to the event loop.
+    tabs::with(|t| t.private_lock_changed());
+    publish();
 }
 
 pub fn install() {
@@ -75,11 +80,15 @@ pub fn request_context(tab: TabId) -> Option<RequestContext> {
 fn publish() {
     let mut list: Vec<TabId> = PRIVATE.lock().unwrap().iter().copied().collect();
     list.sort();
-    crate::pages::publish("kite.private", json!({"tabs": list, "locked": LOCKED.get()}));
+    // These calls run on the main thread outside CEF callbacks, like Tabs::publish.
+    // Do not queue an old lock value behind a newer tab snapshot.
+    if let Some(host) = crate::pages::host() {
+        let value = json!({"tabs": list, "locked": LOCKED.get()});
+        host.shared("kite.private", zgx_script::Value::Nil).set(zgx_script::Value::from_json(&value.to_string()).unwrap());
+    }
 }
 
-/// Every 2 s: lock after a minute in the background, and keep the page hidden
-/// while a locked private tab is shown.
+/// Every 2 s: lock after a minute in the background. Visibility is enforced on every layout.
 fn watch() {
     crate::engine::run_after(Duration::from_secs(2), || crate::main_thread::run(|| {
         let mtm = objc2::MainThreadMarker::new().unwrap();
@@ -87,19 +96,9 @@ fn watch() {
         let away = if active { None } else { Some(AWAY_SINCE.get().unwrap_or_else(Instant::now)) };
         AWAY_SINCE.set(away);
         if !LOCKED.get() && away.is_some_and(|t| t.elapsed() >= LOCK_AFTER) && !PRIVATE.lock().unwrap().is_empty() {
-            LOCKED.set(true);
-            publish();
+            set_locked(true);
         }
         forget_closed();
-        let shown_private = tabs::with(|t| t.active_id()).flatten().is_some_and(is_private);
-        let hide = LOCKED.get() && shown_private;
-        CONTAINER.with(|c| {
-            if let Some(view) = c.borrow().as_ref() {
-                if view.isHidden() != hide {
-                    view.setHidden(hide);
-                }
-            }
-        });
         watch();
     }));
 }
@@ -134,15 +133,7 @@ pub fn unlock() {
     let reply = RcBlock::new(move |ok: Bool, _error: *mut AnyObject| {
         let _ = &keep;
         if ok.as_bool() {
-            crate::main_thread::run(|| {
-                LOCKED.set(false);
-                publish();
-                CONTAINER.with(|c| {
-                    if let Some(view) = c.borrow().as_ref() {
-                        view.setHidden(false);
-                    }
-                });
-            });
+            crate::main_thread::run(|| set_locked(false));
         }
     });
     // LAPolicyDeviceOwnerAuthentication (2): Touch ID, else the password.

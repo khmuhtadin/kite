@@ -4,6 +4,7 @@
 -- suggestions under the field); Agent starts a full-screen chat with it. Tab switches the mode, ⌘↵ always
 -- asks the agent, and the mode is remembered. The mic dictates into the field (hold to talk).
 local T = require("../kit/tokens")
+local Focus = require("../kit/focus")
 local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local LightGrid = require("../kit/lightgrid")
@@ -57,12 +58,12 @@ end
 
 -- Give the field the keyboard (⌘T; the view also takes it as it mounts).
 function Newtab.focus()
-	ui.after(30, function()
+	ui.after(30, Focus.guard(function()
 		local el = field:get()
 		if el then
 			el:focus()
 		end
-	end)
+	end))
 end
 
 local function agentMode(): boolean
@@ -275,6 +276,7 @@ local function bar(): any
 				focus = { border = 0 },
 				on_mount = Newtab.focus,
 				on_focus = function()
+					Focus.claim()
 					focused:set(true)
 				end,
 				on_blur = function()

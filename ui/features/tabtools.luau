@@ -24,7 +24,8 @@ local Tabtools = {}
 -- Set by the new-tab page (newtab.luau, which needs this module): give its field the keyboard.
 Tabtools.focusNewTab = function() end
 -- Set by sidebar.luau: all entry points must use the same peek reset and native resize hold.
-Tabtools.toggleSidebar = function() end
+Tabtools.toggleSidebar = function(_preference: boolean?) end
+Tabtools.sidebarWidth = function(): number return H.sidebar_width:get() end
 
 -- Space and group colours are names (tokens.luau `group_colors`, `group_tint`).
 Tabtools.COLORS = T.group_colors
@@ -907,7 +908,7 @@ function Tabtools.folderRow(id: number): any
 		drag_preview = function()
 			local f = folder()
 			return ui.row(Tabtools.lifted {
-				w = H.sidebar_width:peek() - Tabtools.PAD - inset(),
+				w = Tabtools.sidebarWidth() - Tabtools.PAD - inset(),
 				h = S.tab_row,
 				px = 10,
 				gap = 10,
@@ -1472,8 +1473,15 @@ function Tabtools.favicon(id: number, size: number): any
 			return if t then t.favicon or "" else ""
 		end, w = size, h = size, rounded = 3 }
 	end, function()
-		local t = H.tab(id)
-		return Tabtools.monogram(if t then t.url else "", size)
+		-- The row may stay mounted with no icon across a private lock. Rebuild
+		-- its static letter and colour when the host is redacted or restored.
+		local function name(): string
+			local t = H.tab(id)
+			return if t then host(t.url) else ""
+		end
+		return ui.switch(name, {}, function()
+			return Tabtools.monogram(name(), size)
+		end)
 	end)
 end
 

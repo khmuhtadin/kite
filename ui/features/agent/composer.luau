@@ -9,6 +9,7 @@
 -- confirmation toggle (red: this chat skips every approval) and the model pill (loadouts and reasoning).
 -- While you've taken over, a banner stands in for it: hand back, with what you did. The draft is kept per tab.
 local T = require("../../kit/tokens")
+local Focus = require("../../kit/focus")
 local B = require("../../kit/button")
 local Icons = require("../../kit/icons")
 local Menu = require("../../kit/menu")
@@ -800,6 +801,7 @@ local function composer(size: number): any
 				text_size = T.type.body.size,
 				line_height = LINE,
 				on_focus = function()
+					Focus.claim()
 					focused:set(true)
 				end,
 				on_blur = function()

@@ -4,6 +4,7 @@
 -- the agent uses (the window's one web view, placed here) with a tab per agent tab of the chat and its subagents
 -- (each closes with its ×) and a Live tab showing them all live. The right pane resizes from its left edge and folds away. Esc goes back.
 local T = require("../kit/tokens")
+local Focus = require("../kit/focus")
 local B = require("../kit/button")
 local Tip = require("../kit/tooltip")
 local Icons = require("../kit/icons")
@@ -29,6 +30,8 @@ local Full = {}
 
 -- The reading measure of the conversation.
 local MEASURE = 760
+local LIST, CHAT, PANE = 248, 400, 260
+Full.chatMin = CHAT
 
 -- The open chat is full-screen (and AI is on).
 Full.on = ui.computed(function(): boolean
@@ -40,7 +43,15 @@ Full.paneOpen = ui.persist("full_pane_open", true)
 -- What the right pane shows: "live" (a live picture of each agent tab) or "page" (the web view).
 Full.paneMode = ui.state("full_pane_mode", "live")
 
+local focusOnEntry = Focus.guard(Composer.focus)
+
 function Full.commands()
+	-- Capture intent when entering, not when the previous view finishes leaving.
+	ui.effect(function()
+		if Full.on:get() then
+			focusOnEntry = Focus.guard(Composer.focus)
+		end
+	end)
 	ui.command { id = "agent_fullscreen", title = "Full-Screen Chat", menu = "View", key = "cmd+shift+f", run = function()
 		H.act("agent_fullscreen")
 	end }
@@ -257,7 +268,7 @@ end
 
 local function left(): any
 	return ui.column {
-		w = 248,
+		w = LIST,
 		shrink = 0,
 		h_full = true,
 		px = 12,
@@ -277,7 +288,7 @@ local function left(): any
 			tooltip_delay = M.tooltip_delay,
 			on_click = function()
 				Header.newChat()
-				ui.after(50, Composer.focus)
+				ui.after(50, Focus.guard(Composer.focus))
 			end,
 		},
 		listRow {
@@ -307,7 +318,7 @@ local function left(): any
 				end),
 				sectionHead("Chats", Full.chatsOpen, function()
 					Header.newChat()
-					ui.after(50, Composer.focus)
+					ui.after(50, Focus.guard(Composer.focus))
 				end),
 				ui.show(Full.chatsOpen, function()
 					return ui.each(chatKeys, chatRow, {
@@ -340,7 +351,12 @@ end
 
 -- ── Top bar: project › chat, the pane and the way out ───────────────────────────────────────────────────────────
 
-local function topBar(): any
+-- Keep the composer mounted when the sidebar folds. If there isn't room for all
+-- three columns, the same controls open temporary drawers below this bar.
+local function topBar(room: any, drawer: any): any
+	local function toggle(which: string)
+		drawer:set(if drawer:peek() == which then "" else which)
+	end
 	return ui.row {
 		w_full = true,
 		h = S.titlebar,
@@ -348,15 +364,24 @@ local function topBar(): any
 		window_drag = true,
 		items = "center",
 		gap = 10,
-		pl = 40,
+		pl = function() return if room:get() < LIST + CHAT then 12 else 40 end,
 		pr = 8,
+		ui.show(function()
+			return room:get() < LIST + CHAT
+		end, function()
+			return B.icon { icon = "sidebar", tooltip = "Chats and projects", on_click = function()
+				toggle("chats")
+			end }
+		end),
 		ui.text {
 			function()
 				local chat = H.chat:get() :: any
 				local p = if chat then H.project(chat.project) else nil
 				return if p then p.name else "No project"
 			end,
-			shrink = 0,
+			max_w = "30%",
+			min_w = 0,
+			truncate = true,
 			color = C.text_muted,
 			text_size = 13,
 		},
@@ -378,7 +403,11 @@ local function topBar(): any
 			size = 14,
 			tooltip = "Show or hide the page",
 			on_click = function()
-				Full.paneOpen:set(not Full.paneOpen:peek())
+				if room:peek() < LIST + CHAT + PANE then
+					toggle("page")
+				else
+					Full.paneOpen:set(not Full.paneOpen:peek())
+				end
 			end,
 		},
 		B.icon { icon = "close", size = 14, tooltip = "Leave full screen", keys = "Esc", on_click = exit },
@@ -387,13 +416,13 @@ end
 
 -- ── Middle: the conversation at a reading width ─────────────────────────────────────────────────────────────────
 
-local function middle(): any
+local function middle(room: any, drawer: any): any
 	return ui.column {
 		grow = 1,
-		min_w = 400,
+		min_w = function() return math.min(room:get(), CHAT) end,
 		h_full = true,
 		items = "center",
-		topBar(),
+		topBar(room, drawer),
 		ui.column {
 			w_full = true,
 			max_w = MEASURE + 48,
@@ -759,11 +788,11 @@ local function live(): any
 	}
 end
 
-local function pane(page: () -> any): any
+local function pane(page: () -> any, compact: boolean): any
 	return ui.column {
-		w = Full.paneWidth,
+		w = if compact then "100%" else Full.paneWidth,
 		shrink = 1,
-		min_w = 260,
+		min_w = PANE,
 		h_full = true,
 		relative = true,
 		px = 16,
@@ -771,7 +800,7 @@ local function pane(page: () -> any): any
 		bg = C.window .. "CC", -- the window's ink at 80% over the grid
 		border_sides = { 0, 0, 0, 1 },
 		border_color = C.line,
-		Resize { value = Full.paneWidth, min = 260, max = 960, default = 340 },
+		if compact then nil else Resize { value = Full.paneWidth, min = PANE, max = 960, default = 340 },
 		tabStrip(),
 		ui.switch(Full.paneMode, {
 			live = live,
@@ -783,6 +812,8 @@ end
 
 -- The content area while full-screen. `page` is the shell's page card (the web view and what draws over it).
 function Full.view(page: () -> any): any
+	local room = ui.use_state(1024)
+	local drawer = ui.use_state("")
 	return ui.column {
 		w_full = true,
 		h_full = true,
@@ -791,26 +822,51 @@ function Full.view(page: () -> any): any
 		focusable = true,
 		focus = { outline = 0 },
 		on_mount = function()
-			ui.after(50, Composer.focus)
+			ui.after(50, focusOnEntry)
 		end,
 		on_key = function(e: any)
 			-- Esc with a draft in the composer is the composer's.
+			if e.key == "Escape" and drawer:peek() ~= "" then
+				drawer:set("")
+				return true
+			end
 			if e.key == "Escape" and Composer.draft:peek() == "" then
 				exit()
 				return true
 			end
 			return false
 		end,
+		on_resize = function(size: any)
+			room:set(size.w)
+			if size.w >= LIST + CHAT + PANE or (size.w >= LIST + CHAT and drawer:peek() == "chats") then
+				drawer:set("")
+			end
+		end,
 		LightGrid(),
 		ui.row {
 			grow = 1,
+			min_w = 0,
 			min_h = 0,
-			left(),
-			middle(),
-			ui.show(Full.paneOpen, function()
-				return pane(page)
+			ui.show(function() return room:get() >= LIST + CHAT end, left),
+			middle(room, drawer),
+			ui.show(function()
+				return room:get() >= LIST + CHAT + PANE and Full.paneOpen:get()
+			end, function()
+				return pane(page, false)
 			end),
 		},
+		ui.show(function() return drawer:get() ~= "" end, function()
+			return ui.row {
+				absolute = true, top = S.titlebar, bottom = 0,
+				right = function() return if drawer:get() == "chats" then math.max(0, room:get() - LIST) else 0 end,
+				w = function() return if drawer:get() == "chats" then LIST else math.min(room:get(), Full.paneWidth:get()) end,
+				bg = C.window, hit = "target", shadow = T.shadow.raised,
+				ui.switch(drawer, {
+					chats = left,
+					page = function() return pane(page, true) end,
+				}),
+			}
+		end),
 	}
 end
 

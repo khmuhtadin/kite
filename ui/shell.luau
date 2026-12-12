@@ -259,6 +259,7 @@ local function pageRow(): any
 			basis = 0,
 			min_w = 0,
 			relative = true,
+			label = if H.live then nil else "Web viewport",
 			ui.host_view { name = "web", grow = 1 },
 			if H.live then nil else standIn(),
 		},
@@ -407,6 +408,42 @@ function Shell.root(build: () -> { any }): any
 	})
 end
 
+-- Budget the *laid-out* width in points (including UI zoom), never the stored preferences.
+-- Keep 240pt for the page when possible; at the Mac minimum, 160 + 160 + 320 still fit.
+-- The right edge stays put while the left sidebar folds, including a mid-fold reversal.
+local windowWidth = ui.state("window_width", 1280)
+local PAGE_MIN, PAGE_TARGET = 160, 240
+local function panelLimit(): number
+	return math.clamp(windowWidth:get() - S.sidebar_min - PAGE_TARGET, S.panel_min, S.panel_max)
+end
+
+-- Under the three-column minimum, the left edge and ⌘S open the existing floating sidebar.
+-- Below even two columns, chat is a dismissible overlay over an intact page, not a zero-width
+-- native host view. No new chat or page instance is mounted when crossing either breakpoint.
+local function panelOverlay(): boolean
+	return windowWidth:get() < S.panel_min + PAGE_MIN
+end
+
+Sidebar.floating = function(): boolean
+	if Full.on:get() then return windowWidth:get() < S.sidebar_min + Full.chatMin end
+	return H.panel:get() and windowWidth:get() < S.sidebar_min + S.panel_min + PAGE_MIN
+end
+
+Sidebar.limit = function(): number
+	local room = windowWidth:get()
+	if Sidebar.floating() then
+		-- Leave the agent panel's title controls reachable beside a peek.
+		room -= PAGE_MIN
+	elseif Full.on:get() then
+		room -= Full.chatMin
+	elseif H.panel:get() then
+		room -= math.min(Panel.width:get(), panelLimit()) + PAGE_TARGET
+	else
+		room -= PAGE_TARGET + S.gap
+	end
+	return math.clamp(room, S.sidebar_min, S.sidebar_max)
+end
+
 -- The page card with the agent panel beside it, or, while the open chat is full-screen, the conversation.
 local function content(): any
 	return ui.presence(function()
@@ -425,13 +462,13 @@ local function content(): any
 					return if H.panel:get() then 0 else S.gap
 				end,
 				pl = Sidebar.fold(function()
-					return if H.sidebar:get() then 0 else S.gap
+					return if Sidebar.docked() then 0 else S.gap
 				end),
 				pb = S.gap,
 				Computer.banner(),
 				Shell.page(),
 			},
-			Panel.view(),
+			Panel.view(panelLimit, panelOverlay),
 		}
 	end, {
 		grow = 1,
@@ -451,6 +488,7 @@ function Shell.view(): any
 		h_full = true,
 		on_resize = function(size: any)
 			viewport:set(size.h)
+			windowWidth:set(size.w)
 		end,
 		Sidebar.toolbar(viewport),
 		ui.row {

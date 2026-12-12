@@ -269,7 +269,7 @@ impl Tab {
     /// Capture once while visible, for both preview sizes. Don't stack full-resolution screenshots if a
     /// tab switches rapidly. A lost renderer reply does not prevent later captures indefinitely.
     fn capture(&mut self) {
-        if kite_mcp::is_verifying(self.id) { return; }
+        if crate::private::is_locked(self.id) || kite_mcp::is_verifying(self.id) { return; }
         let Some(live) = &mut self.live else { return };
         if live.capture_started.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
             return;
@@ -280,6 +280,19 @@ impl Tab {
         }
     }
 
+    fn discard_images(&mut self, host: &ScriptHost) {
+        if let Some(live) = &mut self.live {
+            live.capture_started = None;
+        }
+        self.picture = None;
+        self.preview = None;
+        self.shot_shown = false;
+        self.favicon = None;
+        for key in ["shot", "preview", "cast", "fav"] {
+            host.image(&format!("{key}{}", self.id), None);
+        }
+    }
+
     fn set_url(&mut self, url: String) {
         // Another site: its icon comes with its own favicon event.
         if host(&self.url) != host(&url) {
@@ -287,6 +300,75 @@ impl Tab {
         }
         self.url = url;
     }
+}
+
+/// The sidebar, switcher and hover cards share this snapshot. Keep the row in its
+/// usual place but never use a locked page's title, URL fallback or image handles.
+fn tab_row(t: &Tab, model: &TabModel, active: Option<TabId>, locked: bool, shielded: bool) -> serde_json::Value {
+    let (agent_chat, agent_done) = crate::orchestra::tab_owner(t.id);
+    let place = model.place(t.id);
+    let title = if locked {
+        "Locked private tab"
+    } else if shielded {
+        "Private input"
+    } else if t.url == NEW_TAB_URL {
+        "New Tab"
+    } else if t.title.is_empty() {
+        &t.url
+    } else {
+        &t.title
+    };
+    json!({
+        "id": t.id,
+        "title": title,
+        "url": if locked { String::new() } else if shielded { crate::secure_target::display_origin(&t.url) } else { t.url.clone() },
+        "favicon": t.favicon.as_ref().filter(|_| !locked),
+        "loading": !locked && t.loading,
+        "progress": if locked { 0.0 } else { t.progress },
+        "active": Some(t.id) == active,
+        "can_back": !locked && t.can_back,
+        "can_forward": !locked && t.can_forward,
+        "sleeping": t.live.is_none(),
+        "screenshot": (!locked && t.shot_shown).then(|| format!("host:shot{}", t.id)),
+        "agent_chat": agent_chat,
+        "agent_done": agent_done,
+        "agent_group": crate::orchestra::tab_group(t.id),
+        "space": place.map(|p| p.space),
+        "pinned": place.is_some_and(|p| p.pinned),
+        "folder": place.and_then(|p| p.folder),
+        "bookmark": place.and_then(|p| p.bookmark),
+        "visible": model.visible(t.id),
+        "folded": !model.unfolded(t.id),
+        "used": place.map(|p| p.used),
+        "preview": t.preview.as_ref().filter(|_| !locked && Some(t.id) != active),
+        "profile": crate::profiles::of_tab(t.id),
+        "badge": if locked || shielded { None } else { crate::sidebar::badge(&t.title) },
+    })
+}
+
+fn persistable(id: TabId) -> bool {
+    !crate::private::is_private(id) && !crate::secure_target::protected(id)
+}
+
+/// The model can also contain URLs (pinned homes). Project only the public tabs
+/// into the saved model without changing the open window or its live pins.
+fn session_snapshot(model: &TabModel, public: &[TabInfo], closed: &[crate::closed::Closed]) -> serde_json::Value {
+    let keep: std::collections::HashSet<_> = public.iter().map(|t| t.id).collect();
+    let mut saved = std::borrow::Cow::Borrowed(model);
+    if model.places.iter().any(|p| !keep.contains(&p.id)) {
+        let copy = saved.to_mut();
+        copy.places.retain(|p| keep.contains(&p.id));
+        copy.mru.retain(|id| keep.contains(id));
+        if model.split.iter().any(|id| !keep.contains(id)) {
+            // Same as removing the omitted panes on restore. A public-only split
+            // keeps its custom ratios even when other private tabs are open.
+            let panes: Vec<_> = model.split.iter().copied().filter(|id| keep.contains(id)).collect();
+            copy.set_split(&panes);
+        }
+    }
+    let active = public.iter().find(|t| t.active).map(|t| t.id);
+    let tabs: Vec<_> = public.iter().map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": t.profile})).collect();
+    json!({"model": saved.as_ref(), "tabs": tabs, "active": active, "closed": closed})
 }
 
 /// A tab an agent controls: its chat, whether that chat finished, and whether the tab has a page (is awake)
@@ -368,7 +450,7 @@ impl Tabs {
                 self.layout();
             }
             Ev::FaviconUrl(id, url) => {
-                if kite_mcp::is_verifying(id) { return; }
+                if crate::private::is_locked(id) || kite_mcp::is_verifying(id) { return; }
                 if let Some(live) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref()) {
                     let mut callback = FaviconDownload::new(id);
                     let Some(host) = live.browser.host() else { return };
@@ -382,7 +464,7 @@ impl Tabs {
                 }
             }
             Ev::Favicon(id, w, h, pixels, png) => {
-                if kite_mcp::is_verifying(id) { return; }
+                if crate::private::is_locked(id) || kite_mcp::is_verifying(id) { return; }
                 // A late download must not recreate an image for a closed tab.
                 if !self.tabs.iter().any(|t| t.id == id && t.live.is_some()) {
                     return;
@@ -440,15 +522,16 @@ impl Tabs {
             }
             Ev::Capturing(id, on) => self.update(id, |t| t.capturing = on),
             Ev::Focused(id) => {
+                if crate::private::is_locked(id) { return; }
                 if self.active != Some(id) && self.peek.is_none() && self.active.is_some_and(|a| self.model.split.contains(&a)) && self.model.split.contains(&id) {
                     self.select(id);
                 }
             }
             Ev::Shot(id, browser_id, jpeg) => {
-                if kite_mcp::is_verifying(id) { return; }
+                if crate::private::is_locked(id) || kite_mcp::is_verifying(id) { return; }
                 let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
                 let Some(live) = t.live.as_mut().filter(|l| l.browser_id == browser_id) else { return };
-                live.capture_started = None;
+                if live.capture_started.take().is_none() { return; }
                 let Some((picture, preview)) = decode_shot(&jpeg) else { return };
                 t.picture = Some(Arc::new(picture));
                 self.host.image(&format!("preview{id}"), Some(Arc::new(preview)));
@@ -508,44 +591,14 @@ impl Tabs {
         let list: Vec<_> = order
             .iter()
             .filter_map(|id| self.tabs.iter().find(|t| t.id == *id))
-            .map(|t| {
-                let (agent_chat, agent_done) = crate::orchestra::tab_owner(t.id);
-                let place = self.model.place(t.id);
-                let shielded = crate::secure_target::protected(t.id);
-                json!({
-                    "id": t.id,
-                    "title": if shielded { "Private input".to_string() } else if t.url == NEW_TAB_URL { "New Tab".to_string() } else if t.title.is_empty() { t.url.clone() } else { t.title.clone() },
-                    "url": if shielded { crate::secure_target::display_origin(&t.url) } else { t.url.clone() },
-                    "favicon": t.favicon,
-                    "loading": t.loading,
-                    "progress": t.progress,
-                    "active": Some(t.id) == self.active,
-                    "can_back": t.can_back,
-                    "can_forward": t.can_forward,
-                    "sleeping": t.live.is_none(),
-                    "screenshot": t.shot_shown.then(|| format!("host:shot{}", t.id)),
-                    "agent_chat": agent_chat,
-                    "agent_done": agent_done,
-                    "agent_group": crate::orchestra::tab_group(t.id),
-                    "space": place.map(|p| p.space),
-                    "pinned": place.is_some_and(|p| p.pinned),
-                    "folder": place.and_then(|p| p.folder),
-                    "bookmark": place.and_then(|p| p.bookmark),
-                    "visible": self.model.visible(t.id),
-                    "folded": !self.model.unfolded(t.id),
-                    "used": place.map(|p| p.used),
-                    "preview": t.preview.as_ref().filter(|_| Some(t.id) != self.active),
-                    "profile": crate::profiles::of_tab(t.id),
-                    "badge": if shielded { None } else { crate::sidebar::badge(&t.title) },
-                })
-            })
+            .map(|t| tab_row(t, &self.model, self.active, crate::private::is_locked(t.id), crate::secure_target::protected(t.id)))
             .collect();
         self.state.set(Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap());
-        // Private tabs never reach agents (nor the saved session).
-        *SNAPSHOT.lock().unwrap() = self
+        // One allowlist for agents and the saved session, including pinned places.
+        let public: Vec<_> = self
             .tabs
             .iter()
-            .filter(|t| !crate::private::is_private(t.id) && !crate::secure_target::protected(t.id))
+            .filter(|t| persistable(t.id))
             .map(|t| TabInfo {
                 id: t.id,
                 url: t.url.clone(),
@@ -555,10 +608,9 @@ impl Tabs {
             })
             .collect();
         if !self.quitting {
-            // Private tabs are never saved.
-            let tabs: Vec<_> = self.tabs.iter().filter(|t| !crate::private::is_private(t.id) && !crate::secure_target::protected(t.id)).map(|t| json!({"id": t.id, "url": t.url, "title": t.title, "profile": crate::profiles::of_tab(t.id)})).collect();
-            *SESSION.lock().unwrap() = json!({"model": self.model, "tabs": tabs, "active": self.active, "closed": self.closed});
+            *SESSION.lock().unwrap() = session_snapshot(&self.model, &public, &self.closed);
         }
+        *SNAPSHOT.lock().unwrap() = public;
         crate::activity::changed();
     }
 
@@ -586,7 +638,8 @@ impl Tabs {
         set("kite.split", json!({"tabs": m.split, "ratios": m.ratios, "shown": split_shown, "gap": SPLIT_GAP}));
         // A popup's size in Kite's UI points (the app's zoom over AppKit's).
         let zoom = crate::zoom::ui();
-        let backdrop = self.active.and_then(|a| self.tabs.iter().find(|t| t.id == a)).and_then(|t| t.preview.clone());
+        let backdrop = self.active.filter(|&id| !crate::private::is_locked(id))
+            .and_then(|a| self.tabs.iter().find(|t| t.id == a)).and_then(|t| t.preview.clone());
         let (cw, ch) = (self.container.bounds().size.width, self.container.bounds().size.height);
         let popup = self.popup_size(cw, ch).map(|(w, h)| {
             json!({"w": w / zoom, "h": h / zoom, "content_w": cw / zoom, "content_h": ch / zoom, "backdrop": backdrop})
@@ -678,15 +731,27 @@ impl Tabs {
     /// Discard previews from before the boundary. Late replies are also ignored.
     pub fn shield(&mut self, id: TabId) {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-            t.picture = None;
-            t.preview = None;
-            t.shot_shown = false;
-            t.favicon = None;
-            for key in ["shot", "preview", "cast", "fav"] {
-                self.host.image(&format!("{key}{id}"), None);
-            }
+            t.discard_images(&self.host);
         }
         self.publish();
+    }
+
+    /// Never hide the shared container: public split neighbours stay usable.
+    pub fn private_lock_changed(&mut self) {
+        if self.active.is_some_and(crate::private::is_locked) && self.peek.is_none() {
+            self.focus_ui();
+        }
+        for t in self.tabs.iter_mut().filter(|t| crate::private::is_locked(t.id)) {
+            t.discard_images(&self.host);
+        }
+        // A pending drag freezes geometry, not privacy. Recompute visibility now.
+        if SPLIT_PREVIEW.load(Ordering::Relaxed) {
+            self.end_split_preview();
+        } else {
+            self.layout();
+        }
+        self.publish();
+        self.publish_model();
     }
 
     pub fn open(&mut self, id: TabId, url: &str) {
@@ -728,6 +793,9 @@ impl Tabs {
             crate::dialogs::close_browser(&browser);
             return None;
         };
+        if crate::private::is_locked(id) {
+            view.setHidden(true);
+        }
         view.setAutoresizingMask(FULL_SIZE);
         view.setFrame(bounds);
         let Some(devtools) = host.add_dev_tools_message_observer(Some(&mut TabDevTools::new(id))) else {
@@ -785,7 +853,7 @@ impl Tabs {
             }
         }
         self.changed();
-        if self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
+        if !crate::private::is_locked(id) && self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
             focus_new_tab_field();
         }
     }
@@ -821,8 +889,9 @@ impl Tabs {
                 None => bounds,
             };
             // A new tab's blank page stays hidden: Kite draws the new-tab view there.
-            let shown = !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active) && tab.url != NEW_TAB_URL;
-            show(live, frame, shown, shown || crate::activity::casting(tab.id), pane.is_some());
+            let locked = crate::private::is_locked(tab.id);
+            let shown = !locked && !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active) && tab.url != NEW_TAB_URL;
+            show(live, frame, shown, shown || (!locked && crate::activity::casting(tab.id)), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
             let frame = match self.popup_size(w, h) {
@@ -1114,8 +1183,8 @@ impl Tabs {
 
     /// Close unpinned tabs unused for `archive_hours` into the archive.
     pub fn archive_idle(&mut self) {
-        for id in self.model.archive_due(now(), self.active) {
-            if kite_mcp::is_verifying(id) { continue; }
+        // A private page cannot be restored as a public tab. Leave it in memory.
+        for id in self.model.archive_due(now(), self.active, |id| persistable(id) && !kite_mcp::is_verifying(id)) {
             let Some(t) = self.tabs.iter().find(|t| t.id == id) else { continue };
             let (url, title) = (t.url.clone(), t.title.clone());
             self.model.archived(url, title, now());
@@ -1309,9 +1378,9 @@ impl Tabs {
     }
 
     /// Sidebar actions are local user actions, not agent snapshot reads. An ordinary private
-    /// tab is available here, but a protected tab is never a source, even after it redirects.
+    /// tab must be unlocked. A protected tab is never a source, even after it redirects.
     pub fn sidebar_page(&self, id: TabId) -> Option<(TabId, &str, &str)> {
-        if crate::secure_target::protected(id) || kite_mcp::is_verifying(id) {
+        if crate::private::is_locked(id) || crate::secure_target::protected(id) || kite_mcp::is_verifying(id) {
             return None;
         }
         let tab = self.tabs.iter().find(|t| t.id == id)?;
@@ -1324,12 +1393,13 @@ impl Tabs {
     }
 
     /// The active tab's browser (the active tab is always awake).
-    fn active_browser(&self) -> Option<&Browser> {
-        self.active_tab().and_then(|t| t.live.as_ref()).map(|l| &l.browser)
+    pub(crate) fn active_browser(&self) -> Option<&Browser> {
+        self.active_tab().filter(|t| !crate::private::is_locked(t.id)).and_then(|t| t.live.as_ref()).map(|l| &l.browser)
     }
 
     /// Navigate the active tab to what was typed in the omnibox.
     pub fn navigate(&mut self, text: &str) {
+        if self.active.is_some_and(crate::private::is_locked) { return; }
         let url = fix_url(text);
         let (Some(id), Some(browser)) = (self.active, self.active_browser()) else {
             self.open(next_id(), &url);
@@ -1404,7 +1474,7 @@ impl Tabs {
     /// Give the keyboard to the active page (the peek, when one is open).
     pub fn focus_page(&self) {
         // A new tab's page is blank: the keyboard belongs to its search field, drawn by Kite.
-        if self.peek.is_none() && self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
+        if self.peek.is_none() && self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL || crate::private::is_locked(t.id)) {
             self.focus_ui();
             return;
         }
@@ -1956,6 +2026,78 @@ pub fn context_ready() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_rows_omit_page_metadata_even_with_cached_images_and_no_title() {
+        let mut model = TabModel::default();
+        model.add(41, 1);
+        model.add(42, 2);
+        model.set_split(&[41, 42]);
+        let mut t = Tab::asleep(42, "https://private.invalid/synthetic");
+        t.title = "(7) synthetic".into();
+        t.favicon = Some("host:fav42".into());
+        t.preview = Some("host:preview42".into());
+        t.shot_shown = true;
+        for active in [Some(41), Some(42)] {
+            let row = tab_row(&t, &model, active, true, false);
+            assert_eq!(row["title"], "Locked private tab");
+            assert_eq!(row["url"], "");
+            assert_eq!(row["active"], active == Some(42));
+            for key in ["preview", "screenshot", "favicon", "badge"] {
+                assert!(row[key].is_null(), "{key}");
+            }
+            assert!(!row.to_string().contains("synthetic"));
+        }
+        let revealed = tab_row(&t, &model, Some(41), false, false);
+        assert_eq!(revealed["title"], "(7) synthetic");
+        assert_eq!(revealed["preview"], "host:preview42");
+        t.title.clear();
+        assert!(!tab_row(&t, &model, Some(41), true, false).to_string().contains("synthetic"));
+        assert_eq!(tab_row(&t, &model, Some(41), false, false)["title"], t.url);
+    }
+
+    #[test]
+    fn session_omits_private_pins_and_preserves_public_split_neighbours() {
+        let mut model = TabModel::default();
+        for id in [21, 22, 23, 24] {
+            model.add(id, 1);
+            model.used(id, 2);
+        }
+        model.pin(21, true);
+        model.pin(22, true);
+        model.set_homes(|id| Some(format!("https://pin{id}.invalid/")));
+        model.set_split(&[21, 22, 23, 24]);
+        model.archived("https://past.invalid/".into(), "Existing".into(), 3);
+        let live = model.clone();
+        let mut public = [21, 23].map(|id| TabInfo {
+            id, active: false, title: format!("Public {id}"), url: format!("https://tab{id}.invalid/"), profile: "default".into(),
+        });
+        let session = session_snapshot(&model, &public, &[]);
+        assert!(session["active"].is_null());
+        assert!(!session.to_string().contains("pin22"));
+        assert_eq!(session["tabs"].as_array().unwrap().len(), 2);
+        let saved: TabModel = serde_json::from_value(session["model"].clone()).unwrap();
+        assert_eq!(saved.split, vec![21, 23]);
+        assert_eq!(saved.ratios, vec![0.5, 0.5]);
+        assert_eq!(saved.mru, vec![23, 21]);
+        assert_eq!(saved.place(21).unwrap().home.as_deref(), Some("https://pin21.invalid/"));
+        assert!(saved.place(22).is_none() && saved.place(24).is_none());
+        assert_eq!(saved.archive, live.archive);
+        assert_eq!(model, live, "keep private pins available in this window");
+
+        model.set_split(&[21, 23]);
+        model.ratios = vec![0.3, 0.7];
+        public[1].active = true;
+        let session = session_snapshot(&model, &public, &[]);
+        assert_eq!(session["active"], 23);
+        assert_eq!(session["model"]["ratios"], json!([0.3, 0.7]));
+        let only_one = session_snapshot(&model, &public[..1], &[]);
+        assert_eq!(only_one["model"]["split"], json!([]));
+        assert_eq!(only_one["model"]["ratios"], json!([]));
+        model.remove(22);
+        model.remove(24);
+        assert_eq!(session_snapshot(&model, &public, &[])["model"], json!(model));
+    }
 
     #[test]
     fn sidebar_reversals_hold_one_peak_and_release_only_on_latest_timer() {

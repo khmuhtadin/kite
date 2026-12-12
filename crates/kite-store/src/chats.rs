@@ -133,6 +133,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The UI's history, with each chat's last message time (None for an empty chat).
+    /// The messages_chat index gives the last row per chat, including on existing databases.
+    /// Message ids break same-second ties, e.g. a reply to a much older chat.
+    pub fn chat_history(&self) -> anyhow::Result<Vec<(Chat, Option<i64>)>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS}, last_at FROM chats
+             LEFT JOIN (SELECT id AS last_id, created_at AS last_at FROM messages)
+               ON last_id = (SELECT id FROM messages WHERE chat_id = chats.id ORDER BY id DESC LIMIT 1)
+             WHERE temporary = 0
+             ORDER BY COALESCE(last_at, created_at) DESC, last_id DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((chat_row(r)?, r.get("last_at")?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Messages of a chat, oldest first.
     pub fn messages(&self, chat_id: i64) -> anyhow::Result<Vec<Message>> {
         let mut stmt = self.conn.prepare(

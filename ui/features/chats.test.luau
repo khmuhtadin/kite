@@ -1,0 +1,41 @@
+--!strict
+-- Drive the real sidebar from the same shared snapshot the native host publishes after a restart.
+test("CHATS keeps saved threads accessible across new drafts, archive and a folded section", function()
+	local app = mount()
+	app:resize(1280, 820)
+	app:set_state("kite.panel", false)
+	app:set_state("kite.bookmarks", {})
+	local rows: { any } = {}
+	for id, title in { "Blank draft", "Archived thread", "Subagent", "Project thread", "Second", "Third", "Fourth", "Earlier" } do
+		table.insert(rows, { id = 80 + id, title = title, agent = "codex", updated = os.time() - id,
+			draft = id == 1, archived = id == 2, parent = if id == 3 then 84 else nil, project = if id == 4 then 1 else nil })
+	end
+	app:set_state("kite.chats", rows)
+	app:frames(20)
+	expect(app:has('role:button "Blank draft"')).to_be(false)
+	expect(app:has('role:button "Archived thread"')).to_be(false)
+	expect(app:has('role:button "Subagent"')).to_be(false)
+	expect(app:has('role:button "Project thread"')).to_be(true)
+	expect(app:has('role:button "Fourth"')).to_be(true)
+	expect(app:has('role:button "Earlier"')).to_be(false)
+	app:click('role:button "Show more chats"')
+	app:frames(20)
+	app:click('role:button "Earlier"')
+	expect(app:state("kite.chat").id).to_be(88)
+	app:set_state("kite.panel", false)
+	app:frames(20)
+	app:click('role:button "Show fewer chats"')
+	app:frames(20)
+	expect(app:has('role:button "Earlier"')).to_be(false)
+	app:click('role:button "Chats"')
+	app:frames(20)
+	expect(app:has('role:button "Project thread"')).to_be(false)
+	-- Newest activity is first in the snapshot, including when an existing chat gets a fresh reply.
+	table.insert(rows, 1, table.remove(rows, #rows))
+	app:set_state("kite.chats", rows)
+	app:click('role:button "Chats"')
+	app:frames(20)
+	expect(app:has('role:button "Earlier"')).to_be(true)
+	expect(app:has('role:button "Fourth"')).to_be(false)
+	expect(app:error()).to_be_nil()
+end)

@@ -1,17 +1,15 @@
 --!strict
--- The vertical tab sidebar: the strip the traffic lights sit in (hide, back, forward, reload), the omnibox, a New Tab
--- row and the tabs. Rows animate in and out, and slide on a spring when the list moves. The active tab is the lit
--- row with the accent bar at its start; a loading one shows an accent ring for its icon.
+-- One window-wide title row holds navigation and the address, independent of the vertical tab sidebar.
+-- The tabs animate in and out and slide on a spring as the list moves; the active row has an accent bar.
 --
 -- ⌘S hides it (`kite.sidebar`): the page takes the full width as the sidebar folds away, and resting the pointer on
 -- the window's left edge peeks it back in, over the page. Its right edge drags to resize it (`kite.sidebar_width`,
 -- 160–480 points, kept; a double click puts the default back), and the page follows. Dragged under 120 it slides
 -- off and fades, and let go there it folds away as ⌘S does (⌘S, or dragging the peeked sidebar's edge out, brings
 -- it back at its width); let go between 120 and 160, it springs back to 160. Under 200 it goes compact: rows keep
--- their × for the pointer, Tidy waits in the space's menu; back, forward and reload go into ⋯ when they don't fit.
+-- their × for the pointer, Tidy waits in the space's menu.
 --
--- Top to bottom: the strip, the omnibox (the page's icon, the bookmark star and the site controls), pinned tabs as a
--- row of small tiles (with a page's unread count), Bookmarks, recent agent chats, Tidy, New Tab and the space's tabs,
+-- Top to bottom: pinned tabs, Bookmarks, recent agent chats, Tidy, New Tab and the space's tabs,
 -- and the foot (downloads, the space's name with its menu).
 local T = require("../kit/tokens")
 local B = require("../kit/button")
@@ -43,10 +41,14 @@ local function rowGap(): number
 end
 local Sidebar = {}
 
--- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
+-- Peeking: shown over the page while hidden, as the pointer rests on the left edge.
 Sidebar.peek = ui.state("sidebar_peek", false)
 local edgeHot, sidebarHot = false, false
 local omniboxFocused = ui.state("omnibox_focused", false)
+local omniboxText = ui.state("omnibox_text", "")
+local omniboxSel = ui.state("omnibox_sel", 0)
+local omniboxShown = ui.state("omnibox_suggest", false)
+local locked = ui.computed(Pages.privateLocked)
 local cancelHide: (() -> ())? = nil
 
 -- The width: the drag's while one goes on (never under the minimum: narrower, the sidebar slides off instead),
@@ -69,8 +71,7 @@ local collapsing = ui.computed(function()
 end)
 Sidebar.dragging, Sidebar.dragWidth = dragging, dragWidth
 
--- Only one delayed hide can be pending. A field opened with ⌘L stays put while the user
--- types, even if the pointer crosses the edge. Losing focus gives the hover its say again.
+-- Only one delayed hide can be pending. Editing the top address never pins the sidebar.
 local function hoverChanged()
 	if cancelHide then
 		cancelHide()
@@ -81,40 +82,37 @@ local function hoverChanged()
 	elseif Sidebar.peek:peek() and not sidebarHot then
 		cancelHide = ui.after(220, function()
 			cancelHide = nil
-			if not edgeHot and not sidebarHot and not dragging:peek() and not omniboxFocused:peek() then
+			if not edgeHot and not sidebarHot and not dragging:peek() then
 				Sidebar.peek:set(false)
 			end
 		end)
 	end
 end
 
--- The page card eases wider as the sidebar folds away (the strip above it taking some height), and back. A page
--- resized every frame lays itself out again each time, so the pages take the larger size now and one resize after.
+-- The page eases horizontally only. Keep CEF at the wider size during the slide.
 function Sidebar.toggle()
 	edgeHot, sidebarHot = false, false
 	Sidebar.peek:set(false)
 	hoverChanged()
 	if not M.reduced then
 		local hiding = H.sidebar:peek()
-		H.act("hold_pages", {
-			w = if hiding then Sidebar.width() - S.gap else 0,
-			h = if hiding then 0 else S.titlebar - S.gap,
-		})
+		H.act("hold_pages", { w = if hiding then Sidebar.width() - S.gap else 0 })
 	end
 	H.act("toggle_sidebar")
 end
+
+-- Shared by the search palette and Appearance without a settings/sidebar import cycle.
+Tabtools.toggleSidebar = Sidebar.toggle
 
 -- ⌘D: bookmark the page.
 function Sidebar.commands()
 	Bookmarks.commands()
 end
 
--- The omnibox field, so ⌘L and ⌘T can focus it.
+-- ⌘L focuses the same mounted field, without opening a hidden sidebar.
 Sidebar.omnibox = ui.ref()
 function Sidebar.focusOmnibox()
-	if not H.sidebar:peek() then
-		Sidebar.peek:set(true)
-	end
+	if locked:peek() then return end
 	local el = Sidebar.omnibox:get()
 	if el then
 		el:focus()
@@ -122,17 +120,7 @@ function Sidebar.focusOmnibox()
 	end
 end
 
--- The strip's room after the traffic lights and the hide button.
-local function stripRoom(): number
-	return Sidebar.width() - Sidebar.lightsInset() - (PAD - 5) - S.icon_button
-end
-
--- Room for back, forward and reload; narrower, they go into ⋯.
-local function navShown(): boolean
-	return stripRoom() >= 3 * (S.icon_button + BUTTON_GAP)
-end
-
--- Back, forward and reload (stop while loading); the sidebar's strip and the page's own while it's hidden.
+-- Back, forward and reload (stop while loading).
 function Sidebar.navButtons(): ...any
 	local function active(): Tab?
 		return H.active()
@@ -220,28 +208,9 @@ local function moreMenu(): any
 	}
 end
 
-local function toolbar()
-	return ui.row {
-		h = S.titlebar,
-		shrink = 0,
-		window_drag = true,
-		items = "center",
-		pr = PAD - 5, -- the last button's glyph ends on the sidebar's padding
-		pl = Sidebar.lightsInset,
-		ui.div { grow = 1 },
-		ui.row {
-			gap = BUTTON_GAP,
-			items = "center",
-			Sidebar.toggleButton(),
-			ui.show(navShown, function()
-				return ui.row { gap = BUTTON_GAP, items = "center", Sidebar.navButtons() }
-			end, moreMenu),
-		},
-	}
-end
-
 -- The active tab's URL, untracked ("" on a new tab: the field shows its placeholder).
 local function activeUrl(): string
+	if locked:peek() then return "" end
 	for _, t in H.tabs:peek() do
 		if t.active and t.url ~= "about:blank" then
 			return t.url
@@ -263,19 +232,37 @@ end
 
 -- Suggestions under the omnibox while typing (bookmarks and history, `kite.suggestions`); `sel` is the highlighted
 -- row (0: none, Enter goes to what was typed).
-local function suggestions(shown: any, sel: any, go: (url: string) -> ())
-	local function row(s: any, i: number): any
+local function suggestions(shown: any, sel: any, go: (url: string) -> (), viewport: any)
+	local rowHeight = 46
+	local listHeight = ui.use_state(0)
+	local function row(s: any): any
+		local ref = ui.ref()
 		local selected = ui.computed(function()
-			return sel:get() == i
+			local item = H.suggestions:get()[sel:get()]
+			return item ~= nil and item.url == s.url
+		end)
+		ui.effect(function()
+			if selected:get() and listHeight:get() > 0 then
+				-- After the new scroll bounds settle, including a live zoom change.
+				ui.after(1, function()
+					local el = ref:get()
+					if el and selected:peek() then
+						el:scroll_into_view({ block = "nearest", animate = false })
+					end
+				end)
+			end
 		end)
 		return B.pressable {
+			ref = ref,
 			press_scale = 1,
-			h = 46,
+			shrink = 0,
+			h = rowHeight,
 			px = 10,
 			gap = 11,
 			rounded = T.radius.sm,
 			role = "option",
 			label = s.title,
+			checked = selected,
 			bg = ui.tween(selected, { from = C.clear, to = C.selected, duration = M.fast, ease = M.ease.out }),
 			hover = { bg = C.raised },
 			on_press = function()
@@ -302,49 +289,63 @@ local function suggestions(shown: any, sel: any, go: (url: string) -> ())
 	end
 	return ui.show(shown, function()
 		return ui.column(Menu.panel {
-			mx = PAD,
+			-- Sibling of the field, out of flow. Results overlay the web view;
+			-- typing never resizes it or moves the first row in the sidebar.
+			absolute = true,
+			top = S.titlebar + 2,
+			left = 0,
+			right = 0,
+			z = 8,
 			p = 8,
 			gap = 0,
 			role = "listbox",
-			ui.each(H.suggestions, row, {
-				key = function(s: any)
-					return s.url
+			ui.scroll {
+				-- Actual logical height after UI zoom. Leave room for the offset,
+				-- panel padding and hairlines, and an eight-point bottom margin.
+				h = function()
+					return math.min(rowHeight * #H.suggestions:get(), math.max(0, viewport:get() - S.titlebar - 28))
 				end,
-				enter = { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
-				exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
-			}),
+				on_resize = function(size: any)
+					listHeight:set(size.h)
+				end,
+				ui.each(H.suggestions, row, {
+					key = function(s: any)
+						return s.url
+					end,
+				}),
+			},
 		})
 	end)
 end
 
-local function omnibox()
-	local text = ui.state("omnibox_text", "")
-	local focused = omniboxFocused
-	local sel = ui.state("omnibox_sel", 0)
-	local shown = ui.state("omnibox_suggest", false)
+local function omnibox(viewport: any)
+	local width = ui.use_state(360)
+	local text, focused, sel, shown = omniboxText, omniboxFocused, omniboxSel, omniboxShown
 	-- Ask for suggestions as the text changes while editing (not when it follows the tab's URL).
 	ui.effect(function()
 		local typed = text:get()
+		if locked:get() then return end
 		sel:set(0)
 		H.act("suggest", if focused:peek() and typed ~= activeUrl() then typed else "")
 	end)
 	ui.effect(function()
 		local any = #H.suggestions:get() > 0
-		if any and focused:peek() then
+		if any and focused:peek() and not locked:peek() then
 			shown:set(true)
 		elseif not any then
 			shown:set(false)
 		end
 	end)
 	local function go(url: string)
+		if locked:peek() then return end
 		focused:set(false)
-		hoverChanged()
 		shown:set(false)
 		H.act("navigate", url)
 	end
 	-- Follow the active tab's URL while the field isn't being edited; switching tabs always shows the new one's.
 	local shownTab: number? = nil
 	ui.effect(function()
+		if locked:get() then return end
 		local t = H.active()
 		local id, url = if t then t.id else nil, if t and t.url ~= "about:blank" then t.url else ""
 		if id ~= shownTab or not focused:peek() then
@@ -352,22 +353,22 @@ local function omnibox()
 			text:set(if focused:peek() then url else display(url))
 		end
 	end)
-	-- Glass; the accent stroke while it has the keyboard. The stroke is 1.5 wide at rest too (clear), so the
-	-- content keeps its place: 12 from the edge with it.
-	-- With no pinned tab yet there is no grid to drop on (it takes no room, so the list doesn't jump as a drag
-	-- starts): a tab dropped here, above Bookmarks, becomes the first pinned tab.
+	-- Borderless, on the window ground. A subtle wash and accent caret mark keyboard focus.
+	-- Dropping a tab over the address still adds the first pin when the grid is empty.
 	local pinOver = ui.use_state(false)
 	return ui.row {
-		mx = PAD,
-		h = S.field,
-		px = 10.5,
+		h = S.titlebar - 8,
+		px = 10,
 		gap = 10,
 		items = "center",
 		relative = true,
 		rounded = T.radius.md,
-		bg = C.field,
-		border = 1.5,
-		border_color = ui.tween(focused, { from = C.clear, to = C.accent, duration = M.base, ease = M.ease.out }),
+		bg = if M.reduced then function()
+			return if focused:get() then C.field else C.clear
+		end else ui.tween(focused, { from = C.clear, to = C.field, duration = M.fast }),
+		on_resize = function(size: any)
+			width:set(size.w)
+		end,
 		color = C.text_muted,
 		drop_when = function(p: any)
 			return type(p) == "table" and p.tab ~= nil and #Tabtools.pinned:peek() == 0
@@ -405,7 +406,17 @@ local function omnibox()
 			}
 		end),
 		-- The page's icon (the glass on a new tab, the lock chip on a private one).
-		ui.show(Pages.activePrivate, Pages.privateChip, function()
+		ui.show(Pages.activePrivate, function()
+			-- Keep the editor usable at minimum window width and high UI zoom.
+			return ui.show(function()
+				return width:get() < 420
+			end, function()
+				return ui.div(Tip.add({
+					role = "img", w = 14, h = 14, shrink = 0,
+					Icons.icon("lock", 14),
+				}, "Private browsing"))
+			end, Pages.privateChip)
+		end, function()
 			return ui.switch(function()
 				local t = H.active()
 				return if t and string.match(t.url, "^https?://") then tostring(t.id) else "search"
@@ -426,7 +437,7 @@ local function omnibox()
 			select_on_focus = true,
 			grow = 1,
 			min_w = 0,
-			h = S.field - 3,
+			h = S.titlebar - 8,
 			px = 0,
 			py = 0,
 			bg = C.clear,
@@ -436,6 +447,7 @@ local function omnibox()
 			caret_color = C.accent,
 			focus = { border = 0 },
 			on_focus = function()
+				if locked:peek() then return end
 				focused:set(true)
 				text:set(activeUrl())
 				local el = Sidebar.omnibox:get()
@@ -445,11 +457,12 @@ local function omnibox()
 			end,
 			on_blur = function()
 				focused:set(false)
-				hoverChanged()
 				text:set(display(activeUrl()))
-				-- After a press on a suggestion lands.
+				-- A suggestion press can finish, but don't dismiss a freshly refocused list.
 				ui.after(150, function()
-					shown:set(false)
+					if not focused:peek() then
+						shown:set(false)
+					end
 				end)
 			end,
 			on_key = function(e)
@@ -480,17 +493,16 @@ local function omnibox()
 				return false
 			end,
 		},
-		-- The page's chips (zoom, saved logins, boost, ad blocking) from the default width up; narrower, the address
-		-- keeps their place.
+		-- Adapt to the actual field, not the sidebar's saved width (including UI zoom).
 		ui.show(function()
-			return Sidebar.width() >= 240
+			return width:get() >= 300
 		end, Pages.chips),
 		-- The star and the site controls, the last glyph on the field's padding.
 		ui.row { shrink = 0, mx = -5, gap = BUTTON_GAP, items = "center",
-		-- The star: bookmark the page (⌘D), or remove its bookmark. A narrow sidebar leaves its place to the address.
+		-- The star: bookmark the page (⌘D), or remove its bookmark.
 		ui.show(function()
 			local t = H.active()
-			return t ~= nil and string.match(t.url, "^https?://") ~= nil and not Sidebar.narrow()
+			return t ~= nil and string.match(t.url, "^https?://") ~= nil and width:get() >= 220
 		end, function()
 			return B.pressable(Tip.add({
 				w = 22,
@@ -530,7 +542,88 @@ local function omnibox()
 			Icons.icon("sliders", 13),
 		}, "Site controls"))),
 		},
-	}, suggestions(shown, sel, go)
+	}, suggestions(shown, sel, go, viewport)
+end
+
+-- A single fixed-height row across the window, above both side panels. Empty parts are drag
+-- handles. Reserve the same trailing space when Activity lives in the open sidebar, so neither
+-- the text nor the controls shift when the sidebar folds.
+function Sidebar.toolbar(viewport: any): any
+	local width = ui.use_state(640)
+	-- A private lock removes the editor, including its accessible value and popovers.
+	-- Clear retained state too; unlocking must derive fresh text from the active tab.
+	ui.effect(function()
+		if locked:get() then
+			omniboxFocused:set(false)
+			omniboxText:set("")
+			omniboxShown:set(false)
+			omniboxSel:set(0)
+			moreOpen:set(false)
+			Extensions.open:set(false)
+			Pages.closeAddressMenus()
+			H.act("suggest", "")
+		end
+	end)
+	return ui.row {
+		w_full = true,
+		h = S.titlebar,
+		shrink = 0,
+		window_drag = true,
+		items = "center",
+		relative = true,
+		z = 7,
+		pl = Sidebar.lightsInset,
+		pr = 8,
+		gap = 6,
+		on_resize = function(size: any)
+			width:set(size.w)
+		end,
+		-- Folding must not throw away an unfinished address or move Home's caret.
+		ui.row { focus_on_press = false, shrink = 0, Sidebar.toggleButton() },
+		ui.show(locked, function()
+			return ui.row {
+				grow = 1,
+				min_w = 0,
+				items = "center",
+				gap = 8,
+				pl = 10,
+				color = C.text_muted,
+				Icons.icon("lock", 14),
+				ui.text { "Private tabs locked", truncate = true },
+			}
+		end, function()
+			return ui.row {
+				grow = 1,
+				min_w = 0,
+				h_full = true,
+				gap = 6,
+				items = "center",
+				ui.show(function()
+					return not moreOpen:get() and width:get() - Sidebar.lightsInset() >= 460
+				end, function()
+					return ui.row { gap = BUTTON_GAP, items = "center", Sidebar.navButtons() }
+				end, moreMenu),
+				ui.column {
+					grow = 1,
+					basis = 0,
+					min_w = 0,
+					h_full = true,
+					justify = "center",
+					relative = true,
+					omnibox(viewport),
+				},
+			}
+		end),
+		ui.row {
+			w = 48,
+			shrink = 0,
+			justify = "center",
+			items = "center",
+			ui.show(function()
+				return not H.sidebar:get()
+			end, Activity.button),
+		},
+	}
 end
 
 -- An agent's tab's status colour: the accent while the agent works, green once it is done.
@@ -1592,14 +1685,29 @@ end
 -- Recent agent chats, a line each: its agent's provider logo, the title, its status square while it runs and when
 -- it was last touched. The header folds them, and holds Activity and New Chat.
 local chatsOpen = ui.persist("sidebar_chats_open", true)
-local recentChats = ui.computed(function(): { any }
+-- Keep the initial list small without losing the route to the rest of the history.
+local RECENT = 4
+local chatLimit = ui.state("sidebar_chat_limit", RECENT)
+local savedChats = ui.computed(function(): { any }
 	local list = {}
 	for _, c in H.chats:get() do
-		if (c :: any).parent == nil and #list < 4 then
+		local row = c :: any
+		if row.parent == nil and not row.archived and not row.draft then
 			table.insert(list, c)
 		end
 	end
 	return list
+end)
+local recentChats = ui.computed(function(): { any }
+	local list = savedChats:get()
+	return table.move(list, 1, math.min(#list, chatLimit:get()), 1, {})
+end)
+local visibleById = ui.computed(function(): { [string]: any }
+	local byId = {}
+	for _, c in recentChats:get() do
+		byId[tostring(c.id)] = c
+	end
+	return byId
 end)
 
 -- "22:22" today, "4 Dec" before.
@@ -1614,12 +1722,7 @@ local function chatRow(c: any): any
 	-- A title or timestamp change is not a new chat. Update its labels without replaying the
 	-- enter/exit animation (especially on a busy chat with frequent activity updates).
 	local function current(): any
-		for _, item in recentChats:get() do
-			if item.id == c.id then
-				return item
-			end
-		end
-		return c
+		return visibleById:get()[tostring(c.id)] or c
 	end
 	local function title(): string
 		return current().title
@@ -1683,10 +1786,22 @@ local function chats(): any
 					role = "button",
 					label = "Chats",
 					expanded = chatsOpen,
+					gap = 4,
 					on_click = function()
 						chatsOpen:set(not chatsOpen:peek())
+						chatLimit:set(RECENT)
 					end,
 					Tabtools.caps("CHATS"),
+					ui.show(function()
+						return not Sidebar.narrow() and #savedChats:get() > 0
+					end, function()
+						return ui.text { function() return tostring(#savedChats:get()) end, color = C.text_muted, text_size = T.type.small.size, tabular = true }
+					end),
+					ui.div {
+						color = C.text_muted,
+						rotate = ui.tween(chatsOpen, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
+						Icons.icon("chevron_right", 12),
+					},
 				},
 				ui.div { grow = 1 },
 				ui.row {
@@ -1705,6 +1820,28 @@ local function chats(): any
 					enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
 					exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 				})
+			end),
+			ui.show(function()
+				return chatsOpen:get() and #savedChats:get() > RECENT
+			end, function()
+				local function label(): string
+					return if #savedChats:get() > chatLimit:get() then "Show more chats" else "Show fewer chats"
+				end
+				return B.pressable {
+					press_scale = 1,
+					h = S.icon_button,
+					mx = PAD,
+					px = 10,
+					rounded = T.radius.md,
+					color = C.text_muted,
+					hover = { bg = C.field, color = C.text },
+					label = label,
+					on_click = function()
+						local limit = chatLimit:peek()
+						chatLimit:set(if #savedChats:peek() > limit then limit + 20 else RECENT)
+					end,
+					ui.text { label, text_size = T.type.small.size, truncate = true },
+				}
 			end),
 		}
 	end)
@@ -1880,25 +2017,24 @@ end
 
 -- The sidebar's content, as tall as its column: its sections GAP apart, 12 in from its sides.
 local height = ui.state("sidebar_height", 800)
-function Sidebar.view(): any
+local function sections(short: boolean): any
 	local upper = ui.use_state(240)
-	return ui.column {
+	-- When there's not enough height for two useful viewports, put the whole sidebar
+	-- in one scroll instead. Don't leave a zero-height scroll over the chats.
+	local region = if short then ui.column else ui.scroll
+	local body = ui.column {
 		w = Sidebar.width,
 		shrink = 0,
-		h_full = true,
+		h_full = not short,
 		gap = GAP,
-		on_resize = function(size: any)
-			height:set(size.h)
-		end,
-		toolbar(),
-		ui.column { shrink = 0, gap = 4, omnibox() },
+		pt = S.gap,
 		-- Only scroll the upper sections if space runs out. A full bookmarks list and recent chats
 		-- must not squeeze the actual tabs out of the window at its minimum height.
 		ui.show(function()
 			return H.ai_enabled:get() or #H.bookmarks:get() > 0 or #Tabtools.pinned:get() > 0
 		end, function()
-			return ui.scroll {
-				h = function()
+			return region {
+				h = if short then nil else function()
 					return math.min(upper:get(), math.floor(height:get() * 0.45))
 				end,
 				min_h = 0,
@@ -1919,12 +2055,12 @@ function Sidebar.view(): any
 		-- Tidy, New Tab and at least two tab rows. The rest of the room is for the tab list.
 		ui.column {
 			grow = 1,
-			basis = 0,
+			basis = if short then nil else 0,
 			min_h = 24 + 3 * (S.tab_row + rowGap()),
 			gap = rowGap(),
 			Tabtools.header(Sidebar.narrow),
 			newTabRow(),
-			ui.scroll {
+			region {
 				grow = 1,
 				on_navigate = function(e: any)
 					H.act("space_step", if e.direction == "forward" then 1 else -1)
@@ -1975,6 +2111,28 @@ function Sidebar.view(): any
 			},
 		},
 	}
+	return if short then ui.scroll { grow = 1, min_h = 0, body } else body
+end
+
+function Sidebar.view(): any
+	-- Reserve a tab row for the upper section, even with Tidy, New Tab, two tabs,
+	-- the running pill and the footer. Switch layouts on resize, not on every agent event.
+	local minimum = S.gap + 3 * GAP + 40 + 44 + 24 + 4 * (S.tab_row + rowGap())
+	return ui.column {
+		w = Sidebar.width,
+		shrink = 0,
+		h_full = true,
+		on_resize = function(size: any)
+			height:set(size.h)
+		end,
+		ui.show(function()
+			return height:get() < minimum
+		end, function()
+			return sections(true)
+		end, function()
+			return sections(false)
+		end),
+	}
 end
 
 -- A drag let go: the width eases to `to` on the release spring, then `done` runs.
@@ -2018,13 +2176,13 @@ local function dropped(w: number)
 	end)
 end
 
--- One clock and curve for the sidebar, the space it reserves and the page's title strip. Numeric
--- targets retarget in zgx from the current position on a quick reversal; no frame loop in Luau.
+-- One short ease-in-out for the slide, spacer and page margin. A reversal retargets from
+-- the current position in zgx; no Luau frame loop. Reduced motion bypasses the tween.
 function Sidebar.fold(target: () -> number): any
 	if M.reduced then
 		return target
 	end
-	return ui.tween(ui.computed(target), { duration = M.sidebar, ease = M.ease.out })
+	return ui.tween(ui.computed(target), { duration = M.sidebar, ease = "cubicBezier(.42,0,.58,1)" })
 end
 
 -- The sidebar in the window: a spacer whose width folds between the sidebar's and nothing (the page reflows with
@@ -2061,7 +2219,7 @@ function Sidebar.dock(): (any, any, any)
 		return ui.div {
 			absolute = true,
 			left = 0,
-			top = S.titlebar,
+			top = 0,
 			bottom = 0,
 			w = S.edge,
 			z = 4,
@@ -2082,7 +2240,9 @@ function Sidebar.dock(): (any, any, any)
 		x = function()
 			return if dragging:get() then math.min(dragWidth:get() - S.sidebar_min, 0) else 0
 		end,
-		opacity = ui.tween(collapsing, { from = 1, to = 0.4, duration = M.base, ease = M.ease.out }),
+		opacity = if M.reduced then function()
+			return if collapsing:get() then 0.4 else 1
+		end else ui.tween(collapsing, { from = 1, to = 0.4, duration = M.base, ease = M.ease.out }),
 		ui.column {
 			h_full = true,
 			w = Sidebar.width,

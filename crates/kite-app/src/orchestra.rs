@@ -464,6 +464,8 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             session_dir: crate::data_dir().join("sessions").join(id.to_string()),
             full_access: approvals::permission_mode() == "full",
             mcp_servers: crate::mcp_servers::load(),
+            // Loadout instructions go in the first prompt (the preface), for every agent alike.
+            system_prompt: String::new(),
         };
         let mut preface = agent_runner::context();
         preface.push_str(agent_runner::PREAMBLE);

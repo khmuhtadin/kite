@@ -61,8 +61,8 @@ pub struct SessionConfig {
     /// rejects fails the start. None: the agent's default.
     pub model: Option<String>,
     /// Reasoning effort, one of `efforts(kind)` ("low" | "medium" | "high" | "max") or, for ACP agents, of their
-    /// `AcpOffer.efforts` (Antigravity's "xhigh"). Claude `--effort`, Codex `model_reasoning_effort` ("max" is its
-    /// "xhigh"), ACP the `thought_level` option as is (agents without one ignore it). None: the agent's default.
+    /// `AcpOffer.efforts` (Antigravity's "xhigh"). Claude `--effort`, Codex `model_reasoning_effort` (its own levels,
+    /// as is), ACP the `thought_level` option as is (agents without one ignore it). None: the agent's default.
     pub effort: Option<String>,
     /// Instructions (a loadout's) for this session. Only ACP reads it: Antigravity gets them appended to its
     /// system prompt (`_meta.antigravity.systemPrompt.append`), other ACP agents before the first prompt.

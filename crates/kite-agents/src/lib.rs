@@ -21,6 +21,7 @@ mod proc;
 pub mod sessions;
 
 pub use acp::{offer as acp_offer, AcpOffer};
+pub use claude::MODELS as CLAUDE_MODELS;
 pub use codex::models as codex_models;
 pub use detect::detect;
 pub use oneshot::one_shot;
@@ -100,6 +101,8 @@ pub enum Event {
     /// The agent waits until [`Session::respond`] is called with this id.
     Permission { id: String, action: kite_perm::Action },
     Done { cost_usd: Option<f64> },
+    /// The model the agent says it runs (its full id).
+    Model(String),
     Error(String),
 }
 

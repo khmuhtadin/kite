@@ -596,6 +596,7 @@ mod tests {
         assert_eq!(model_label("claude-code", Some("opus"), Some("high"), &list), "Opus High");
         assert_eq!(model_label("claude-code", Some("sonnet"), Some("low"), &list), "Sonnet Low");
         assert_eq!(model_label("codex", None, Some("high"), &list), "Codex High");
+        assert_eq!(model_label("claude-code", Some("claude-opus-5-5"), Some("max"), &[]), "Opus 5.5 Max");
         assert_eq!(model_label("claude-code", Some("claude-opus-4-5-20251101"), None, &list), "Opus 4.5");
         assert_eq!(model_label("claude-code", None, None, &list), "Default");
         assert_eq!(model_label("codex", Some("gpt-5-codex"), Some("max"), &[]), "Gpt 5 Codex Max");

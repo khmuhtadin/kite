@@ -35,7 +35,7 @@ type Tab = contract.Tab
 
 local C, S, M = T.color, T.size, T.motion
 local PAD = Tabtools.PAD
-local GAP = 8 -- between the sidebar's sections
+local GAP = 16 -- between the sidebar's sections: twice a row's inner spacing, so each section reads as a group
 local Sidebar = {}
 
 -- Peeking: shown over the page while hidden, as the pointer rests on the left edge (or ⌘L asks for the omnibox).
@@ -1814,7 +1814,7 @@ local function appMenuItems(): { any }
 	}
 end
 
--- The sidebar's content, as tall as its column: its sections 8 apart, 12 in from its sides.
+-- The sidebar's content, as tall as its column: its sections GAP apart, 12 in from its sides.
 local height = ui.state("sidebar_height", 800)
 function Sidebar.view(): any
 	return ui.column {
@@ -1871,7 +1871,7 @@ function Sidebar.view(): any
 			h = 36,
 			shrink = 0,
 			mx = PAD,
-			mb = GAP,
+			mb = 8,
 			items = "center",
 			on_navigate = function(e: any)
 				H.act("space_step", if e.direction == "forward" then 1 else -1)

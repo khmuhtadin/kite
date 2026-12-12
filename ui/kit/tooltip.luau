@@ -6,8 +6,8 @@ local T = require("./tokens")
 local C, M = T.color, T.motion
 local Tip = {}
 
--- The card: the label in semibold, and the keys after it in a muted face.
-function Tip.card(label: string, keys: string?): any
+-- The card: the label in semibold (a function: it follows what it reads), and the keys after it in a muted face.
+function Tip.card(label: string | () -> string, keys: string?): any
 	local ref = ui.ref()
 	return ui.row {
 		ref = ref,

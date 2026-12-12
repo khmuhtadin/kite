@@ -186,7 +186,7 @@ return function(H: any, mock: { [string]: any })
 		end)
 		H.chat:set({
 			id = 30, title = "Research cat and goat food with several agents", agent = "claude-code", cwd = "~/Kite",
-			status = if asking then "waiting" else "working", pending = nil, model = "opus", effort = "high",
+			status = if asking then "waiting" else "working", pending = nil, model = "claude-opus-5-5", effort = "high",
 			children = if asking then {} else children(ids),
 			messages = messages(if asking then "question" else scene),
 			run = { started_at = ms - (if asking then 21000 else 44000), ended_at = nil,

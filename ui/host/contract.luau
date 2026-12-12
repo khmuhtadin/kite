@@ -48,8 +48,11 @@ export type AgentInfo = {
 	version: string?,
 	signed_in: boolean?,
 	kind: string,      -- "claude" | "codex" | "acp" | "openai"
-	models: { string }, -- models a chat can pick (`set_model`), the default first for Codex; empty: no picker
+	models: { AgentModel }, -- models a chat can pick (`set_model`), the agent's default first; empty: no picker
 }
+-- A model an agent offers: `id` is what the agent takes (loadouts and `set_model` store it, e.g. "claude-opus-5-5",
+-- "gemini-4-hydrogen-low"); `name` is how the UI shows it ("Opus 5.5").
+export type AgentModel = { id: string, name: string }
 
 -- `kite.chat`: the open chat (one at a time in the side panel), or nil.
 export type Chat = {
@@ -778,11 +781,14 @@ export type Loadout = {
 	name: string,
 	agent: string,     -- AgentInfo.id
 	model: string?,    -- nil = the agent's default
-	effort: string?,   -- "low" | "medium" | "high" | "max"; nil = the agent's default
+	effort: string?,   -- one of the agent's `efforts`; nil = the agent's default
 }
 -- `kite.loadouts`: { Loadout } in the user's order.
 -- `kite.agents[]` also has `efforts: { string }`: the efforts it takes (Claude Code `--effort`, Codex
---   `model_reasoning_effort`, "max" being its "xhigh"); empty: no reasoning slider.
+--   `model_reasoning_effort`, "max" being its "xhigh"; an ACP agent's own `thought_level` values, e.g. Antigravity's
+--   "low" | "medium" | "high" | "xhigh"); empty: no reasoning slider. A loadout's `effort` is one of its agent's.
+-- `kite.chat` also has `model_used: string?`: the model id the agent reports it is running (may differ from `model`
+--   when that is nil, the agent's default).
 -- `kite.chat` also has `effort: string?` and `chat_full_access: boolean` (the composer's confirmation toggle is on
 --   for this chat; `full_access` is also true in the global Full Access mode).
 -- `kite.chats[]` also has `preview: string?`: the first thing the agent said (the history's hover card; the newest

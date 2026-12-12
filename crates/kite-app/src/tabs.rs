@@ -173,9 +173,32 @@ pub fn focus_ui_for(command: &str) {
 /// A tab is dragged over the page (Tabs::split_preview).
 static SPLIT_PREVIEW: AtomicBool = AtomicBool::new(false);
 
-/// The sidebar is folding away or back (Tabs::hold_pages): the pages keep their frames until it is done.
-static HOLD: AtomicBool = AtomicBool::new(false);
-static HOLD_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Freeze only width, never tab visibility. The first fold starts at an endpoint. A reversal
+/// starts partway through, so adding the full sidebar width again would overshoot.
+#[derive(Default)]
+struct SidebarFold {
+    peak: Option<f64>,
+    generation: u64,
+}
+
+impl SidebarFold {
+    fn start(&mut self, current: f64, grow: f64) -> u64 {
+        self.peak = Some(match self.peak {
+            None => current + grow.max(0.0),
+            Some(peak) => peak.max(current),
+        });
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
+    }
+
+    fn width(&self, current: f64) -> f64 {
+        self.peak.map_or(current, |peak| peak.max(current))
+    }
+
+    fn finish(&mut self, generation: u64) -> bool {
+        self.generation == generation && self.peak.take().is_some()
+    }
+}
 
 /// The tab model is borrowed (a nested run loop under a CEF call).
 pub fn busy() -> bool {
@@ -279,6 +302,7 @@ pub struct AgentTab {
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
+    fold: SidebarFold,
     container: Retained<NSView>,
     host: ScriptHost,
     state: Shared,
@@ -308,6 +332,7 @@ impl Tabs {
         Self {
             tabs: Vec::new(),
             active: None,
+            fold: SidebarFold::default(),
             container,
             host,
             state,
@@ -774,18 +799,13 @@ impl Tabs {
     /// side by side; the peek over it (hiding the page); nothing while the
     /// switcher is up.
     pub fn layout(&self) {
-        self.layout_grown(0.0, 0.0);
-    }
-
-    /// `layout` for the container `grow_w` wider and `grow_h` taller than it is now (the size it is easing to).
-    fn layout_grown(&self, grow_w: f64, grow_h: f64) {
-        // A tab dragged over the page, or the sidebar folding: the pages keep their frames until it ends.
-        if SPLIT_PREVIEW.load(Ordering::Relaxed) || HOLD.load(Ordering::Relaxed) {
+        if SPLIT_PREVIEW.load(Ordering::Relaxed) {
             return;
         }
+        // Hold a constant viewport width during the slide, but still select/hide the
+        // right browser immediately on tab changes, Home, navigation or Activity.
         let mut bounds = self.container.bounds();
-        bounds.size.width += grow_w;
-        bounds.size.height += grow_h;
+        bounds.size.width = self.fold.width(bounds.size.width);
         let (w, h) = (bounds.size.width, bounds.size.height);
         let split = self.active.is_some_and(|a| self.model.split.contains(&a));
         // The container is in AppKit's points; Kite's UI (the gap it draws, the peek's bar) in zgx's, the app's zoom over them.
@@ -836,40 +856,33 @@ impl Tabs {
         });
     }
 
-    /// The container is about to ease to a size `grow_w` wider and `grow_h` taller (the sidebar folds away or
-    /// back): the pages take the larger of the two sizes now and keep it while it eases, then one resize. A page
-    /// resized every frame lays itself out again each time; this way it does so at most twice.
-    pub fn hold_pages(&mut self, grow_w: f64, grow_h: f64) {
+    /// The title row never folds. Let the parent clip the wide CEF views as it slides;
+    /// resizing each page every frame causes expensive reflows and visible shaking.
+    pub fn hold_pages(&mut self, grow_w: f64) {
         if SPLIT_PREVIEW.load(Ordering::Relaxed) {
             return;
         }
-        let zoom = crate::zoom::ui();
-        HOLD.store(false, Ordering::Relaxed);
-        self.layout_grown(grow_w.max(0.0) * zoom, grow_h.max(0.0) * zoom);
-        HOLD.store(true, Ordering::Relaxed);
+        let run = self.fold.start(self.container.bounds().size.width, grow_w * crate::zoom::ui());
         self.container.setAutoresizesSubviews(false);
-        let run = HOLD_RUN.fetch_add(1, Ordering::Relaxed) + 1;
-        crate::engine::run_after(Duration::from_millis(300), move || {
+        self.layout();
+        // Allow two frames beyond the 180ms sidebar tween. Only the latest reversal
+        // may release the hold; always read the final container bounds, not a target.
+        crate::engine::run_after(Duration::from_millis(220), move || {
             crate::main_thread::run(move || {
-                if HOLD_RUN.load(Ordering::Relaxed) == run {
-                    with(|t| t.end_hold());
-                }
+                with(|t| {
+                    if t.fold.finish(run) && !SPLIT_PREVIEW.load(Ordering::Relaxed) {
+                        t.container.setAutoresizesSubviews(true);
+                        t.layout();
+                    }
+                });
             });
         });
-    }
-
-    fn end_hold(&mut self) {
-        HOLD.store(false, Ordering::Relaxed);
-        if !SPLIT_PREVIEW.load(Ordering::Relaxed) {
-            self.container.setAutoresizesSubviews(true);
-            self.layout();
-        }
     }
 
     /// The pages follow the container again, laid out for it now.
     pub fn end_split_preview(&mut self) {
         SPLIT_PREVIEW.store(false, Ordering::Relaxed);
-        self.container.setAutoresizesSubviews(true);
+        self.container.setAutoresizesSubviews(self.fold.peak.is_none());
         self.layout();
     }
 
@@ -1943,6 +1956,24 @@ pub fn context_ready() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_reversals_hold_one_peak_and_release_only_on_latest_timer() {
+        for (initial, growth) in [(700.0, 256.0), (956.0, 0.0)] {
+            let mut fold = SidebarFold::default();
+            assert_eq!(fold.width(initial), initial);
+            let mut run = fold.start(initial, growth);
+            for (width, more) in [(800.0, 0.0), (771.0, 256.0), (918.0, 0.0), (745.0, 256.0)] {
+                let stale = run;
+                run = fold.start(width, more);
+                assert!(!fold.finish(stale));
+                assert_eq!(fold.width(width), 956.0);
+            }
+            assert!(fold.finish(run));
+            assert!(!fold.finish(run));
+            assert_eq!(fold.width(700.0), 700.0);
+        }
+    }
 
     #[test]
     fn page_shortcuts() {

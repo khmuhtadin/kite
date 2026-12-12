@@ -407,41 +407,6 @@ function Shell.root(build: () -> { any }): any
 	})
 end
 
--- While the sidebar is hidden: a strip over the page, clear of the traffic lights, with the sidebar button, back,
--- forward and reload, and the page's title. It folds open as the sidebar folds away.
-local function strip(): any
-	local hidden = ui.computed(function()
-		return not H.sidebar:get()
-	end)
-	return ui.row {
-		h = Sidebar.fold(function()
-			return if hidden:get() then S.titlebar - S.gap else 0
-		end),
-		shrink = 0,
-		overflow = "hidden",
-		window_drag = true,
-		items = "center",
-		gap = 2,
-		pl = Sidebar.lightsInset,
-		pr = 4,
-		opacity = if M.reduced then nil else ui.tween(hidden, { from = 0, to = 1, duration = M.sidebar, ease = M.ease.out }),
-		Sidebar.toggleButton(),
-		Activity.button(),
-		ui.row { gap = 2, Sidebar.navButtons() },
-		ui.text {
-			function()
-				local t = H.active()
-				return if t then t.title else ""
-			end,
-			grow = 1,
-			truncate = true,
-			pl = 10,
-			color = C.text_muted,
-			text_size = T.type.label.size,
-		},
-	}
-end
-
 -- The page card with the agent panel beside it, or, while the open chat is full-screen, the conversation.
 local function content(): any
 	return ui.presence(function()
@@ -456,7 +421,6 @@ local function content(): any
 			ui.column {
 				grow = 1,
 				min_w = 0,
-				pt = S.gap,
 				pr = function()
 					return if H.panel:get() then 0 else S.gap
 				end,
@@ -464,7 +428,6 @@ local function content(): any
 					return if H.sidebar:get() then 0 else S.gap
 				end),
 				pb = S.gap,
-				strip(),
 				Computer.banner(),
 				Shell.page(),
 			},
@@ -482,14 +445,24 @@ end
 
 function Shell.view(): any
 	local spacer, edge, sidebar = Sidebar.dock()
-	return ui.row {
+	local viewport = ui.use_state(420)
+	return ui.column {
 		w_full = true,
 		h_full = true,
-		relative = true,
-		spacer,
-		content(),
-		edge,
-		sidebar,
+		on_resize = function(size: any)
+			viewport:set(size.h)
+		end,
+		Sidebar.toolbar(viewport),
+		ui.row {
+			w_full = true,
+			grow = 1,
+			min_h = 0,
+			relative = true,
+			spacer,
+			content(),
+			edge,
+			sidebar,
+		},
 	}
 end
 

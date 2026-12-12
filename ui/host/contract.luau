@@ -277,8 +277,8 @@ export type Switcher = { tabs: { number }, index: number }
 --   split_beside     arg: { tab: number, side: "left" | "right" } (a tab dropped on the page: a pane at that end of
 --                    the active tab's split, or a split of the two; not the active tab itself, at most 4 panes)
 --   split_preview    arg: boolean (a tab is dragged over the page: the pages keep their size while the card eases)
---   hold_pages       arg: { w: number, h: number } how much wider and taller the page card is about to ease (the
---                    sidebar folding): the pages take the larger size now and are resized once when it is done
+--   hold_pages       arg: { w: number } horizontal growth (0 when docking); the pages hold the wider
+--                    size during a sidebar fold, then settle once. Selection and visibility remain live.
 --   split_new_tab    no arg (⌘\: a new tab to the right of the active one, focused; in a split: closes it)
 --   set_divider      arg: { index: number, at: number } (0-based divider; at: 0..1 of the content width)
 --   open_peek        arg: string (URL)

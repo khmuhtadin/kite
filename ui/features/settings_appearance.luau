@@ -6,6 +6,7 @@ local B = require("../kit/button")
 local Icons = require("../kit/icons")
 local Tip = require("../kit/tooltip")
 local H = require("../host")
+local Tabtools = require("./tabtools")
 local K = require("./settings_kit")
 
 local C = T.color
@@ -149,7 +150,7 @@ function P.page(): any
 				note = "When off, the sidebar hides and slides in when you point at the window's left edge.",
 				on = H.sidebar,
 				on_change = function(_: boolean)
-					H.act("toggle_sidebar")
+					Tabtools.toggleSidebar()
 				end,
 			},
 			lookRow("full_url", "Show full URL", "The omnibox shows the whole address, https:// and all, not just the site."),

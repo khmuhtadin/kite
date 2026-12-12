@@ -3,19 +3,25 @@
 //! Kite's pages are windowless browsers, so Chromium's extension API finds no browser window: `chrome.tabs.query`
 //! finds no tab, `chrome.windows.*` no window, `tabs.create` and `windows.create` fail, and `tabs.captureVisibleTab`
 //! has nothing to capture. BRIDGE_JS stands in for those, in the extension pages Kite opens (`go`) and in every
-//! extension's service worker (`start`). Tabs come from the pages Kite's own extension has seen (extensions.rs
-//! SEEN_JS), in one made-up window. What needs Kite calls BINDING in a page, and in a worker logs a `console.debug`
-//! tagged WORKER_TAG (a binding in a worker crashes Chromium's browser process); cdp.rs hears both and `called`
-//! answers.
+//! extension's service worker (extensions.rs writes it into the extension's folder, ahead of its own worker). Tabs
+//! come from the pages Kite's own extension has seen (extensions.rs SEEN_JS), in one made-up window. What needs Kite
+//! a page asks through BINDING (`called`); a worker (a picture of the page) through Kite's own extension, which posts
+//! it to `address`'s server on 127.0.0.1.
 use crate::{cdp, main_thread, tabs, tabs::TabId};
 use serde_json::{json, Value as Json};
-use std::{sync::Mutex, time::Duration};
+use std::{io::Read, sync::OnceLock, time::Duration};
 
 pub const BINDING: &str = "kiteExtension";
-pub const WORKER_TAG: &str = "kite-bridge";
 pub const BRIDGE_JS: &str = r#"(() => {
   if (location.protocol !== 'chrome-extension:' || globalThis.kiteBridge) return;
-  const kite = (m) => globalThis.kiteExtension ? kiteExtension(JSON.stringify(m)) : console.debug('kite-bridge', JSON.stringify(m));
+  // A page: Kite's binding. A worker: through Kite's own extension (extensions.rs SWITCH_JS); a picture comes back.
+  const kite = (m) => {
+    if (globalThis.kiteExtension) return kiteExtension(JSON.stringify(m));
+    chrome.runtime.sendMessage('gddehpaoaoiijmbgbohbddgekdfaobgd', { kite: 'bridge', m }, (r) => {
+      void chrome.runtime.lastError;
+      if (m.shot) globalThis.kiteShot(m.shot, r && r.url);
+    });
+  };
   const answer = (made, done) => {
     if (done) made.then(done);
     return made;
@@ -26,7 +32,9 @@ pub const BRIDGE_JS: &str = r#"(() => {
     if (!globalThis.chrome || !chrome.tabs) return false;
     globalThis.kiteBridge = true;
     const win = { id: 1, focused: true, top: 0, left: 0, width: 1280, height: 800, incognito: false, type: 'normal', state: 'normal', alwaysOnTop: false };
-    const open = (url) => kite({ open: new URL(url || 'about:blank', location.href).href });
+    // Only a page opens tabs (a click in it). Workers open their welcome pages at every launch (Chromium installs
+    // Kite's extensions anew each time), and a burst of tabs opening at launch crashes Chromium.
+    const open = (url) => globalThis.document && kite({ open: new URL(url || 'about:blank', location.href).href });
 
     const create = chrome.tabs.create.bind(chrome.tabs);
     chrome.tabs.create = (o, done) => answer(create(o).catch(() => {
@@ -35,7 +43,7 @@ pub const BRIDGE_JS: &str = r#"(() => {
     }), done);
 
     const seen = () => new Promise((ok) => {
-      chrome.runtime.sendMessage('ccekpglbhemaedednhnnpibgghppnegm', { kite: 'tabs' }, (r) => {
+      chrome.runtime.sendMessage('gddehpaoaoiijmbgbohbddgekdfaobgd', { kite: 'tabs' }, (r) => {
         void chrome.runtime.lastError;
         ok(r || { active: null, tabs: [] });
       });
@@ -123,38 +131,34 @@ pub fn go(tab: TabId, url: String, popup: bool) {
     });
 }
 
-/// BINDING was called (main thread, under a CEF callback): from the extension page in tab `tab`, or from a service
-/// worker attached through tab `tab` as DevTools `session`.
-pub fn called(tab: TabId, session: Option<&str>, payload: &str) {
+/// BINDING was called (main thread, under a CEF callback) by the extension page in tab `tab`.
+pub fn called(tab: TabId, payload: &str) {
     let Ok(m) = serde_json::from_str::<Json>(payload) else { return };
-    let session = session.map(str::to_string);
     if let Some(url) = m["open"].as_str() {
-        open(tab, session.is_some(), url);
+        open(tab, url);
     } else if m["close"] == true {
         main_thread::run(move || {
             tabs::with(|t| if t.peek_id() == Some(tab) { t.close_peek() });
         });
     } else if let Some(id) = m["shot"].as_i64() {
-        let format = if m["format"] == "png" { "png" } else { "jpeg" };
-        let quality = m["quality"].as_i64().unwrap_or(92);
-        main_thread::run(move || {
-            let active = tabs::with(|t| t.active_id()).flatten();
-            std::thread::spawn(move || shoot(tab, session, id, active, format, quality));
+        std::thread::spawn(move || {
+            let url = shot(&m);
+            let expression = format!("globalThis.kiteShot({id}, {})", json!(url));
+            main_thread::run(move || cdp::post(tab, "Runtime.evaluate", json!({"expression": expression})));
         });
     }
 }
 
-/// A tab for `url` (its own pages and the web), in the asking page's profile, or a worker's: the active tab's. The
-/// popup closes, as Chrome's does when a tab opens.
-fn open(tab: TabId, worker: bool, url: &str) {
+/// A tab for `url` (its own pages and the web), in the profile of the asking page `from`. The popup closes, as
+/// Chrome's does when a tab opens.
+fn open(from: TabId, url: &str) {
     let own = url.starts_with("chrome-extension://");
     if !own && !url.starts_with("https://") && !url.starts_with("http://") {
         return;
     }
     let url = url.to_string();
     main_thread::run(move || {
-        let from = if worker { tabs::with(|t| t.active_id()).flatten() } else { Some(tab) };
-        let profile = from.map(crate::profiles::of_tab).unwrap_or_else(|| crate::profiles::DEFAULT.to_string());
+        let profile = crate::profiles::of_tab(from);
         tabs::with(|t| t.close_peek());
         if !own {
             return crate::profiles::open(&profile, &url);
@@ -166,75 +170,51 @@ fn open(tab: TabId, worker: bool, url: &str) {
     });
 }
 
-/// `captureVisibleTab` number `id`: a picture of tab `active`'s page, handed back to the asker (a worker thread).
-fn shoot(tab: TabId, session: Option<String>, id: i64, active: Option<TabId>, format: &'static str, quality: i64) {
+/// `captureVisibleTab` asked by `m` ({format, quality}): a picture of the active tab's page as a data URL. A worker
+/// thread.
+fn shot(m: &Json) -> Option<String> {
     use kite_automation::Cdp;
+    let format = if m["format"] == "png" { "png" } else { "jpeg" };
     let mut params = json!({"format": format});
     if format == "jpeg" {
-        params["quality"] = json!(quality);
+        params["quality"] = json!(m["quality"].as_i64().unwrap_or(92));
     }
-    let shot = active.and_then(|active| cdp::TabCdp { tab: active }.send("Page.captureScreenshot", params).ok());
-    let url = shot.and_then(|s| s["data"].as_str().map(|d| format!("data:image/{format};base64,{d}")));
-    let expression = format!("globalThis.kiteShot({id}, {})", json!(url));
-    main_thread::run(move || cdp::post_in(tab, session.as_deref(), "Runtime.evaluate", json!({"expression": expression})));
-}
-
-/// The tab whose DevTools carries the service workers' sessions.
-static HOST: Mutex<Option<TabId>> = Mutex::new(None);
-
-/// At launch: every 2 s, attach to the extension service workers nothing is attached to yet, and run BRIDGE_JS in
-/// them, with the Runtime domain on for its console messages. Chromium keeps a worker running while DevTools is on
-/// it, so it keeps the bridge; one that starts later gets it within 2 s. The sessions go through one tab's DevTools
-/// (HOST): when that tab closes or sleeps, they end, and the next pass attaches through another tab.
-pub fn start() {
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(2));
-        let Some(host) = host() else { continue };
-        if let Err(e) = attach(host) {
-            eprintln!("kite: extension workers: {e:#}");
-            *HOST.lock().unwrap() = None;
-        }
-    });
-}
-
-/// HOST while its page is open, else another open tab (not the peek, not a private one). A worker thread.
-fn host() -> Option<TabId> {
-    let ids: Vec<TabId> = tabs::SNAPSHOT.lock().unwrap().iter().map(|t| t.id).collect();
-    let current = *HOST.lock().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     main_thread::run(move || {
-        let open = |id: TabId| tabs::with(|t| t.browser(id).is_some() && t.peek_id() != Some(id)).unwrap_or(false) && !crate::private::is_private(id);
-        let _ = tx.send(current.filter(|id| ids.contains(id) && open(*id)).or_else(|| ids.into_iter().find(|id| open(*id))));
+        let _ = tx.send(tabs::with(|t| t.active_id()).flatten());
     });
-    let host = rx.recv_timeout(Duration::from_secs(5)).ok().flatten();
-    *HOST.lock().unwrap() = host;
-    host
+    let active = rx.recv_timeout(Duration::from_secs(5)).ok().flatten()?;
+    let shot = cdp::TabCdp { tab: active }.send("Page.captureScreenshot", params).ok()?;
+    shot["data"].as_str().map(|d| format!("data:image/{format};base64,{d}"))
 }
 
-fn attach(host: TabId) -> anyhow::Result<()> {
-    use kite_automation::Cdp;
-    let cdp = cdp::TabCdp { tab: host };
-    let targets = cdp.send("Target.getTargets", json!({}))?;
-    for t in targets["targetInfos"].as_array().into_iter().flatten() {
-        let url = t["url"].as_str().unwrap_or_default();
-        let kites = url.contains(crate::extensions::SWITCH_ID);
-        if t["type"] != "service_worker" || t["attached"] == true || !url.starts_with("chrome-extension://") || kites {
-            continue;
-        }
-        let attached = cdp.send("Target.attachToTarget", json!({"targetId": t["targetId"], "flatten": true}))?;
-        let Some(session) = attached["sessionId"].as_str().map(str::to_string) else { continue };
-        main_thread::run(move || {
-            cdp::post_in(host, Some(&session), "Runtime.enable", json!({}));
-            cdp::post_in(host, Some(&session), "Runtime.evaluate", json!({"expression": BRIDGE_JS}));
+/// `port:token` of the server the workers' requests come to (started on first use). Kite's own extension reads it
+/// from a cookie (extensions.rs `apply`) and posts each request with the token as its Authorization header.
+pub fn address() -> &'static str {
+    static ADDRESS: OnceLock<String> = OnceLock::new();
+    ADDRESS.get_or_init(|| {
+        let mut bytes = [0u8; 16];
+        let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let Ok(server) = tiny_http::Server::http("127.0.0.1:0") else {
+            eprintln!("kite: extension bridge: no server");
+            return String::new();
+        };
+        let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
+        let auth = token.clone();
+        std::thread::spawn(move || {
+            for mut req in server.incoming_requests() {
+                if !req.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == auth) {
+                    let _ = req.respond(tiny_http::Response::empty(403));
+                    continue;
+                }
+                let mut body = String::new();
+                let _ = req.as_reader().read_to_string(&mut body);
+                let m: Json = serde_json::from_str(&body).unwrap_or_default();
+                let reply = if m["shot"].is_i64() { json!({"url": shot(&m)}) } else { json!({}) };
+                let _ = req.respond(tiny_http::Response::from_string(reply.to_string()));
+            }
         });
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn workers_log_with_the_tag_cdp_listens_for() {
-        assert!(super::BRIDGE_JS.contains(&format!("console.debug('{}'", super::WORKER_TAG)));
-    }
+        format!("{port}:{token}")
+    })
 }

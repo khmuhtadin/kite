@@ -54,18 +54,10 @@ fn observe(tab: TabId, host: &BrowserHost) {
 
 /// Send a DevTools message without waiting for its reply (main thread). Nothing for a sleeping or closed tab.
 pub fn post(tab: TabId, method: &str, params: Value) {
-    post_in(tab, None, method, params);
-}
-
-/// `post`, into DevTools session `session` of the tab's (a target attached with `flatten`), or the tab's own.
-pub fn post_in(tab: TabId, session: Option<&str>, method: &str, params: Value) {
     let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
     let host = browser.host().unwrap();
     observe(tab, &host);
-    let mut message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
-    if let Some(session) = session {
-        message["sessionId"] = json!(session);
-    }
+    let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
     host.send_dev_tools_message(Some(message.to_string().as_bytes()));
 }
 
@@ -153,16 +145,6 @@ wrap_dev_tools_message_observer! {
         // the selection popup (its binding call) and to `subscribe`d listeners.
         fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
             let Some(msg) = message.and_then(|m| serde_json::from_slice::<Value>(m).ok()) else { return 0 };
-            // A service worker's session (extension_bridge.rs): only its bridge messages; the rest are its own.
-            if let Some(session) = msg["sessionId"].as_str() {
-                let args = &msg["params"]["args"];
-                if msg["method"] == "Runtime.consoleAPICalled" && args[0]["value"] == crate::extension_bridge::WORKER_TAG {
-                    crate::extension_bridge::called(self.tab, Some(session), args[1]["value"].as_str().unwrap_or(""));
-                }
-                if msg.get("id").is_none() {
-                    return 1;
-                }
-            }
             if let Some(id) = msg["id"].as_i64() {
                 let r = match msg.get("error") {
                     Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),
@@ -172,7 +154,7 @@ wrap_dev_tools_message_observer! {
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::readable::SELECTION_BINDING {
                 crate::selection::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == crate::extension_bridge::BINDING {
-                crate::extension_bridge::called(self.tab, msg["sessionId"].as_str(), msg["params"]["payload"].as_str().unwrap_or(""));
+                crate::extension_bridge::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));
             } else if msg["method"] == "Runtime.bindingCalled" && msg["params"]["name"] == kite_automation::login::LOGIN_BINDING {
                 // Saved logins (vault.rs). The payload can hold what the user typed as a password: never logged.
                 crate::vault::called(self.tab, msg["params"]["payload"].as_str().unwrap_or(""));

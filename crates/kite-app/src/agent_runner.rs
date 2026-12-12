@@ -245,6 +245,10 @@ pub fn install(host: &ScriptHost) {
     external::publish();
     set_shared("kite.suggestions", json!([]));
     std::thread::spawn(|| {
+        providers::refresh_all();
+        main_thread::run(publish_settings);
+    });
+    std::thread::spawn(|| {
         let found = kite_agents::detect();
         let codex = found.iter().any(|i| i.kind == AgentKind::Codex);
         orchestra::set_installed(found.clone());
@@ -346,8 +350,12 @@ pub fn invoke(name: &str, arg: &Value) {
         }),
         "save_provider" => {
             if let (Some(name), Some(base_url), Some(model)) = (s(&arg["name"]), s(&arg["base_url"]), s(&arg["model"])) {
-                providers::save(providers::Provider { name, base_url, model }, arg["api_key"].as_str());
+                providers::save(providers::Provider { name: name.clone(), base_url, model }, arg["api_key"].as_str());
                 publish_settings();
+                std::thread::spawn(move || {
+                    providers::refresh(&name);
+                    main_thread::run(publish_settings);
+                });
             }
         }
         "remove_provider" => {
@@ -1641,12 +1649,12 @@ pub fn publish_settings() {
     });
     let mut agents = agents.unwrap_or_default();
     agents.extend(providers.iter().map(|p| {
-        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": [{"id": p.model, "name": p.model}], "efforts": []})
+        json!({"id": format!("openai:{}", p.name), "name": p.name, "version": p.model, "kind": "openai", "models": providers::models(&p.name), "efforts": []})
     }));
     let ids: Vec<String> = agents.iter().filter_map(|a| a["id"].as_str().map(String::from)).collect();
     let list: Vec<Json> = providers
         .iter()
-        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some()}))
+        .map(|p| json!({"name": p.name, "base_url": p.base_url, "model": p.model, "has_key": providers::key(&p.name).is_some(), "models": providers::models(&p.name)}))
         .collect();
     set_all(vec![
         ("kite.agents", Json::Array(agents)),

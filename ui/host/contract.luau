@@ -787,7 +787,7 @@ export type Loadout = {
 }
 -- `kite.loadouts`: { Loadout } in the user's order.
 -- `kite.agents[]` also has `efforts: { string }`: the efforts it takes (Claude Code `--effort`, Codex
---   `model_reasoning_effort`, "max" being its "xhigh"; an ACP agent's own `thought_level` values, e.g. Antigravity's
+--   `model_reasoning_effort`: its default model's own levels, e.g. low … xhigh, max, ultra; an ACP agent's own `thought_level` values, e.g. Antigravity's
 --   "low" | "medium" | "high" | "xhigh"); empty: no reasoning slider. A loadout's `effort` is one of its agent's.
 -- `kite.chat` also has `model_used: string?`: the model id the agent reports it is running (may differ from `model`
 --   when that is nil, the agent's default).

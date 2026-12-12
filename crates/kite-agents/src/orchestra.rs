@@ -148,12 +148,15 @@ impl Orchestra {
 
     /// Whether `parent` may start `n` more subagents now.
     pub fn check(&self, parent: i64, n: usize) -> anyhow::Result<()> {
-        let subs = self.lock();
-        if Self::depth_of(&subs, parent) + 1 > MAX_DEPTH {
+        Self::capacity(&self.lock(), parent, n)
+    }
+
+    fn capacity(subs: &[Sub], parent: i64, n: usize) -> anyhow::Result<()> {
+        if Self::depth_of(subs, parent) >= MAX_DEPTH {
             bail!("subagents can nest only {MAX_DEPTH} deep; do this part yourself");
         }
         let working = subs.iter().filter(|s| s.info.parent == parent && s.info.status == Status::Working).count();
-        if working + n > MAX_CHILDREN {
+        if n > MAX_CHILDREN.saturating_sub(working) {
             bail!("at most {MAX_CHILDREN} subagents per chat at once ({working} are working); wait for some to finish");
         }
         Ok(())
@@ -162,8 +165,13 @@ impl Orchestra {
     /// Start a subagent (after `check`). Returns at once; it works on its own thread.
     pub fn start(&self, spec: Spec) {
         let first = spec.task.clone();
-        {
+        let status = {
             let mut subs = self.lock();
+            // Tool calls run on independent threads. A preflight is not a reservation: another batch or
+            // follow-up can take the last slot while the app creates this chat. Record a visible failed
+            // result for that chat rather than launching an excess worker or leaving the parent waiting.
+            let error = Self::capacity(&subs, spec.parent, 1).err();
+            let status = if error.is_some() { Status::Error } else { Status::Working };
             let depth = Self::depth_of(&subs, spec.parent) + 1;
             subs.push(Sub {
                 info: Info {
@@ -174,37 +182,57 @@ impl Orchestra {
                     title: spec.title,
                     model: spec.model,
                     task: spec.task,
-                    status: Status::Working,
+                    status,
                     waiting: false,
                     started_at: now_ms(),
-                    ended_at: None,
-                    result: String::new(),
+                    ended_at: error.as_ref().map(|_| now_ms()),
+                    result: error.map(|e| e.to_string()).unwrap_or_default(),
                 },
                 kind: spec.kind,
                 cfg: spec.cfg,
                 queue: VecDeque::new(),
-                running: true,
+                running: status == Status::Working,
                 stopper: None,
                 resume: None,
                 seen: false,
                 preface: spec.preface,
             });
+            status
+        };
+        self.hooks.update(spec.id, Update::Status(status));
+        if status == Status::Working {
+            self.spawn(spec.id, Some(first));
+        } else {
+            self.shared.1.notify_all();
         }
-        self.hooks.update(spec.id, Update::Status(Status::Working));
+    }
+
+    fn spawn(&self, id: i64, first: Option<String>) {
         let o = self.clone();
-        std::thread::spawn(move || o.run(spec.id, first));
+        let result = std::thread::Builder::new().spawn(move || {
+            let first = first.or_else(|| o.lock().iter_mut().find(|s| s.info.id == id)?.queue.pop_front());
+            if let Some(first) = first {
+                o.run(id, first);
+            }
+        });
+        if let Err(err) = result {
+            self.finish(id, Status::Error, Some(format!("cannot start subagent worker: {err}")));
+        }
     }
 
     /// A follow-up for subagent `id` of `caller`: runs after its current turn, or now when it is idle.
     pub fn send(&self, caller: i64, id: i64, message: &str) -> anyhow::Result<()> {
         let restart = {
             let mut subs = self.lock();
-            let Some(sub) = subs.iter_mut().find(|s| s.info.id == id && s.info.parent == caller) else {
+            let Some(index) = subs.iter().position(|s| s.info.id == id && s.info.parent == caller) else {
                 bail!("no subagent {id} of this chat")
             };
-            if sub.info.status == Status::Cancelled {
-                bail!("subagent {id} was cancelled");
+            match subs[index].info.status {
+                Status::Cancelled => bail!("subagent {id} was cancelled"),
+                Status::Working => {}, // Already counted; queue behind the current turn.
+                _ => Self::capacity(&subs, caller, 1)?,
             }
+            let sub = &mut subs[index];
             sub.queue.push_back(message.to_string());
             if sub.info.status != Status::Working {
                 sub.info.started_at = now_ms();
@@ -219,13 +247,7 @@ impl Orchestra {
         self.shared.1.notify_all();
         self.hooks.update(id, Update::Status(Status::Working));
         if restart {
-            let o = self.clone();
-            std::thread::spawn(move || {
-                let first = o.lock().iter_mut().find(|s| s.info.id == id).and_then(|s| s.queue.pop_front());
-                if let Some(first) = first {
-                    o.run(id, first);
-                }
-            });
+            self.spawn(id, None);
         }
         Ok(())
     }
@@ -233,6 +255,7 @@ impl Orchestra {
     /// Stop subagent `id` and every subagent under it.
     pub fn cancel(&self, id: i64) {
         let mut stopped = Vec::new();
+        let mut stoppers = Vec::new();
         {
             let mut subs = self.lock();
             let mut todo = vec![id];
@@ -248,12 +271,14 @@ impl Orchestra {
                     sub.queue.clear();
                     stopped.push(id);
                 }
-                if let Some(stop) = sub.stopper.take() {
-                    stop();
-                }
+                stoppers.extend(sub.stopper.take());
             }
         }
         self.shared.1.notify_all();
+        // A provider may block or call us back during stop. Other chats must be able to make progress.
+        for stop in stoppers {
+            stop();
+        }
         for id in stopped {
             self.hooks.update(id, Update::Status(Status::Cancelled));
         }
@@ -318,7 +343,7 @@ impl Orchestra {
 
     /// The worker: one session, turn after turn, until idle too long, an error or cancel.
     fn run(&self, id: i64, mut prompt: String) {
-        let Some((kind, mut cfg)) = self.lock().iter().find(|s| s.info.id == id).map(|s| (s.kind.clone(), s.cfg.clone())) else { return };
+        let Some((kind, mut cfg)) = self.lock().iter().find(|s| s.info.id == id && s.info.status == Status::Working).map(|s| (s.kind.clone(), s.cfg.clone())) else { return };
         cfg.resume = self.lock().iter().find(|s| s.info.id == id).and_then(|s| s.resume.clone());
         let mut session = match self.hooks.start(&kind, cfg) {
             Ok(s) => s,
@@ -413,10 +438,16 @@ impl Orchestra {
         loop {
             match s.next_event() {
                 Some(Event::Permission { id: pid, action }) => {
-                    self.set(id, |s| s.info.waiting = true);
+                    self.set(id, |s| s.info.waiting = s.info.status == Status::Working);
+                    if self.status(id) == Status::Cancelled {
+                        return Err("cancelled".into());
+                    }
                     self.hooks.update(id, Update::Status(Status::Working));
                     let allow = self.hooks.approve(id, action);
                     self.set(id, |s| s.info.waiting = false);
+                    if self.status(id) == Status::Cancelled {
+                        return Err("cancelled".into());
+                    }
                     self.hooks.update(id, Update::Status(Status::Working));
                     if let Err(e) = s.respond(&pid, allow) {
                         error = Some(format!("{e:#}"));
@@ -547,6 +578,48 @@ mod tests {
         assert_eq!(o.wait(1, &[], LONG).len(), 2);
         assert!(t.elapsed() < Duration::from_secs(1));
         assert!(hooks.log.lock().unwrap().contains(&(10, "status done".into())));
+    }
+
+    #[test]
+    fn simultaneous_starts_cannot_overbook_a_parent() {
+        let (o, _) = orchestra(false, 1000);
+        // Every MCP caller can pass its preflight before any child has been registered.
+        let barrier = std::sync::Barrier::new(2 * MAX_CHILDREN);
+        std::thread::scope(|pool| {
+            for i in 0..2 * MAX_CHILDREN {
+                let (o, barrier) = (&o, &barrier);
+                pool.spawn(move || {
+                    o.check(1, 1).unwrap();
+                    barrier.wait();
+                    o.start(spec(10 + i as i64, 1, "work"));
+                });
+            }
+        });
+        let children = o.list(1);
+        o.cancel_children(1);
+        assert_eq!(children.iter().filter(|s| s.status == Status::Working).count(), MAX_CHILDREN);
+        assert_eq!(children.iter().filter(|s| s.status == Status::Error).count(), MAX_CHILDREN);
+    }
+
+    #[test]
+    fn idle_child_cannot_bypass_the_limit_but_busy_child_can_queue() {
+        let (o, hooks) = orchestra(false, 1000);
+        o.start(spec(9, 1, "first"));
+        let start = Instant::now();
+        while hooks.manual.lock().unwrap().is_empty() {
+            assert!(start.elapsed() < LONG);
+            std::thread::yield_now();
+        }
+        hooks.manual.lock().unwrap()[0].send(Some(Event::Done { cost_usd: None })).unwrap();
+        assert_eq!(o.wait(1, &[9], LONG)[0].status, Status::Done);
+        for id in 10..10 + MAX_CHILDREN as i64 {
+            o.start(spec(id, 1, "work"));
+        }
+        let queued = o.send(1, 10, "later");
+        let extra = o.send(1, 9, "seventh");
+        o.cancel_children(1);
+        assert!(queued.is_ok());
+        assert!(extra.is_err());
     }
 
     #[test]

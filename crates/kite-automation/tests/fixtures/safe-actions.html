@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local actions</title>
+<style>
+  button { width: 180px; height: 70px; }
+  #cover { position: fixed; inset: 0; background: white; z-index: 5; }
+</style>
+<button id="target"><span>Choose</span></button>
+<button disabled>Disabled</button>
+<button aria-disabled="true">Unavailable</button>
+<button id="moving">Menu</button>
+<button id="stale">Was here</button>
+<label>Verification <input autocomplete="one-time-code" value="private-test-value"></label>
+<label>Revealed <input autocomplete="current-password" value="private-test-password"></label>
+<div id="cover" hidden></div>
+<output></output>
+<script>
+    window.presses = [];
+    document.addEventListener('mousedown', e => presses.push(e.target.closest('button')?.id || 'cover'));
+    document.querySelector('#moving').onmouseover = () => document.querySelector('#cover').hidden = false;
+    document.querySelector('#target').onclick = e => document.querySelector('output').textContent = 'chosen, trusted=' + e.isTrusted;
+</script>

@@ -12,9 +12,14 @@ return function(H: any): { [string]: any }
 	local mock: { [string]: any } = {}
 	local now = os.time()
 
-	-- The app's fonts (Rust registers them when live).
+	-- Rust registers these when live. A headless host has no font registry;
+	-- allow its system fallback, but surface missing or broken assets.
 	for _, name in { "Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf" } do
-		ui.load_font("assets/fonts/" .. name)
+		ui.load_font("assets/fonts/" .. name):after(nil, function(err)
+			if not string.find(err.message, "no fonts are added here", 1, true) then
+				error(err.message)
+			end
+		end)
 	end
 
 	-- ── Tabs ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -2135,6 +2140,7 @@ return function(H: any): { [string]: any }
 
 	-- ── Passwords (wc/vault): saved logins, the autofill chip, a save offer, Settings › Passwords ───────────────
 	H.passwords:set({
+		secure = {},
 		entries = {
 			{ id = 1, origin = "https://accounts.google.com", username = "maya.kite@gmail.com", note = "", created = now - 86400 * 200, updated = now - 86400 * 30, last_used = now - 3600 },
 			{ id = 2, origin = "https://github.com", username = "maya-kite", note = "", created = now - 86400 * 90, updated = now - 86400 * 90, last_used = now - 86400 * 2 },
@@ -2184,6 +2190,8 @@ return function(H: any): { [string]: any }
 		end
 	end
 	mock.passwords_refresh = function() end
+	mock.secure_credential_replace = function() notify("Secure input requires the native app") end
+	mock.secure_credential_delete = function() notify("Secure input requires the native app") end
 	local revealed = 0
 	mock.password_reveal = function(id: number)
 		revealed += 1

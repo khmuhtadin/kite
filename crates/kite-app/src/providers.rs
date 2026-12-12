@@ -9,6 +9,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "provider_check.rs"]
+mod provider_check;
+pub(crate) use provider_check::{prepare_check, CheckStatus};
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Provider {
     pub name: String,
@@ -41,41 +45,97 @@ fn store(list: &[Provider]) {
     std::fs::rename(&tmp, path()).unwrap();
 }
 
+// Keep the existing service and account, but store the approved endpoint *with* each
+// new key. Editing providers.json must not move it. A NUL prefix cannot be a bearer token.
+const BOUND_KEY: &[u8] = b"\0Kite.Provider.1\0";
+const NOT_FOUND: i32 = -25300; // errSecItemNotFound; a locked Keychain is NOT an empty one.
+
+fn encode_key(p: &Provider, secret: &str) -> Vec<u8> {
+    [BOUND_KEY, p.base_url.trim_end_matches('/').as_bytes(), b"\0", secret.as_bytes()].concat()
+}
+
+fn decode_key<'a>(p: &Provider, bytes: &'a [u8]) -> Option<&'a str> {
+    let raw = if let Some(bound) = bytes.strip_prefix(BOUND_KEY) {
+        bound.strip_prefix(p.base_url.trim_end_matches('/').as_bytes())?.strip_prefix(b"\0")?
+    } else {
+        // Pre-binding items remain usable. Never change the endpoint under an existing key.
+        bytes
+    };
+    std::str::from_utf8(raw).ok().filter(|s| !s.is_empty() && !s.contains('\0'))
+}
+
+fn store_key(p: &Provider, secret: &str) -> bool {
+    if p.base_url.contains('\0') || p.name.contains('\0') || secret.is_empty() || secret.contains('\0') {
+        return false;
+    }
+    let mut bytes = encode_key(p, secret);
+    let written = passwords::set_generic_password(SERVICE, &p.name, &bytes).is_ok();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
+    written
+}
+
+fn read_key(p: &Provider) -> Option<String> {
+    let mut bytes = passwords::get_generic_password(SERVICE, &p.name).ok()?;
+    let key = decode_key(p, &bytes).map(String::from);
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
+    key
+}
+
+// Duplicate names are ambiguous: never authorize or resolve a secret for them.
+fn registered(list: &[Provider], name: &str) -> Option<Provider> {
+    let mut matches = list.iter().filter(|p| p.name == name);
+    let p = matches.next()?;
+    matches.next().is_none().then(|| p.clone())
+}
+
 pub fn save(p: Provider, api_key: Option<&str>) -> bool {
-    let mut lists = LISTS.lock().unwrap();
+    let mut state = REGISTRY.lock().unwrap();
     let mut list = load();
-    let changed = !list.iter().any(|old| old.name == p.name && old.base_url.trim_end_matches('/') == p.base_url.trim_end_matches('/'));
-    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-        if let Err(e) = passwords::set_generic_password(SERVICE, &p.name, key.as_bytes()) {
-            eprintln!("kite: could not save the key for {} in the Keychain: {e}", p.name);
+    let same = registered(&list, &p.name).is_some_and(|old| old.base_url.trim_end_matches('/') == p.base_url.trim_end_matches('/'));
+    let new_key = api_key.filter(|k| !k.is_empty());
+    if let Some(key) = new_key {
+        if !store_key(&p, key) {
             return false;
         }
-        lists.remove(&p.name);
-    } else if changed && key(&p.name).is_some() {
+    } else if !same && !matches!(passwords::get_generic_password(SERVICE, &p.name), Err(e) if e.code() == NOT_FOUND) {
         // A name is not authorization to send an existing secret to a different endpoint.
         return false;
     }
-    if changed {
-        lists.remove(&p.name);
+    if !same || new_key.is_some() {
+        state.lists.remove(&p.name);
     }
     list.retain(|x| x.name != p.name);
     list.push(p);
     store(&list);
+    state.version += 1;
     true
 }
 
 pub fn remove(name: &str) {
-    let mut lists = LISTS.lock().unwrap();
+    let mut state = REGISTRY.lock().unwrap();
     let mut list = load();
     list.retain(|x| x.name != name);
     store(&list);
     let _ = passwords::delete_generic_password(SERVICE, name);
-    lists.remove(name);
+    state.lists.remove(name);
+    state.version += 1;
 }
 
 pub fn key(name: &str) -> Option<String> {
-    let bytes = passwords::get_generic_password(SERVICE, name).ok()?;
-    String::from_utf8(bytes).ok()
+    let _guard = REGISTRY.lock().unwrap();
+    read_key(&registered(&load(), name)?)
+}
+
+/// Only give a chat the key paired with the endpoint it actually intends to call.
+pub(crate) fn key_for(p: &Provider) -> Option<String> {
+    let _guard = REGISTRY.lock().unwrap();
+    let current = registered(&load(), &p.name)?;
+    if current.base_url != p.base_url || current.model != p.model {
+        return None;
+    }
+    read_key(&current)
 }
 
 /// Keep the last successful list while refreshing. A superseded request must never
@@ -86,10 +146,17 @@ struct Cached {
     models: Vec<AgentModel>,
 }
 
-static LISTS: Mutex<BTreeMap<String, Cached>> = Mutex::new(BTreeMap::new());
+// One generation for the local registry, not the downloaded model catalog. A change
+// invalidates pending approvals, including remove/re-add of an identical registration.
+struct Registry {
+    version: u64,
+    lists: BTreeMap<String, Cached>,
+}
+
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry { version: 1, lists: BTreeMap::new() });
 
 pub fn listed(name: &str) -> bool {
-    LISTS.lock().unwrap().get(name).is_some_and(|c| !c.models.is_empty())
+    REGISTRY.lock().unwrap().lists.get(name).is_some_and(|c| !c.models.is_empty())
 }
 
 /// Provider `name`'s models: its saved model first, then the rest of its fetched list.
@@ -97,7 +164,7 @@ pub fn models(name: &str) -> Vec<AgentModel> {
     let Some(p) = load().into_iter().find(|p| p.name == name) else {
         return Vec::new();
     };
-    let list = LISTS.lock().unwrap().get(name).map(|c| c.models.clone()).unwrap_or_default();
+    let list = REGISTRY.lock().unwrap().lists.get(name).map(|c| c.models.clone()).unwrap_or_default();
     with_default(&p.model, list)
 }
 
@@ -112,14 +179,15 @@ fn with_default(model: &str, list: Vec<AgentModel>) -> Vec<AgentModel> {
 pub fn refresh(name: &str) {
     let request = Arc::new(());
     let (url, token) = {
-        let mut lists = LISTS.lock().unwrap();
-        let Some(p) = load().into_iter().find(|p| p.name == name) else { return };
-        lists.entry(name.into()).or_default().request = request.clone();
-        (p.base_url, key(name))
+        let mut state = REGISTRY.lock().unwrap();
+        let Some(p) = registered(&load(), name) else { return };
+        state.lists.entry(name.into()).or_default().request = request.clone();
+        let token = read_key(&p);
+        (p.base_url, token)
     };
     match fetch(&url, token.as_deref()) {
         Ok(list) => {
-            if let Some(c) = LISTS.lock().unwrap().get_mut(name).filter(|c| Arc::ptr_eq(&c.request, &request)) {
+            if let Some(c) = REGISTRY.lock().unwrap().lists.get_mut(name).filter(|c| Arc::ptr_eq(&c.request, &request)) {
                 c.models = list;
             }
         }
@@ -141,7 +209,9 @@ fn fetch(base_url: &str, api_key: Option<&str>) -> anyhow::Result<Vec<AgentModel
         ureq::Agent::config_builder().http_status_as_error(false).max_redirects(0).timeout_global(Some(Duration::from_secs(10))).build().into();
     let mut req = http.get(&url);
     if let Some(k) = api_key {
-        req = req.header("Authorization", &format!("Bearer {k}"));
+        let mut value = ureq::http::HeaderValue::from_str(&format!("Bearer {k}")).map_err(|_| anyhow::anyhow!("invalid provider credential"))?;
+        value.set_sensitive(true);
+        req = req.header("Authorization", value);
     }
     let resp = req.call()?;
     let status = resp.status();
@@ -179,6 +249,19 @@ mod tests {
 
     fn m(id: &str, name: &str) -> AgentModel {
         AgentModel { id: id.into(), name: name.into() }
+    }
+
+    #[test]
+    fn a_bound_key_cannot_follow_an_edited_endpoint() {
+        let p = Provider { name: "OpenAI".into(), base_url: "https://api.openai.com/v1".into(), model: "model".into() };
+        let bytes = encode_key(&p, "fake-credential");
+        assert_eq!(decode_key(&p, &bytes), Some("fake-credential"));
+        assert_eq!(decode_key(&p, b"legacy-fixture"), Some("legacy-fixture"));
+        for url in ["https://api.openai.com", "https://api.openai.com/v12", "https://api.openai.com/v1/other", "https://example.invalid/v1"] {
+            let changed = Provider { base_url: url.into(), ..p.clone() };
+            assert_eq!(decode_key(&changed, &bytes), None);
+        }
+        assert!(registered(&[p.clone(), p], "OpenAI").is_none());
     }
 
     #[test]

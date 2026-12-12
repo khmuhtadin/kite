@@ -95,7 +95,17 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value, chat: Option<&str>
     let run = || -> anyhow::Result<Value> {
         let id = chat_id(chat)?;
         let o = orchestra()?;
+        let handoff = if name == "tabs_handoff" {
+            let tab = args["tab"].as_u64().context("tabs_handoff needs a tab")?;
+            anyhow::ensure!(mine(chat, tab), "can only hand off a tab this chat opened");
+            Some((server.tab(args, chat)?, server.lease(tab)?))
+        } else {
+            None
+        };
         server.check(name, args.clone(), chat)?;
+        if let Some((target, _)) = &handoff {
+            server.recheck(target, chat)?;
+        }
         Ok(json!([{"type": "text", "text": o.call(id, name, args)?}]))
     };
     Some(run())

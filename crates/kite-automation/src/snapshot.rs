@@ -36,6 +36,12 @@ pub fn render(nodes: &[Value], passwords: &HashSet<i64>) -> String {
     out
 }
 
+pub(super) fn field_candidate(n: &Value) -> bool {
+    let value = &n["value"]["value"];
+    matches!(n["role"]["value"].as_str(), Some("textbox" | "searchbox" | "combobox" | "spinbutton"))
+        || value.is_number() || value.as_str().is_some_and(|s| !s.is_empty())
+}
+
 fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, depth: usize, nesting: usize, parent_name: &str, out: &mut String) {
     if out.len() > MAX_SNAPSHOT {
         return;
@@ -52,6 +58,10 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, dept
         n["childIds"].as_array().into_iter().flatten().filter_map(|id| by_id.get(id.as_str()?).copied())
     };
 
+    let private = n["backendDOMNodeId"].as_i64().map_or_else(|| field_candidate(n), |id| passwords.contains(&id));
+    if private && (ignored || role == "StaticText" || role.is_empty() || TRANSPARENT.contains(&role)) {
+        return; // Don't flatten a private field into its textual children.
+    }
     if role == "StaticText" {
         if !name.is_empty() && name != parent_name && !parent_name.contains(name) {
             let _ = writeln!(out, "{}text \"{}\"", "  ".repeat(depth), clip(name, 200));
@@ -68,16 +78,15 @@ fn walk(n: &Value, by_id: &HashMap<&str, &Value>, passwords: &HashSet<i64>, dept
     let role = if role == "RootWebArea" { "page" } else { role };
     let indent = "  ".repeat(depth);
     let _ = write!(out, "{indent}{role}");
-    if !name.is_empty() {
-        let _ = write!(out, " \"{}\"", clip(name, 200));
-    }
     let value = match &n["value"]["value"] {
         Value::String(s) => s.clone(),
         Value::Number(x) => x.to_string(),
         _ => String::new(),
     };
-    let password = n["backendDOMNodeId"].as_i64().is_some_and(|id| passwords.contains(&id))
-        || (!value.is_empty() && value.chars().all(|c| c == '•'));
+    let password = private || (!value.is_empty() && value.chars().all(|c| c == '•'));
+    if !name.is_empty() && !(password && !value.is_empty() && name.contains(&value)) {
+        let _ = write!(out, " \"{}\"", clip(name, 200));
+    }
     if password {
         let _ = write!(out, " password: {}", if value.is_empty() { "(empty)" } else { PASSWORD_MASK });
     } else if !value.is_empty() && value != name {

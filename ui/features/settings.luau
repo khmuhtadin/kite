@@ -46,7 +46,7 @@ type Route = {
 	id: string,
 	label: string,
 	icon: string?, -- its icon in the list (a top-level row)
-	group: number?,
+	group: string?,
 	build: () -> any,
 	keys: string?, -- more words the search finds it by
 	nav: string?, -- a heading's own name in the list (its first tab's page has the route's label)
@@ -56,30 +56,30 @@ type Route = {
 }
 
 local ROUTES: { Route } = {
-	{ id = "profiles", icon = "person", label = "Profiles", group = 1, build = Profiles.page, keys = "account people work personal" },
-	{ id = "general", icon = "gear", label = "General", group = 2, build = General.page, keys = "notifications import new tab search startup restore closing downloads save quit" },
-	{ id = "shortcuts", icon = "keyboard", label = "Keyboard shortcuts", group = 2, build = Shortcuts.page, keys = "keys keymap preset built in" },
-	{ id = "appearance", icon = "sun", label = "Appearance", group = 2, build = Appearance.page, keys = "theme dark light density text size sidebar full url address zoom reduce motion" },
-	{ id = "spaces", icon = "layers", label = "Spaces", nav = "Organization", group = 2, build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
+	{ id = "profiles", icon = "person", label = "Profiles", group = "profile", build = Profiles.page, keys = "account people work personal" },
+	{ id = "general", icon = "gear", label = "General", group = "browser", build = General.page, keys = "notifications import new tab search startup restore closing downloads save quit" },
+	{ id = "shortcuts", icon = "keyboard", label = "Keyboard shortcuts", group = "browser", build = Shortcuts.page, keys = "keys keymap preset built in" },
+	{ id = "appearance", icon = "sun", label = "Appearance", group = "browser", build = Appearance.page, keys = "theme dark light density text size sidebar full url address zoom reduce motion" },
+	{ id = "spaces", icon = "layers", label = "Spaces", nav = "Organization", group = "browser", build = Spaces.page, tabs = { "spaces", "tabs" }, keys = "workspace" },
 	{ id = "tabs", label = "Tabs", tab = true, build = Tabs.page, keys = "sleep archive tidy" },
-	{ id = "performance", icon = "bolt", label = "Performance", group = 2, build = Performance.page, keys = "memory battery sleep" },
-	{ id = "extensions", icon = "puzzle", label = "Extensions", group = 2, build = Extensions.page, keys = "add-ons chrome web store" },
-	{ id = "assistant", icon = "sparkle", label = "Assistant", group = 3, build = Assistant.assistant, keys = "ai features chat voice web search" },
-	{ id = "agents", icon = "plug", label = "Providers", group = 3, build = Agents.page, keys = "api key claude codex openai anthropic" },
-	{ id = "models", icon = "activity", label = "Models", group = 3, build = ModelsPage.page, keys = "loadouts effort reasoning" },
-	{ id = "permissions", icon = "shield", label = "Permissions", group = 3, build = Safety.permissions, keys = "full access approvals checks" },
-	{ id = "capabilities", icon = "power", label = "Capabilities", group = 3, build = Assistant.capabilities, keys = "tools" },
-	{ id = "skills", icon = "book", label = "Skills", group = 3, build = AI.skills },
-	{ id = "mcp", icon = "code", label = "MCP servers", group = 3, build = Tools.mcp, keys = "tools server" },
-	{ id = "memory", icon = "brain", label = "Memory", group = 3, build = Memory.page, keys = "awareness remember" },
-	{ id = "automations", icon = "clock", label = "Automations", group = 3, build = AI.automations, keys = "schedule" },
-	{ id = "computer", icon = "monitor", label = "Computer use", group = 3, build = ComputerPage.page, keys = "desktop apps control" },
-	{ id = "privacy", icon = "lock", label = "Privacy", nav = "Privacy & security", group = 4, build = Privacy.page, tabs = { "privacy", "private", "passwords" }, keys = "ads trackers cookies site permissions" },
+	{ id = "performance", icon = "bolt", label = "Performance", group = "browser", build = Performance.page, keys = "memory battery sleep" },
+	{ id = "extensions", icon = "puzzle", label = "Extensions", group = "browser", build = Extensions.page, keys = "add-ons chrome web store" },
+	{ id = "assistant", icon = "sparkle", label = "Assistant", group = "agent", build = Assistant.assistant, keys = "ai features chat voice web search" },
+	{ id = "agents", icon = "plug", label = "Providers", group = "agent", build = Agents.page, keys = "api key claude codex openai anthropic" },
+	{ id = "models", icon = "activity", label = "Models", group = "agent", build = ModelsPage.page, keys = "loadouts effort reasoning" },
+	{ id = "permissions", icon = "shield", label = "Permissions", group = "agent", build = Safety.permissions, keys = "full access approvals checks" },
+	{ id = "capabilities", icon = "power", label = "Capabilities", group = "agent", build = Assistant.capabilities, keys = "tools" },
+	{ id = "skills", icon = "book", label = "Skills", group = "agent tools", build = AI.skills },
+	{ id = "mcp", icon = "code", label = "MCP servers", group = "agent tools", build = Tools.mcp, keys = "tools server" },
+	{ id = "memory", icon = "brain", label = "Memory", group = "agent tools", build = Memory.page, keys = "awareness remember" },
+	{ id = "automations", icon = "clock", label = "Automations", group = "agent tools", build = AI.automations, keys = "schedule" },
+	{ id = "computer", icon = "monitor", label = "Computer use", group = "agent tools", build = ComputerPage.page, keys = "desktop apps control" },
+	{ id = "privacy", icon = "lock", label = "Privacy", nav = "Privacy & security", group = "privacy & app", build = Privacy.page, tabs = { "privacy", "private", "passwords" }, keys = "ads trackers cookies site permissions" },
 	{ id = "private", label = "Private browsing", tab = true, build = Private.page, keys = "incognito" },
 	{ id = "passwords", label = "Passwords", tab = true, build = Passwords.page, keys = "logins autofill" },
-	{ id = "bin", icon = "trash", label = "Bin", group = 4, build = Safety.bin, keys = "deleted restore" },
-	{ id = "developer", icon = "terminal", label = "Developer", group = 4, build = Developer.page, keys = "cli command line kite" },
-	{ id = "about", icon = "info", label = "About Kite", group = 4, build = About.page, keys = "version update" },
+	{ id = "bin", icon = "trash", label = "Bin", group = "privacy & app", build = Safety.bin, keys = "deleted restore" },
+	{ id = "developer", icon = "terminal", label = "Developer", group = "privacy & app", build = Developer.page, keys = "cli command line kite" },
+	{ id = "about", icon = "info", label = "About Kite", group = "privacy & app", build = About.page, keys = "version update" },
 	{ id = "import", label = "Import", parent = "general", build = ImportWizard.page, keys = "browser chrome arc safari bookmarks history" },
 }
 local byId: { [string]: Route } = {}
@@ -157,6 +157,11 @@ local function badge(id: string): any
 	return nil
 end
 
+-- Leave clear space between focus rings; keep child rows a little closer to their parent.
+local function navGap(): number
+	return if T.size.row > 36 then 6 else 4
+end
+
 -- The list row for a top-level route (a heading lights while any of its tabs is chosen).
 local function navRow(r: Route): any
 	local on = ui.computed(function()
@@ -175,16 +180,17 @@ local function navRow(r: Route): any
 	end)
 	local label = r.nav or r.label
 	-- The AI pages dim while Kite AI is off (Assistant has the switch).
-	local dim = r.group == 3 and r.id ~= "assistant"
+	local dim = (r.group == "agent" or r.group == "agent tools") and r.id ~= "assistant"
 	return B.pressable {
 		press_scale = 1,
-		h = 36,
+		h = T.size.row,
 		px = 10,
 		gap = 10,
 		rounded = T.radius.md,
 		shrink = 0,
 		focusable = true,
 		role = "tab",
+		focus = { outline = 2, outline_color = C.accent },
 		label = label,
 		hidden = function()
 			return not shown(r)
@@ -220,7 +226,7 @@ end
 
 -- Child routes are indented under their parent.
 local function tabList(r: Route): any
-	local list: { [any]: any } = { grow = 1, gap = 2 }
+	local list: { [any]: any } = { grow = 1, gap = navGap() - 1 }
 	for _, id in r.tabs or {} do
 		local t = byId[id]
 		local on = ui.computed(function()
@@ -228,12 +234,13 @@ local function tabList(r: Route): any
 		end)
 		table.insert(list, B.pressable {
 			press_scale = 1,
-			h = 36,
+			h = T.size.row,
 			px = 10,
 			gap = 10,
 			rounded = T.radius.md,
 			focusable = true,
 			role = "tab",
+			focus = { outline = 2, outline_color = C.accent },
 			label = t.label,
 			hidden = function()
 				return query:get() ~= "" and not matches(t, query:get()) and not matches(r, query:get())
@@ -324,14 +331,14 @@ end
 
 local function nav(): any
 	local groups: { any } = {}
-	local last: number? = nil
+	local last: string? = nil
 	local group: { [any]: any } = {}
 	for _, r in ROUTES do
 		if r.group then
 			if r.group ~= last then
 				local members: { Route } = {}
 				group = {
-					gap = 2,
+					gap = navGap(),
 					members = members,
 					hidden = function()
 						for _, m in members do
@@ -342,6 +349,19 @@ local function nav(): any
 						return true
 					end,
 				}
+				-- Profiles stands alone. Search results need neither extra headings nor empty separators.
+				if r.group ~= "profile" then
+					table.insert(group, ui.text {
+						string.upper(r.group),
+						px = 10,
+						pb = 2,
+						hidden = function() return query:get() ~= "" end,
+						text_size = T.type.caps.size,
+						weight = T.type.caps.weight,
+						letter_spacing = T.type.caps.size * 0.08,
+						color = C.text_muted,
+					})
+				end
 				table.insert(groups, group)
 				last = r.group
 			end
@@ -352,7 +372,11 @@ local function nav(): any
 			end
 		end
 	end
-	local list: { [any]: any } = { gap = 12, pb = 24 }
+	local list: { [any]: any } = {
+		focus_group = "vertical",
+		gap = function() return if query:get() == "" then 18 else navGap() end,
+		pb = 24,
+	}
 	for _, g in groups do
 		g.members = nil
 		table.insert(list, ui.column(g))
@@ -369,7 +393,7 @@ local function nav(): any
 		role = "tablist",
 		ui.text { "Settings", pb = 8, font = T.font.display, text_size = T.type.heading.size, weight = T.type.heading.weight, line_height = 29 },
 		searchBox(),
-		ui.scroll { grow = 1, min_h = 0, mt = 10, ui.column(list) },
+		ui.scroll { grow = 1, min_h = 0, mt = 14, ui.column(list) },
 	}
 end
 
@@ -414,8 +438,8 @@ function Settings.content(): any
 			end, {
 				grow = 1,
 				mode = "wait",
-				enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
-				exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+				enter = if M.reduced then nil else { opacity = { 0, 1 }, y = { 3, 0 }, duration = M.base, ease = M.ease.out },
+				exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.overlay_exit, ease = M.ease.exit },
 			}),
 			ui.div {
 				absolute = true,

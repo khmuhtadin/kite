@@ -76,8 +76,10 @@ return function(H: any, mock: { [string]: any })
 		end)
 	end
 	mock.add_bookmark = function(a: any)
+		local source = if a.tab ~= nil then H.tab(a.tab) else a
+		if not source then return end
 		H.bookmarks:update(function(list)
-			table.insert(list, { id = os.time() + #list, url = a.url, title = a.title or a.url, folder = a.folder or TOP })
+			table.insert(list, { id = os.time() + #list, url = source.url, title = source.title or source.url, folder = a.folder or TOP })
 		end)
 	end
 	mock.remove_bookmark = function(id: number)

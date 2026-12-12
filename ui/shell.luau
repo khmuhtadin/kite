@@ -414,7 +414,9 @@ local function strip(): any
 		return not H.sidebar:get()
 	end)
 	return ui.row {
-		h = ui.tween(hidden, { from = 0, to = S.titlebar - S.gap, duration = M.sidebar, ease = M.ease.move }),
+		h = Sidebar.fold(function()
+			return if hidden:get() then S.titlebar - S.gap else 0
+		end),
 		shrink = 0,
 		overflow = "hidden",
 		window_drag = true,
@@ -422,7 +424,7 @@ local function strip(): any
 		gap = 2,
 		pl = Sidebar.lightsInset,
 		pr = 4,
-		opacity = ui.tween(hidden, { from = 0, to = 1, duration = M.sidebar, ease = M.ease.out }),
+		opacity = if M.reduced then nil else ui.tween(hidden, { from = 0, to = 1, duration = M.sidebar, ease = M.ease.out }),
 		Sidebar.toggleButton(),
 		Activity.button(),
 		ui.row { gap = 2, Sidebar.navButtons() },
@@ -458,7 +460,9 @@ local function content(): any
 				pr = function()
 					return if H.panel:get() then 0 else S.gap
 				end,
-				pl = ui.tween(H.sidebar, { from = S.gap, to = 0, duration = M.sidebar, ease = M.ease.move }),
+				pl = Sidebar.fold(function()
+					return if H.sidebar:get() then 0 else S.gap
+				end),
 				pb = S.gap,
 				strip(),
 				Computer.banner(),

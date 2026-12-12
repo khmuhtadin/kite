@@ -78,7 +78,9 @@ H.timeline = ui.shared("kite.timeline", {} :: { contract.TimelineStep })
 H.mentions = ui.shared("kite.mentions", { q = "", items = {} } :: { q: string, items: { contract.Attachment } })
 H.autofill = ui.shared("kite.autofill", {} :: { contract.AutofillTab })
 H.save_login = ui.shared("kite.save_login", nil :: { tab: number, origin: string, username: string, update: boolean }?)
-H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true } :: { entries: { contract.SavedLogin }, never: { string }, touch_id: boolean })
+H.passwords = ui.shared("kite.passwords", { entries = {}, never = {}, touch_id = true, secure = {} } :: {
+	entries: { contract.SavedLogin }, never: { string }, touch_id: boolean, secure: { contract.SecureCredential },
+})
 H.password_revealed = ui.shared("kite.password_revealed", nil :: { id: number, secret: string }?)
 H.sidebar_width = ui.shared("kite.sidebar_width", 210)
 H.bookmarks_height = ui.shared("kite.bookmarks_height", 0)

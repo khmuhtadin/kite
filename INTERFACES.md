@@ -56,10 +56,12 @@ pub struct Page<'a> { cdp: &'a dyn Cdp, refs: RefMap }
 // scroll/hover/wait/eval/text/screenshot/navigate(with load wait + one retry). Input via Input.dispatch* (trusted).
 // upload(ref, paths): DOM.setFileInputFiles on the ref's file input (itself, its label's control, or the nearest one
 //   around it). submits(ref?, enter) -> bool: the click / Enter would submit a form.
-// net.rs: request(&net::Request) -> Value  // fetch(url, {credentials:"include"}) in the page via Runtime.evaluate:
+// click/hover: check an exposed point in an isolated world, recheck after cursor motion and before a press.
+// wait: at most 60,000 ms per requested wait, including unconditional sleeps.
+// net.rs: request(&net::Request) -> Value  // same-origin fetch, isolated world, 15 s abort signal:
 //          {status, url, redirected, headers, body (json | text | base64, cut at 100 KB), truncated}
 //          network(seconds, reload) -> Vec<Value> // hooks fetch/XHR in the page (Cdp has no events), returns and
-//          clears {type, method, url, status, content_type, request_headers (Authorization/Cookie redacted),
+//          clears {type, method, url, status, content_type, request_headers (common auth/cookie/token headers redacted),
 //          request_body, response} (bodies cut at 2000 chars). reload: hook via addScriptToEvaluateOnNewDocument, reload, remove.
 ```
 Integration tests run against a real Chrome/Chromium launched headless with `--remote-debugging-port` (websocket Cdp impl in tests or behind a `ws` feature).
@@ -85,7 +87,11 @@ pub fn serve_http(listener: TcpListener, token: String, b: .., ap: .., mem: .., 
 ```
 Tools: tabs, open, navigate, snapshot, click, type, fill, select, press, scroll, hover, wait, eval, text, screenshot, close, back, forward, `memory_search`, `memory_write {text, file?}` (the memory files; kite-perm: Read / WriteInProject), Kite itself: `kite_status`, `kite_list_providers`, `kite_list_importable`, `kite_open_settings`, `kite_bookmarks`, `kite_history_search` (read) and `kite_add_provider` (no API key argument), `kite_remove_provider`, `kite_import_browser`, `kite_set_write_in_project` (kite_settings). No tool changes the permission mode or rules, or reads API keys.
 `kite_mcp::watch_text(browser, url, selector?, login)`: what automations' page_change trigger hashes (web_read text, or the selector's text fetched from a tab on the site, with the session when `login`).
-payload tools in `net.rs`: `request` {url, method?, headers?, body? (string or JSON), as?: text|json|base64, tab?} runs in `tab`, else a tab already on the url's origin (current first), else a new tab opened on that origin; `network` {seconds? (default 2), reload?, tab?}; `web_read` {url} (ureq GET, no cookies, title + JSON-LD + text from HTML, cut at 50 KB), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
+Browser calls use the selected profile. An implicit tab belongs to a chat (or named external client), not the whole server. A stale or cross-profile tab needs an explicit new selection. Concurrent tools on an occupied tab fail without queuing another input. Other tabs can still run.
+
+`verify_in_tab {tab}` is an additional private path; the existing `sms_codes` tool and its permission checks remain available. The Kite panel offers Done / Stop only: the user handles sign-in, account selection, reset links, MFA or CAPTCHA privately on the site. Acknowledgement is not proof of success or permission for another action. A closed tab, changed profile or origin, or skipped response stops the handoff. The private handoff never calls a message reader. A saved login must be unambiguous within the selected profile; otherwise use the private handoff.
+
+payload tools in `net.rs`: `request` {url, method?, headers?, body? (string or JSON), as?: text|json|base64, tab?} runs in `tab` on that origin and profile, else a matching tab already on the URL's origin (current first), else a new tab opened on that origin; `network` {seconds? (default 2), reload?, tab?}; `web_read` {url} (ureq GET, no cookies, title + JSON-LD + text from HTML, cut at 50 KB), and `approve` (Claude `--permission-prompt-tool` contract: input `{tool_name, input}`, output text JSON `{"behavior":"allow","updatedInput":..}` or `{"behavior":"deny","message":..}`).
 Page tools in `src/pages.rs`: `dialog` (kite-perm: browse), `boost_save` (kite-perm: write_config, always asked).
 Panel tools: `show {kind: comparison|products|sources|checklist|table, data}` and `automation_propose {name, prompt, schedule, agent?}` (to the Panel; kite-perm: Read).
 Agents Kite starts get `/mcp?chat=<chat id>`; kite-app sets each action's `project_root` to that chat's folder (no chat: no project). Browser actions carry the tab's `url` in args.

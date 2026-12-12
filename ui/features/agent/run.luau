@@ -14,6 +14,7 @@ local Logos = require("../../kit/logos")
 local elapsed = require("../../kit/elapsed")
 local H = require("../../host")
 local Sub = require("../subagents")
+local indexRuns = require("./run_index")
 
 local C, M = T.color, T.motion
 local Run = {}
@@ -27,92 +28,21 @@ local function kind(m: any): string
 	return m.kind or "other"
 end
 
-local function messages(): { any }
+-- The host publishes read-only snapshots. Reuse the same index across the rows' reactive props.
+local previous: { any }? = nil
+local cached = indexRuns({})
+local function index(): indexRuns.Index
 	local chat = H.chat:get()
-	return if chat then chat.messages else {}
+	local list = if chat then chat.messages else nil
+	if previous ~= list then
+		previous = list
+		cached = indexRuns(list or {})
+	end
+	return cached
 end
 
--- Text the agent said between two calls of one run (not its reply after the last one).
-local function between(list: { any }, i: number): boolean
-	local m = list[i]
-	if m.role ~= "assistant" or m.streaming or (m.blocks and #m.blocks > 0) then
-		return false
-	end
-	for j = i + 1, #list do
-		local r = list[j].role
-		if r == "tool" then
-			return true
-		elseif r ~= "assistant" then
-			return false
-		end
-	end
-	return false
-end
-
-local function inRun(list: { any }, i: number): boolean
-	return list[i].role == "tool" or between(list, i)
-end
-
--- The run starting at message `first`: its messages, and whether it is the chat's last run.
-local function scan(list: { any }, first: number): ({ any }, boolean)
-	local out, at = {}, nil
-	for i, m in list do
-		if m.id == first then
-			at = i
-		end
-	end
-	if not at then
-		return out, false
-	end
-	local i = at :: number
-	while i <= #list and inRun(list, i) do
-		table.insert(out, list[i])
-		i += 1
-	end
-	for j = i, #list do
-		if list[j].role == "tool" then
-			return out, false
-		end
-	end
-	return out, true
-end
-
--- Scanned once per messages list: every row asks for its run on each tick.
-local cache = { list = nil :: any, runs = {} :: { [number]: { any } } }
-
-local function members(first: number): ({ any }, boolean)
-	local list = messages()
-	if cache.list ~= list then
-		cache.list, cache.runs = list, {}
-	end
-	local hit = cache.runs[first]
-	if not hit then
-		local out, last = scan(list, first)
-		hit = { out, last }
-		cache.runs[first] = hit
-	end
-	return hit[1], hit[2]
-end
-
-Run.ids = ui.computed(function(): { any }
-	local list = messages()
-	local ids: { any } = {}
-	if #list > 0 then
-		table.insert(ids, "day")
-	end
-	local inside = false
-	for i, m in list do
-		if inRun(list, i) then
-			if not inside then
-				table.insert(ids, "r" .. m.id)
-			end
-			inside = true
-		else
-			inside = false
-			table.insert(ids, m.id)
-		end
-	end
-	return ids
+Run.ids = ui.computed(function()
+	return index().rows
 end)
 
 -- "Sunday, 6 December": the day the chat started.
@@ -131,15 +61,13 @@ end
 -- The ticking clock of live runs (the text updates; nothing rebuilds).
 local clock = ui.state("run_clock", ui.now())
 
-
 local function reveal(child: any): any
 	local ref = ui.ref()
 	return ui.column {
 		ref = ref,
-		Sub.ticker(),
 		on_mount = function()
 			if not M.reduced then
-				anime.animate(ref, { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter })
+				anime.animate(ref, { opacity = { 0, 1 }, duration = M.base, ease = M.ease.out })
 			end
 		end,
 		child,
@@ -151,6 +79,10 @@ local function step(m: any): any
 	local open = ui.use_state(false)
 	local k = kind(m)
 	local asked = k == "question"
+	local function title(): string
+		local item = index().byId[m.id]
+		return if asked then "Asked you" elseif item then Sub.step((item.tool or "") .. " " .. item.text) else ""
+	end
 	return ui.column {
 		B.pressable {
 			press_scale = 1,
@@ -162,13 +94,16 @@ local function step(m: any): any
 			color = if asked then C.accent else C.text_muted,
 			hover = { bg = C.raised },
 			role = "button",
-			label = if asked then "Asked you" else Sub.step((m.tool or "") .. " " .. m.text),
+			label = title,
+			focusable = true,
+			focus = { bg = C.raised },
+			expanded = open,
 			on_click = function()
 				open:set(not open:peek())
 			end,
 			Icons.icon(ICON[k] or "bolt", 12),
 			ui.text {
-				if asked then "Asked you" else Sub.step((m.tool or "") .. " " .. m.text),
+				title,
 				shrink = 1,
 				min_w = 0,
 				truncate = true,
@@ -189,13 +124,8 @@ local function step(m: any): any
 				selectable = true,
 				ui.text {
 					function()
-						local list = messages()
-						for _, x in list do
-							if x.id == m.id then
-								return x.detail or "(no detail)"
-							end
-						end
-						return ""
+						local x = index().byId[m.id]
+						return if x then x.detail or "(no detail)" else ""
 					end,
 					wrap = true,
 					font = T.font.mono,
@@ -239,6 +169,8 @@ local function child(c: any, depth: number): any
 		rounded = T.radius.sm,
 		hover = { bg = C.raised },
 		role = "button",
+		focusable = true,
+		focus = { bg = C.raised },
 		label = "Open " .. c.title .. " (" .. (if c.status == "waiting" then "needs you" elseif c.status == "error" then "failed" else c.status) .. ")",
 		on_click = function()
 			H.act("open_chat", c.id)
@@ -326,6 +258,8 @@ local function subagents(): any
 					hover = { bg = C.raised },
 					role = "button",
 					label = "Subagents",
+					focusable = true,
+					focus = { bg = C.raised },
 					expanded = open,
 					on_click = function()
 						open:set(not open:peek())
@@ -350,17 +284,6 @@ local function subagents(): any
 	}
 end
 
--- The last step that started subagents (the one their lines go under).
-local function lastStart(): number?
-	local id = nil
-	for _, m in messages() do
-		if m.role == "tool" and string.match(m.tool or "", "agents_start$") then
-			id = m.id
-		end
-	end
-	return id
-end
-
 local function line(m: any): any
 	if m.role == "assistant" then
 		return said(m)
@@ -371,7 +294,7 @@ local function line(m: any): any
 		-- The last start gets its subagents' lines once they exist.
 		return ui.switch(function()
 			local chat = H.chat:get() :: any
-			return if m.id == lastStart() and chat and chat.children and #chat.children > 0 then "group" else "step"
+			return if m.id == index().start and chat and chat.children and #chat.children > 0 then "group" else "step"
 		end, { group = subagents }, function()
 			return step(m)
 		end)
@@ -379,68 +302,89 @@ local function line(m: any): any
 	return step(m)
 end
 
--- Whether the run starting at `first` holds the last subagents step.
-local function holdsStart(first: number): boolean
-	local id = lastStart()
-	for _, m in members(first) do
-		if m.id == id then
-			return true
+-- A completed turn folds once its reply is ready, including on a history revisit. A stopped
+-- turn without a result, errors, and a group still responsible for live children stay visible.
+local function phase(first: number): string
+	local data = index()
+	local group = data.runs[first]
+	local chat = H.chat:get() :: any
+	if not group or not chat then
+		return "done"
+	end
+	if first == data.current then
+		if chat.question or chat.pending or chat.status == "waiting" then
+			return "waiting"
+		elseif chat.status == "working" then
+			return "working"
+		elseif chat.status == "error" then
+			return "error"
 		end
 	end
-	return false
+	if first == data.owner then
+		for _, it in Sub.flat() do
+			if live(it.c) or it.c.status == "error" then
+				return "children"
+			end
+		end
+	end
+	if group.turn.failed then
+		return "error"
+	end
+	return if group.turn.answer then "done" else "unfinished"
 end
 
 local function run(first: number): any
-	local _, last = members(first)
-	-- Open: the chat's last run, or the one with the subagents step while one of them runs.
-	local working = false
-	for _, it in Sub.flat() do
-		working = working or live(it.c)
-	end
-	local open = ui.use_state(last or (working and holdsStart(first)))
+	local state = ui.computed(function() return phase(first) end)
+	local prior = state:peek()
+	local open = ui.use_state(prior ~= "done")
 	local seen = Sub.jump:peek()
 	ui.effect(function()
+		local now = state:get()
+		-- React to a transition, not every text/status update. Reopening a completed run sticks.
+		if now ~= prior then
+			if now == "done" or prior == "done" or now == "waiting" or now == "error" then
+				open:set(now ~= "done")
+			end
+			prior = now
+		end
 		local j = Sub.jump:get()
 		if j ~= seen then
 			seen = j
-			if holdsStart(first) then
+			if first == index().owner then
 				open:set(true)
 			end
 		end
 	end)
-	-- Live: the chat's last run while its agent works or waits.
 	local function active(): boolean
-		local chat = H.chat:get() :: any
-		local _, isLast = members(first)
-		return isLast and chat ~= nil and (chat.status == "working" or chat.status == "waiting")
+		return state:get() == "working" or state:get() == "waiting"
 	end
 	local function headline(): string
 		local chat = H.chat:get() :: any
-		if active() and chat.question then
-			return "Question for you"
+		local data = index()
+		local group = data.runs[first]
+		if not group then
+			return ""
 		end
-		local list = members(first)
-		if active() then
+		if active() and chat then
+			if chat.question then
+				return if chat.question.secure then "Private input" else "Question for you"
+			elseif chat.pending then
+				return "Waiting for approval"
+			end
 			local now = chat.run and chat.run.activity or ""
 			if now == "" then
-				local m = list[#list]
+				local m = data.byId[group.ids[#group.ids]]
 				now = if m and m.role == "tool" then (m.tool or "") .. " " .. m.text else "Thinking"
 			end
 			return Sub.step(now)
 		end
-		local n = 0
-		for _, m in list do
-			if m.role == "tool" then
-				n += 1
-			end
-		end
+		local n = group.steps
 		return if n == 1 then "1 step" else n .. " steps"
 	end
 	local function took(): string
 		local chat = H.chat:get() :: any
 		local r = chat and chat.run
-		local _, isLast = members(first)
-		if not r or not isLast then
+		if not r or first ~= index().current then
 			return ""
 		end
 		local stop = if active() then math.max(clock:get(), r.started_at) else r.ended_at or r.started_at
@@ -464,6 +408,8 @@ local function run(first: number): any
 			hover = { bg = C.raised },
 			role = "button",
 			label = headline,
+			focusable = true,
+			focus = { outline = 2, outline_color = C.accent },
 			expanded = open,
 			on_click = function()
 				open:set(not open:peek())
@@ -471,33 +417,33 @@ local function run(first: number): any
 			Orb {
 				status = function()
 					local chat = H.chat:get() :: any
-					return if not active() then "idle" elseif chat.question then "question" else "working"
+					return if not active() then "idle" elseif chat and chat.question then "question" else "working"
 				end,
 				size = 14,
 			},
 			ui.text { headline, shrink = 1, min_w = 0, truncate = true, text_size = T.type.label.size, weight = T.type.label.weight, color = C.text },
-			ui.text { took, shrink = 0, tabular = true, text_size = 13, color = C.text_muted },
+			ui.text { took, shrink = 0, tabular = true, text_size = T.type.small.size, color = C.text_muted },
+			ui.div {
+				shrink = 0,
+				color = C.text_muted,
+				rotate = if M.reduced then function() return if open:get() then 90 else 0 end
+					else ui.tween(open, { from = 0, to = 90, duration = M.base, ease = M.ease.out }),
+				Icons.icon("chevron_right", 12),
+			},
 		},
 		ui.show(open, function()
 			return reveal(ui.each(ui.computed(function(): { number }
-				local ids = {}
-				for _, m in members(first) do
-					table.insert(ids, m.id)
-				end
-				return ids
+				local group = index().runs[first]
+				return if group then group.ids else {}
 			end), function(id: number)
-				for _, m in members(first) do
-					if m.id == id then
-						return line(m)
-					end
-				end
-				return ui.div {}
+				local m = index().byId[id]
+				return if m then line(m) else ui.div {}
 			end, {
 				key = function(id: number)
 					return id
 				end,
 				gap = 0,
-				enter = { opacity = { 0, 1 }, y = { -3, 0 }, duration = M.medium, ease = M.ease.enter },
+				enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.fast, ease = M.ease.out },
 			}))
 		end),
 	}

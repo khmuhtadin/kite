@@ -10,6 +10,9 @@ customElements.define('x-card', class extends HTMLElement {
     super();
     const root = this.attachShadow({mode: 'closed'});
     root.innerHTML = '<div><button>Shadow buy</button></div>';
+    root.innerHTML += '<label>Verification <input autocomplete="section-login one-time-code" value="private-fixture"></label>' +
+      '<label>Revealed <input autocomplete="CURRENT-PASSWORD" value="private-revealed"></label>' +
+      '<label>Ordinary <input value="nonsensitive-value"></label>';
     root.querySelector('button').addEventListener('click', e => {
       document.getElementById('out').textContent = 'shadow clicked, trusted=' + e.isTrusted;
     });

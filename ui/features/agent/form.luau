@@ -112,7 +112,8 @@ function Form.card(q: any): any
 				ui.text { form.title, wrap = true, text_size = T.type.body.size, weight = 600, color = C.text },
 				ui.text {
 					(if form.site ~= "" then "For " .. form.site .. " · " else "")
-						.. (if private then "kept in Kite Vault, your agent never sees it" else "shared with your agent"),
+						.. (if private then "kept in Kite Vault, your agent never sees it" else "shared with your agent. Never enter passwords, keys or codes."),
+					wrap = true,
 					text_size = 12,
 					color = C.text_muted,
 				},

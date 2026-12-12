@@ -41,9 +41,11 @@ fn write_config(port: u16, token: &str) {
 }
 
 /// (url, token) for agents Kite starts.
-pub fn endpoint() -> (String, String) {
-    let (port, token) = SERVER.get().unwrap();
-    (format!("http://127.0.0.1:{port}/mcp"), token.clone())
+pub fn endpoint(chat: i64) -> (String, String) {
+    let (port, _) = SERVER.get().unwrap();
+    // An unavailable RNG must fail authentication, never use the external token.
+    let token = kite_mcp::chat_token(chat).unwrap_or_default();
+    (format!("http://127.0.0.1:{port}/mcp"), token)
 }
 
 /// On quit: other agents can no longer reach this Kite.

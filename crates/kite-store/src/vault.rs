@@ -4,6 +4,8 @@
 //! does not open. Plaintext never goes in the database, in errors or in logs.
 //! Also: Chrome's password CSV (import and export), a Chromium `Login Data` file, origin matching and scrubbing
 //! secrets out of text that goes to agents.
+pub mod credentials;
+
 use std::path::Path;
 
 use anyhow::{bail, Context};
@@ -26,6 +28,17 @@ CREATE TABLE IF NOT EXISTS vault (
 );
 CREATE INDEX IF NOT EXISTS vault_origin ON vault(origin);
 CREATE TABLE IF NOT EXISTS vault_never (origin TEXT PRIMARY KEY);
+-- Secure input is intentionally separate from exportable, wildcard-matched logins.
+CREATE TABLE IF NOT EXISTS secure_credentials (
+    id TEXT PRIMARY KEY NOT NULL,
+    version INTEGER NOT NULL CHECK (version > 0),
+    profile TEXT NOT NULL,
+    generation TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('password', 'api_key')),
+    secret_enc BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credential_scope ON secure_credentials(profile, generation, origin, kind);
 CREATE TABLE IF NOT EXISTS vault_info (kind TEXT PRIMARY KEY, data_enc BLOB NOT NULL, updated INTEGER NOT NULL);
 ";
 

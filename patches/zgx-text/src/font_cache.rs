@@ -72,6 +72,28 @@ fn hyphenation_points(word: &str, locale: &str) -> Vec<usize> {
     points
 }
 
+/// Match Core Text's UI face to a family in the renderer's database. A hidden
+/// face's PostScript name is not a family name. Fall back to an installed
+/// system family, then Kite's bundled font (added just after system fonts).
+#[cfg(any(target_os = "macos", test))]
+fn mac_sans<'a>(db: &'a fontdb::Database, post_script: Option<&str>) -> &'a str {
+    let ui = post_script
+        .and_then(|name| db.faces().find(|face| face.post_script_name == name))
+        .and_then(|face| face.families.first())
+        .map(|(family, _)| family.as_str());
+    ui.or_else(|| {
+        [".SF NS", "Helvetica Neue", "Helvetica"]
+            .into_iter()
+            .find(|name| {
+                db.faces().any(|face| {
+                    face.style == Style::Normal
+                        && face.families.iter().any(|(family, _)| family == name)
+                })
+            })
+    })
+    .unwrap_or("Urbanist")
+}
+
 /// The system's own faces for the generic families. cosmic-text names
 /// Linux's (Open Sans, Noto Sans Mono, DejaVu Serif), which Windows has
 /// none of, so sans-serif text took the first face of the fallback list and
@@ -109,6 +131,12 @@ fn platform_families(fonts: &mut FontSystem) {
     #[cfg(target_os = "macos")]
     {
         let db = fonts.db_mut();
+        // Probe once, not per label. Non-Latin runs still use Core Text's
+        // script-specific fallback; the text's weight and optical size are
+        // selected during shaping, not baked into this family.
+        let ui = crate::core_text_fallback::face('A', 400, 13);
+        let sans = mac_sans(db, ui.as_ref().map(|face| face.post_script_name.as_str()));
+        db.set_sans_serif_family(sans.to_owned());
         if db
             .faces()
             .any(|face| face.families.iter().any(|(family, _)| family == "Menlo"))
@@ -727,12 +755,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn mac_sans_matches_the_ui_face_before_installed_or_bundled_fallbacks() {
+        let mut db = fontdb::Database::new();
+        assert_eq!(mac_sans(&db, None), "Urbanist");
+        db.load_font_data(include_bytes!("../../../ui/assets/fonts/Urbanist-Regular.ttf").to_vec());
+        let mut face = db.faces().next().unwrap().clone();
+        face.families[0].0 = "Helvetica Neue".into();
+        db.push_face_info(face.clone());
+        assert_eq!(mac_sans(&db, Some("absent")), "Helvetica Neue");
+        face.families[0].0 = ".SF NS".into();
+        db.push_face_info(face.clone());
+        assert_eq!(mac_sans(&db, None), ".SF NS");
+        face.post_script_name = ".System-Regular".into();
+        face.families[0].0 = "System UI".into();
+        db.push_face_info(face);
+        assert_eq!(mac_sans(&db, Some(".System-Regular")), "System UI");
+    }
+
     /// The desktop's face stands for sans-serif when it is installed, and
     /// is passed over when not.
     #[cfg(not(windows))]
     #[test]
     fn the_desktops_face_is_sans_serif() {
         let mut fonts = FontSystem::new();
+        platform_families(&mut fonts);
         let default = fonts
             .db()
             .family_name(&fontdb::Family::SansSerif)

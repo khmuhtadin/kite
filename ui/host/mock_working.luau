@@ -14,9 +14,23 @@ return function(H: any, mock: { [string]: any })
 		end
 	end
 
+	mock.secure_input_action = function(arg: { id: string, action: string })
+		editChat(function(c: any)
+			local q = c.question
+			if not (q and q.id == arg.id and q.secure) then
+				return
+			end
+			if arg.action == "cancel" and q.secure.state ~= "committing" then
+				c.question = nil
+				c.status = "working"
+			elseif arg.action == "open" and q.secure.state == "ready" then
+				c.question = { id = q.id, questions = {}, secure = { state = "working" } }
+			end
+		end)
+	end
 	mock.answer_question = function(arg: { id: string, answers: { any } })
 		editChat(function(c)
-			if c.question and c.question.id == arg.id then
+			if c.question and not c.question.secure and c.question.id == arg.id then
 				c.question = nil
 				c.status = "working"
 			end

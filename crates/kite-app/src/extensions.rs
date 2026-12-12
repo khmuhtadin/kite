@@ -123,6 +123,11 @@ static REGISTRY: Mutex<()> = Mutex::new(());
 /// The ids `--load-extension` loaded at launch: the others run after a restart.
 static LOADED: OnceLock<Vec<String>> = OnceLock::new();
 
+/// Per-profile disable happens AFTER process-wide loading. Unknown also fails closed.
+pub fn clean_launch() -> bool {
+    LOADED.get().is_some_and(|list| list.is_empty())
+}
+
 /// The ids whose worker files `wrap_worker` changed at launch.
 static REWRAPPED: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -306,15 +311,23 @@ fn loaded(id: &str) -> bool {
     LOADED.get().is_some_and(|l| l.iter().any(|x| x == id))
 }
 
+/// Only the enabled popup of an extension declaring Chrome's tab-capture permission can receive a grant.
+pub fn capture_allowed(profile: &str, id: &str) -> bool {
+    let Some(e) = list(profile).into_iter().find(|e| e.extension.id == id && e.loaded && e.enabled) else { return false };
+    let Ok(bytes) = std::fs::read(e.extension.path.join("manifest.json")) else { return false };
+    let Ok(m) = serde_json::from_slice::<Json>(&bytes) else { return false };
+    m["permissions"].as_array().is_some_and(|p| p.iter().any(|v| v == "activeTab"))
+        || m["host_permissions"].as_array().is_some_and(|p| p.iter().any(|v| v == "<all_urls>"))
+}
+
 /// Main thread, once `profile`'s request context is up and after each change: tell Kite's switch extension in
 /// that profile which extensions are on there.
-/// It also tells it where the workers' requests go (extension_bridge.rs `address`), and which extensions to restart
-/// once for their new worker files (`wrap_worker`).
+/// Invalidate any legacy bridge cookie from an older worker. No localhost capture server is started.
 pub fn apply(profile: &str) {
     let on: Vec<String> = load_registry().get(profile).into_iter().flatten().filter(|(_, on)| **on).map(|(id, _)| id.clone()).collect();
     let Some(manager) = crate::profiles::cookie_manager(profile) else { return };
     let restart = REWRAPPED.get().map(|ids| ids.join(".")).unwrap_or_default();
-    for (name, value) in [("on", on.join(".")), ("bridge", crate::extension_bridge::address().to_string()), ("restart", restart)] {
+    for (name, value) in [("on", on.join(".")), ("bridge", String::new()), ("restart", restart)] {
         let cookie = Cookie {
             name: CefString::from(name),
             value: CefString::from(value.as_str()),
@@ -358,6 +371,9 @@ pub fn pending() -> usize {
 
 /// Turn an extension on or off in a profile (main thread): at once when it is loaded.
 pub fn set_enabled(profile_id: &str, id: &str, on: bool) {
+    if !on {
+        crate::extension_bridge::revoke_profile(profile_id);
+    }
     edit_registry(None, |r| {
         if let Some(e) = r.get_mut(profile_id).and_then(|exts| exts.get_mut(id)) {
             *e = on;
@@ -369,6 +385,7 @@ pub fn set_enabled(profile_id: &str, id: &str, on: bool) {
 
 /// Take an extension out of a profile (main thread); its folder goes when no profile has it.
 pub fn unregister(profile_id: &str, id: &str) {
+    crate::extension_bridge::revoke_profile(profile_id);
     edit_registry(Some(id), |r| {
         if let Some(exts) = r.get_mut(profile_id) {
             exts.remove(id);
@@ -380,6 +397,7 @@ pub fn unregister(profile_id: &str, id: &str) {
 
 /// A deleted profile's extensions (main thread).
 pub fn forget_profile(profile_id: &str) {
+    crate::extension_bridge::revoke_profile(profile_id);
     let ids: Vec<String> = load_registry().remove(profile_id).unwrap_or_default().into_keys().collect();
     edit_registry(None, |r| {
         r.remove(profile_id);

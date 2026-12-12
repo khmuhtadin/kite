@@ -1,0 +1,83 @@
+--!strict
+-- Read actual laid-out control frames, not just token values. The test runner uses the shell's
+-- normal entry point with mock pages; it does not measure a native CEF surface or GPU frame times.
+local function box(app: TestApp, target: string): (number, number, number, number)
+	local x, y, w, h = string.match(app:tree(target), "(%-?%d+),(%-?%d+) (%d+)x(%d+)")
+	return assert(tonumber(x)), assert(tonumber(y)), assert(tonumber(w)), assert(tonumber(h))
+end
+
+test("Home keeps keyboard focus across a reversed fold; reduced motion snaps to the saved width", function()
+	local app = mount()
+	app:resize(900, 560)
+	app:command("new_tab")
+	app:frames(20)
+	local field = 'role:textbox "Search or type a URL"'
+	local address = 'role:textbox "Address and search"'
+	expect(app:tree(field)).to_contain("focused")
+	for _, width in { 160, 210, 480 } do
+		app:set_state("kite.sidebar_width", width)
+		app:frames(20)
+		local start = box(app, address)
+		app:command("toggle_sidebar")
+		app:frames(5)
+		local middle = box(app, address)
+		expect(middle < start and middle > start - width).to_be(true)
+		app:command("toggle_sidebar")
+		app:frames(20)
+		expect(box(app, address)).to_be(start)
+	end
+	expect(app:tree(field)).to_contain("focused")
+	local prefs = table.clone(app:state("kite.appearance"))
+	prefs.reduce_motion = true
+	app:set_state("kite.appearance", prefs)
+	app:frames(30)
+	local x = box(app, address)
+	app:command("toggle_sidebar")
+	app:frames(1)
+	expect(box(app, address)).to_be(x - 480)
+	app:command("toggle_sidebar")
+	app:frames(1)
+	expect(box(app, address)).to_be(x)
+	expect(app:error()).to_be_nil()
+end)
+
+test("three pins fit and tabs have room even with bookmarks and chats at the smallest window", function()
+	local app = mount()
+	app:resize(900, 560)
+	for _, density in { "compact", "comfortable" } do
+		local prefs = table.clone(app:state("kite.appearance"))
+		prefs.density = density
+		app:set_state("kite.appearance", prefs)
+		app:frames(26)
+		local _, cal = box(app, 'role:button "Calendar"')
+		local _, linear = box(app, 'role:button "Linear"')
+		expect(linear).to_be(cal)
+		local _, daily, _, h = box(app, 'role:button "Daily"')
+		local _, tab = box(app, 'role:button "Kite — a light AI browser"')
+		expect(tab - daily > h).to_be(true)
+		expect(tab + h < 560).to_be(true)
+		expect(app:error()).to_be_nil()
+	end
+end)
+
+test("Settings separates groups, keeps keyboard routes and removes empty groups while searching", function()
+	local app = mount()
+	app:command("settings")
+	app:frames(22)
+	local _, general, _, h = box(app, 'role:tab "General"')
+	local _, keyboard = box(app, 'role:tab "Keyboard shortcuts"')
+	local _, extensions = box(app, 'role:tab "Extensions"')
+	local _, assistant = box(app, 'role:tab "Assistant"')
+	expect(keyboard - general > h).to_be(true)
+	expect(assistant - extensions > keyboard - general).to_be(true)
+	app:click('role:tab "General"')
+	app:key("ArrowDown")
+	app:key("Enter")
+	expect(app:state("features/settings.luau::settings_page")).to_be("shortcuts")
+	app:fill('role:textbox "Search settings"', "computer")
+	expect(app:tree('role:tablist >> "AGENT TOOLS"')).to_contain("hidden")
+	app:key("Enter")
+	expect(app:state("features/settings.luau::settings_page")).to_be("computer")
+	app:frames(20)
+	expect(app:error()).to_be_nil()
+end)

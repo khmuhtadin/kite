@@ -646,22 +646,22 @@ end
 -- The whole section; nothing until there is a bookmark, or while a tab is dragged (its header takes the drop).
 -- Its rows scroll within it, as tall as they are up to the height its divider set (by default a few rows), at least
 -- two rows and at most 60% of the sidebar (`height`, the sidebar's).
-function Bookmarks.section(width: () -> number, height: () -> number): any
+function Bookmarks.section(width: () -> number, height: () -> number, gap: number): any
 	sidebarWidth = width
-	local pitch = S.tab_row
+	local pitch = S.tab_row + gap
 	local function limits(): (number, number)
-		local lo = 2 * pitch
+		local lo = 2 * pitch - gap
 		return lo, math.max(lo, math.floor(height() * 0.6))
 	end
 	local function content(): number
-		return #rows:get() * pitch
+		return math.max(0, #rows:get() * pitch - gap)
 	end
 	-- The height it shows at (tracked).
 	local function shown(): number
 		local lo, hi = limits()
 		local h = Bookmarks.dragH:get() or H.bookmarks_height:get()
 		if h <= 0 then
-			h = 7.5 * pitch
+			h = 7.5 * pitch - gap
 		end
 		return math.min(content(), math.clamp(h, lo, hi))
 	end
@@ -670,6 +670,7 @@ function Bookmarks.section(width: () -> number, height: () -> number): any
 		return #H.bookmarks:get() > 0
 	end, function()
 		return ui.column {
+			gap = gap,
 			header(),
 			ui.show(Bookmarks.shown, function()
 				return ui.column {
@@ -684,9 +685,10 @@ function Bookmarks.section(width: () -> number, height: () -> number): any
 							key = function(k: string)
 								return k
 							end,
+							gap = gap,
 							animate = if M.reduced then nil else { spring = T.reorderSpring() },
-							enter = { opacity = { 0, 1 }, y = { -4, 0 }, duration = M.medium, ease = M.ease.enter },
-							exit = { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
+							enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.base, ease = M.ease.out },
+							exit = if M.reduced then nil else { opacity = { 1, 0 }, duration = M.exit, ease = M.ease.exit },
 						}),
 					},
 					divider(limits, shown),

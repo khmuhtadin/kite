@@ -256,7 +256,8 @@ fn mark_login(a: &mut Action) {
     args.remove("saved_login");
     let url = args.get("url").and_then(Value::as_str).unwrap_or("").to_string();
     if tool == "autofill" {
-        if let Some(user) = crate::vault::username_for(&url) {
+        let profile = args.get("profile").and_then(Value::as_str).unwrap_or(crate::profiles::DEFAULT);
+        if let Some(user) = crate::vault::username_for(&url, profile) {
             args.insert("username".into(), json!(user));
         }
     } else if matches!(tool.as_str(), "eval" | "network" | "request") && crate::vault::guarded(&url) {
@@ -354,7 +355,16 @@ impl kite_mcp::Approver for KiteApprover {
         mark_login(&mut a);
         mark_card(&mut a);
         let tool = a.tool.clone();
-        let mut out = unmark_login(&tool, check_edit(id, a, true));
+        let approved_user = a.args["username"].clone();
+        let checked = check_edit(id, a, true)?;
+        if tool == "autofill" {
+            let profile = checked["profile"].as_str().unwrap_or(crate::profiles::DEFAULT);
+            let current = crate::vault::username_for(checked["url"].as_str()?, profile);
+            if current.as_deref() != approved_user.as_str() {
+                return None; // Account changed while the approval was open.
+            }
+        }
+        let mut out = unmark_login(&tool, Some(checked));
         if let Some(o) = out.as_mut().and_then(Value::as_object_mut) {
             for k in CARD_KEYS {
                 o.remove(*k);

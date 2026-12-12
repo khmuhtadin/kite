@@ -38,6 +38,7 @@ mod import_engine;
 mod import_more;
 mod importer;
 mod library;
+mod lifecycle;
 mod loadouts;
 mod mac_app;
 mod main_thread;
@@ -159,9 +160,13 @@ fn main() {
     };
     let ui_dir = ui_dir(&exe);
     let mut application = Application::new();
+    // The wordmark and last-resort UI fallback. A damaged optional font must
+    // not stop the window opening: normal text uses the system UI family.
     for name in ["Urbanist-Regular.ttf", "Urbanist-Medium.ttf", "Urbanist-SemiBold.ttf"] {
         if let Ok(bytes) = std::fs::read(ui_dir.join("assets/fonts").join(name)) {
-            application = application.font(FontData::new(Arc::<[u8]>::from(bytes)).unwrap());
+            if let Ok(font) = FontData::new(Arc::<[u8]>::from(bytes)) {
+                application = application.font(font);
+            }
         }
     }
     eprintln!("kite: starting the window {} ms after launch", started.elapsed().as_millis());

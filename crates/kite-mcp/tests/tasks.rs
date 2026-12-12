@@ -141,7 +141,10 @@ fn run_task_status_stop_over_http() {
         assert_eq!((asked.agent.as_str(), asked.tool.as_str()), ("CLI", "run_task"), "the user is asked, naming the caller");
         assert_eq!(asked.args["cwd"], "/tmp/kite-task");
     }
-    let started = fake().tasks.lock().unwrap().iter().find(|t| t.task == "slow").cloned().unwrap();
+    // Fake::run appends the task and assigns its one-based session ID
+    // under the same lock. Other tests also run tasks called "slow".
+    let started = fake().tasks.lock().unwrap()[(id - 1) as usize].clone();
+    assert_eq!(started.task, "slow");
     assert_eq!((started.origin.as_str(), started.cwd.as_deref(), started.title.as_deref(), started.full_access), ("CLI", Some("/tmp/kite-task"), Some("Slow one"), false));
 
     let st = call(&cfg, "session_status", json!({"id": id}));
@@ -236,7 +239,7 @@ fn kite_run_without_agent_tries_the_next_one_once_and_says_who_answered() {
     // A model of the first agent is not handed to the next one.
     let with_model = Run { task: "rate limited".into(), model: Some("haiku".into()), ..Run::default() };
     assert_eq!(cli::run(&cfg, &with_model, &mut Vec::new(), &mut Vec::new()), 0);
-    let last = fake().tasks.lock().unwrap().last().map(|t| (t.agent.clone(), t.model.clone()));
+    let last = fake().tasks.lock().unwrap().iter().rfind(|t| t.task == "rate limited").map(|t| (t.agent.clone(), t.model.clone()));
     assert_eq!(last, Some((Some("codex".into()), None)));
 
     // A named agent is not swapped.
@@ -246,13 +249,14 @@ fn kite_run_without_agent_tries_the_next_one_once_and_says_who_answered() {
     assert!(!String::from_utf8(err).unwrap().contains("trying"));
 
     // Full Access was allowed for this task, not for another agent: no second run.
-    let before = fake().tasks.lock().unwrap().len();
+    let attempts = || fake().tasks.lock().unwrap().iter().filter(|t| t.task == "rate limited").count();
+    let before = attempts();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let full = Run { task: "rate limited".into(), full_access: true, ..Run::default() };
     assert_eq!(cli::run(&cfg, &full, &mut out, &mut err), 1);
     let err = String::from_utf8(err).unwrap();
     assert!(err.contains("not trying codex instead") && err.contains("--agent codex"), "{err}");
-    assert_eq!(fake().tasks.lock().unwrap().len(), before + 1, "one run only");
+    assert_eq!(attempts(), before + 1, "one run only");
 }
 
 #[test]

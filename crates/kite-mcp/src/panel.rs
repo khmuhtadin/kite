@@ -148,6 +148,16 @@ pub fn call(name: &str, args: &Value, chat: Option<&str>) -> Option<anyhow::Resu
     })())
 }
 
+/// This prompt has no free-text input. Only an exact Done may resume;
+/// never echo unexpected panel data, URLs with tokens or a typed secret.
+pub(crate) fn verify(chat: Option<&str>, tab: crate::TabId, site: &str) -> anyhow::Result<()> {
+    let panel = PANEL.get().ok_or_else(|| anyhow::anyhow!("no Kite panel; stop for manual verification"))?;
+    let question = format!("Complete verification yourself on {site} in tab {tab}. Enter secrets only on the site, never in chat.");
+    let replies = panel.ask(chat, json!([{"question": question, "options": ["Done", "Stop"], "allow_text": false}]))?;
+    anyhow::ensure!(replies.first().and_then(Option::as_deref) == Some("Done"), "verification cancelled; stop here");
+    Ok(())
+}
+
 /// `ask_user`: the questions, cleaned up, to the panel; the answers back as "Q: … / A: …" lines.
 fn ask(args: &Value, chat: Option<&str>) -> anyhow::Result<Value> {
     let panel = PANEL.get().ok_or_else(|| anyhow::anyhow!("no Kite panel here"))?;

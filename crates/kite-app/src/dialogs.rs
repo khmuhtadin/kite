@@ -120,8 +120,11 @@ static CLOSING: LazyLock<Mutex<std::collections::HashSet<i32>>> = LazyLock::new(
 /// stall in CEF: the browser would never close (its page running on, hidden) and quit would wait for it forever.
 /// A second later, such a close is finished by taking the view out of the window.
 pub fn close_browser(browser: &Browser) {
-    CLOSING.lock().unwrap().insert(browser.identifier());
-    browser.host().unwrap().close_browser(1);
+    let Some(host) = browser.host() else { return };
+    if !CLOSING.lock().unwrap().insert(browser.identifier()) {
+        return;
+    }
+    host.close_browser(1);
     let browser = browser.clone();
     crate::engine::run_after(std::time::Duration::from_secs(1), move || {
         if !CLOSING.lock().unwrap().contains(&browser.identifier()) {

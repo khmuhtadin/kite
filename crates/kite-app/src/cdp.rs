@@ -19,7 +19,7 @@ use std::{
 type Reply = Result<Value, String>;
 
 static NEXT_ID: AtomicI32 = AtomicI32::new(1);
-static PENDING: LazyLock<Mutex<HashMap<i32, mpsc::Sender<Reply>>>> = LazyLock::new(Default::default);
+static PENDING: LazyLock<Mutex<crate::lifecycle::Pending<Value>>> = LazyLock::new(Default::default);
 /// (tab, event name) -> who hears it (`subscribe`).
 static LISTENERS: LazyLock<Mutex<HashMap<(TabId, String), Arc<kite_automation::Listener>>>> = LazyLock::new(Default::default);
 
@@ -44,19 +44,20 @@ impl kite_automation::Cdp for TabCdp {
 }
 
 /// The tab's observer, added on first use (main thread).
-fn observe(tab: TabId, host: &BrowserHost) {
-    OBSERVERS.with(|o| {
-        o.borrow_mut().entry(tab).or_insert_with(|| {
-            host.add_dev_tools_message_observer(Some(&mut Observer::new(tab))).expect("devtools observer")
-        });
-    });
+fn observe(tab: TabId, host: &BrowserHost) -> bool {
+    if OBSERVERS.with(|o| o.borrow().contains_key(&tab)) {
+        return true;
+    }
+    // CEF can re-enter during registration. Never keep a RefCell borrow live across that call.
+    let Some(registration) = host.add_dev_tools_message_observer(Some(&mut Observer::new(tab))) else { return false };
+    OBSERVERS.with(|o| o.borrow_mut().insert(tab, registration));
+    true
 }
 
 /// Send a DevTools message without waiting for its reply (main thread). Nothing for a sleeping or closed tab.
 pub fn post(tab: TabId, method: &str, params: Value) {
     let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else { return };
-    let host = browser.host().unwrap();
-    observe(tab, &host);
+    let Some(host) = browser.host().filter(|host| observe(tab, host)) else { return };
     let message = json!({"id": NEXT_ID.fetch_add(1, Ordering::Relaxed), "method": method, "params": params});
     host.send_dev_tools_message(Some(message.to_string().as_bytes()));
 }
@@ -65,10 +66,13 @@ impl TabCdp {
     fn call(&self, method: &str, params: Value, first: bool) -> anyhow::Result<Value> {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        PENDING.lock().unwrap().insert(id, tx);
+        PENDING.lock().unwrap().insert(id, self.tab, tx);
         let message = json!({"id": id, "method": method, "params": &params}).to_string();
         let tab = self.tab;
         main_thread::run(move || {
+            if !PENDING.lock().unwrap().waiting(id) {
+                return; // Timed out, closed, or its renderer stopped while still queued.
+            }
             let Some(browser) = tabs::with(|t| t.browser(tab)).flatten() else {
                 // A sleeping tab: open its page again (not shown) for the agent's next call.
                 let woke = tabs::with(|t| {
@@ -83,8 +87,10 @@ impl TabCdp {
                 reply(id, Err(error));
                 return;
             };
-            let host = browser.host().unwrap();
-            observe(tab, &host);
+            let Some(host) = browser.host().filter(|host| observe(tab, host)) else {
+                reply(id, Err(format!("tab {tab}: DevTools unavailable")));
+                return;
+            };
             if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                 reply(id, Err("CEF refused the DevTools message".into()));
             }
@@ -100,11 +106,11 @@ impl TabCdp {
             // The snapshot leaves out the peek and private tabs: those wait as before.
             let listed = tabs::PEEK.load(Ordering::Acquire) != tab && !crate::private::is_private(tab);
             if listed && !tabs::SNAPSHOT.lock().unwrap().iter().any(|t| t.id == tab) {
-                PENDING.lock().unwrap().remove(&id);
+                PENDING.lock().unwrap().remove(id);
                 anyhow::bail!("{method}: tab {tab} is closed");
             }
         }
-        PENDING.lock().unwrap().remove(&id);
+        PENDING.lock().unwrap().remove(id);
         match result {
             Ok(Ok(v)) => Ok(v),
             // Woken just now (see above): give the page a moment, then once more.
@@ -122,13 +128,18 @@ impl TabCdp {
 }
 
 fn reply(id: i32, r: Reply) {
-    if let Some(tx) = PENDING.lock().unwrap().remove(&id) {
+    if let Some(tx) = PENDING.lock().unwrap().remove(id) {
         let _ = tx.send(r);
     }
 }
 
+pub fn cancel_pending(tab: TabId, reason: &str) {
+    PENDING.lock().unwrap().cancel(tab, reason);
+}
+
 /// A closed tab's observer goes with it (main thread).
 pub fn forget(tab: TabId) {
+    cancel_pending(tab, "closed or put to sleep");
     OBSERVERS.with(|o| o.borrow_mut().remove(&tab));
     LISTENERS.lock().unwrap().retain(|(t, _), _| *t != tab);
     crate::activity::forget(tab);

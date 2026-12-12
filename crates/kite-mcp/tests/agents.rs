@@ -30,7 +30,7 @@ impl Browser for Tabs {
     }
 }
 
-/// Records calls; chat 7 owns tab 2.
+/// Records calls; chat 7 owns work tab 3.
 #[derive(Default)]
 struct Fake(Mutex<Vec<(i64, String, Value)>>);
 
@@ -41,7 +41,7 @@ impl Orchestra for Fake {
     }
     fn tab_opened(&self, _: i64, _: TabId) {}
     fn owns(&self, chat: i64, tab: TabId) -> bool {
-        chat == 7 && tab == 2
+        chat == 7 && tab == 3
     }
 }
 
@@ -91,10 +91,11 @@ fn agent_tools() {
     // `tabs` with mine: only the chat's tabs.
     let out = call(&server, Some("7"), "tabs", json!({"mine": true}));
     let tabs: Vec<TabInfo> = serde_json::from_str(out["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [2]);
+    assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [3]);
     let out = call(&server, Some("7"), "tabs", json!({}));
     let tabs: Vec<TabInfo> = serde_json::from_str(out["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(tabs.len(), 3);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].profile, "work");
 }
 
 #[test]
@@ -119,7 +120,8 @@ fn chats_open_tabs_in_their_profile() {
     assert_eq!(*tabs.0.lock().unwrap(), ["work", "default", "work"]);
     let out = call(&server, Some("7"), "tabs", json!({}));
     let listed: Vec<TabInfo> = serde_json::from_str(out["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(listed[2].profile, "work");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].profile, "work");
 }
 
 struct NoControl;

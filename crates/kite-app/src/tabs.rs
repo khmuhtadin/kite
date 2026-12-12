@@ -85,7 +85,7 @@ pub enum Ev {
     Popup(TabId, String),
     /// A link ⇧-clicked: open it in a peek over the page.
     Peek(String),
-    ClosePeek,
+    ClosePeek(TabId),
     /// An extension popup's page wants this size (on_auto_resize).
     PopupSize(TabId, f64, f64),
     /// The page uses the camera or microphone.
@@ -93,9 +93,9 @@ pub enum Ev {
     /// A page took the keyboard (a click in it): a split pane becomes the active tab.
     Focused(TabId),
     /// A screenshot (JPEG) of the tab, taken as it was hidden.
-    Shot(TabId, Vec<u8>),
+    Shot(TabId, i32, Vec<u8>),
     /// Whether a tab about to sleep plays audio (it then stays awake).
-    Playing(TabId, bool),
+    Playing(TabId, i32, bool),
     Command(&'static str),
     #[allow(dead_code)]
     Open(TabId, String),
@@ -103,7 +103,9 @@ pub enum Ev {
     Close(TabId),
     /// CEF is ready to close a browser (do_close): tear its view down.
     Detach(Retained<NSView>),
-    /// A browser finished closing (on_before_close).
+    /// A tab's browser finished closing (on_before_close), including a page-initiated close.
+    BrowserClosed(TabId, i32),
+    /// A browser finished closing (including standalone popup windows).
     Closed,
     Quit,
 }
@@ -192,6 +194,8 @@ pub fn install(tabs: Tabs) {
 /// What an awake tab holds; a sleeping tab has none of it.
 struct Live {
     browser: Browser,
+    browser_id: i32,
+    capture_started: Option<Instant>,
     view: Retained<NSView>,
     /// Screenshot and audio-check replies (dropping it unregisters).
     _devtools: Registration,
@@ -210,11 +214,9 @@ struct Tab {
     /// When the tab was last shown.
     seen: Instant,
     capturing: bool,
-    /// The JPEG taken as the tab was last hidden.
-    shot: Option<Vec<u8>>,
     /// `host:shot<id>` is set (asleep, or awake and still loading).
     shot_shown: bool,
-    /// The last screenshot, decoded (`host:prev<id>`, the hover card).
+    /// Half-size sleep placeholder. The compressed JPEG is not retained after decoding.
     picture: Option<Arc<zgx::image::ImageData>>,
     /// Its hover card: `host:preview<id>` (previews.rs), taken when it was last hidden.
     preview: Option<String>,
@@ -235,10 +237,22 @@ impl Tab {
             can_forward: false,
             seen: Instant::now(),
             capturing: false,
-            shot: None,
             shot_shown: false,
             picture: None,
             preview: None,
+        }
+    }
+
+    /// Capture once while visible, for both preview sizes. Don't stack full-resolution screenshots if a
+    /// tab switches rapidly. A lost renderer reply does not prevent later captures indefinitely.
+    fn capture(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        if live.capture_started.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        if devtools(&live.browser, SHOT_ID, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70})) {
+            live.capture_started = Some(Instant::now());
+            self.preview = Some(format!("host:preview{}", self.id));
         }
     }
 
@@ -330,7 +344,8 @@ impl Tabs {
             Ev::FaviconUrl(id, url) => {
                 if let Some(live) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.live.as_ref()) {
                     let mut callback = FaviconDownload::new(id);
-                    live.browser.host().unwrap().download_image(
+                    let Some(host) = live.browser.host() else { return };
+                    host.download_image(
                         Some(&CefString::from(url.as_str())),
                         1,
                         32,
@@ -340,6 +355,10 @@ impl Tabs {
                 }
             }
             Ev::Favicon(id, w, h, pixels, png) => {
+                // A late download must not recreate an image for a closed tab.
+                if !self.tabs.iter().any(|t| t.id == id && t.live.is_some()) {
+                    return;
+                }
                 // A bookmarked site's icon is kept (sidebar.rs), not a private tab's.
                 if let Some(t) = self.tabs.iter().find(|t| t.id == id && !crate::private::is_private(t.id)) {
                     crate::sidebar::site_icon(&crate::pages::site(&t.url), &png);
@@ -378,7 +397,11 @@ impl Tabs {
                 self.open(id, &url);
             }
             Ev::Peek(url) => self.open_peek(&url),
-            Ev::ClosePeek => self.close_peek(),
+            Ev::ClosePeek(id) => {
+                if self.peek_id() == Some(id) {
+                    self.close_peek();
+                }
+            }
             Ev::PopupSize(id, w, h) => {
                 if self.popup.is_some() && self.peek_id() == Some(id) {
                     self.popup = Some((w, h));
@@ -392,15 +415,16 @@ impl Tabs {
                     self.select(id);
                 }
             }
-            Ev::Shot(id, jpeg) => {
-                let picture = decode_shot(&jpeg).map(Arc::new);
-                self.update(id, |t| {
-                    t.shot = Some(jpeg);
-                    t.picture = picture;
-                });
+            Ev::Shot(id, browser_id, jpeg) => {
+                let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return };
+                let Some(live) = t.live.as_mut().filter(|l| l.browser_id == browser_id) else { return };
+                live.capture_started = None;
+                let Some((picture, preview)) = decode_shot(&jpeg) else { return };
+                t.picture = Some(Arc::new(picture));
+                self.host.image(&format!("preview{id}"), Some(Arc::new(preview)));
             }
-            Ev::Playing(id, playing) => {
-                if !playing {
+            Ev::Playing(id, browser_id, playing) => {
+                if !playing && self.tabs.iter().any(|t| t.id == id && t.live.as_ref().is_some_and(|l| l.browser_id == browser_id)) {
                     self.put_to_sleep(id);
                 }
             }
@@ -408,6 +432,23 @@ impl Tabs {
             Ev::Close(id) => self.close(id),
             Ev::Command(_) => unreachable!("handled in drain"),
             Ev::Detach(view) => view.removeFromSuperview(),
+            Ev::BrowserClosed(id, browser_id) => {
+                // A tab can already be awake in a new browser when the old one's close arrives.
+                let tab = self.tabs.iter_mut().chain(&mut self.peek).find(|t| t.id == id);
+                if let Some(t) = tab.filter(|t| t.live.is_some()) {
+                    if t.live.as_ref().is_some_and(|l| l.browser_id != browser_id) {
+                        return;
+                    }
+                    // The page closed itself. Drop the old handle without asking CEF to close twice.
+                    t.live = None;
+                    if self.peek_id() == Some(id) {
+                        self.close_peek();
+                    } else {
+                        self.close_remembered(id);
+                    }
+                }
+                crate::permissions::forget_tab(id);
+            }
             Ev::Closed => {
                 if self.quitting && LIVE_BROWSERS.load(Ordering::Acquire) == 0 {
                     self.window.close();
@@ -628,17 +669,21 @@ impl Tabs {
             eprintln!("kite: could not create a browser for {url}");
             return None;
         };
-        let handle = browser.host().unwrap().window_handle() as *mut NSView;
-        let view = unsafe { Retained::retain(handle) }.expect("browser view");
+        let host = browser.host()?;
+        let handle = host.window_handle() as *mut NSView;
+        let Some(view) = (unsafe { Retained::retain(handle) }) else {
+            crate::dialogs::close_browser(&browser);
+            return None;
+        };
         view.setAutoresizingMask(FULL_SIZE);
         view.setFrame(bounds);
-        let Some(devtools) = browser.host().unwrap().add_dev_tools_message_observer(Some(&mut TabDevTools::new(id))) else {
+        let Some(devtools) = host.add_dev_tools_message_observer(Some(&mut TabDevTools::new(id))) else {
             // Nothing would own the browser: it must close, or quit waits for it forever.
             view.setHidden(true);
             crate::dialogs::close_browser(&browser);
             return None;
         };
-        Some(Live { browser, view, _devtools: devtools })
+        Some(Live { browser_id: browser.identifier(), browser, capture_started: None, view, _devtools: devtools })
     }
 
     /// Open a sleeping tab's browser again. False if it could not.
@@ -647,7 +692,7 @@ impl Tabs {
         if self.tabs[index].live.is_none() {
             let url = self.tabs[index].url.clone();
             let Some(live) = self.create_browser(id, &url) else { return false };
-            crate::cdp::forget(id);
+            // Sleep already dropped observers; do not cancel the CDP request that just woke this tab.
             let tab = &mut self.tabs[index];
             tab.live = Some(live);
             tab.loading = true;
@@ -679,10 +724,7 @@ impl Tabs {
         // while it is still on screen (a hidden page has no fresh frame).
         if let Some(prev) = previous.filter(|&p| p != id && !self.shown(p)) {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.id == prev) {
-                if let Some(live) = &t.live {
-                    devtools(&live.browser, SHOT_ID, "Page.captureScreenshot", json!({"format": "jpeg", "quality": 70}));
-                    t.preview = Some(crate::previews::capture_preview(prev, &live.browser));
-                }
+                t.capture();
             }
         }
         self.changed();
@@ -933,7 +975,7 @@ impl Tabs {
             self.host.image(&format!("shot{id}"), None);
         }
         crate::cdp::forget(id);
-        crate::previews::forget(id);
+        self.host.image(&format!("preview{id}"), None);
         if self.active == Some(id) {
             self.active = None;
             let next = order.iter().find(|&&t| !self.model.place(t).is_some_and(|p| p.pinned)).or(order.first()).copied();
@@ -971,7 +1013,8 @@ impl Tabs {
         if tab.shot_shown {
             self.host.image(&format!("shot{id}"), None);
         }
-        crate::previews::forget(id);
+        self.host.image(&format!("preview{id}"), None);
+        self.host.image(&format!("fav{id}"), None);
         if self.active == Some(id) {
             self.active = None;
             // The last used tab (Settings › General › After closing a tab), else the neighbour below, else above,
@@ -1088,7 +1131,10 @@ impl Tabs {
         self.close_peek();
         let id = next_id();
         crate::profiles::set_tab(id, profile);
-        let live = self.create_browser(id, url)?;
+        let Some(live) = self.create_browser(id, url) else {
+            crate::profiles::forget_tab(id);
+            return None;
+        };
         let mut tab = Tab::asleep(id, url);
         tab.live = Some(live);
         tab.loading = true;
@@ -1105,9 +1151,7 @@ impl Tabs {
         // taken now while it still shows, stands in for it.
         let active = self.active;
         if let Some(t) = self.tabs.iter_mut().find(|t| Some(t.id) == active) {
-            if let Some(live) = &t.live {
-                t.preview = Some(crate::previews::capture_preview(t.id, &live.browser));
-            }
+            t.capture();
         }
         let id = self.open_peek_in(url, profile)?;
         if let Some(host) = self.browser(id).and_then(|b| b.host()) {
@@ -1262,7 +1306,9 @@ impl Tabs {
             unmodified_character: key as u16,
             ..Default::default()
         };
-        browser.host().unwrap().send_key_event(Some(&event));
+        if let Some(host) = browser.host() {
+            host.send_key_event(Some(&event));
+        }
     }
 
     pub fn back(&self) {
@@ -1300,7 +1346,9 @@ impl Tabs {
         if let Some(window) = live.view.window() {
             window.makeFirstResponder(Some(&live.view));
         }
-        live.browser.host().unwrap().set_focus(1);
+        if let Some(host) = live.browser.host() {
+            host.set_focus(1);
+        }
     }
 
     /// Close every browser and the window; main() shuts CEF down once the
@@ -1372,7 +1420,9 @@ fn show(live: &Live, frame: NSRect, shown: bool, drawing: bool, pane: bool) {
     }
     live.view.setFrame(frame);
     live.view.setHidden(!shown && !drawing);
-    live.browser.host().unwrap().was_hidden(!drawing as i32);
+    if let Some(host) = live.browser.host() {
+        host.was_hidden(!drawing as i32);
+    }
 }
 
 /// While the switcher is up: once ⌃ is no longer held, it picks.
@@ -1628,9 +1678,11 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
                 crate::dialogs::closed(browser);
+                let id = browser.identifier();
+                crate::pages::browser_closed(id);
+                send(Ev::BrowserClosed(self.tab, id));
             }
             LIVE_BROWSERS.fetch_sub(1, Ordering::AcqRel);
-            crate::permissions::forget_tab(self.tab);
             send(Ev::Closed);
         }
     }
@@ -1713,7 +1765,7 @@ wrap_keyboard_handler! {
             // Esc in a peek closes it.
             if let Some(e) = event {
                 if e.type_ == KeyEventType::RAWKEYDOWN && e.windows_key_code == 0x1B && PEEK.load(Ordering::Acquire) == self.tab {
-                    send(Ev::ClosePeek);
+                    send(Ev::ClosePeek(self.tab));
                     return 1;
                 }
             }
@@ -1774,32 +1826,26 @@ pub fn start_sleep_timer() {
     }));
 }
 
-fn devtools(browser: &Browser, id: i32, method: &str, params: serde_json::Value) {
+fn devtools(browser: &Browser, id: i32, method: &str, params: serde_json::Value) -> bool {
+    let Some(host) = browser.host() else { return false };
     let message = json!({"id": id, "method": method, "params": params}).to_string();
-    browser.host().unwrap().send_dev_tools_message(Some(message.as_bytes()));
+    host.send_dev_tools_message(Some(message.as_bytes())) != 0
 }
 
-/// The screenshot at half its size (a Retina capture is 4 bytes x 2560 x
-/// 1640: a quarter of that is plenty for a placeholder).
-fn decode_shot(jpeg: &[u8]) -> Option<zgx::image::ImageData> {
+fn decode_shot(jpeg: &[u8]) -> Option<(zgx::image::ImageData, zgx::image::ImageData)> {
     let image = image_create()?;
-    image.add_jpeg(1.0, Some(jpeg));
+    if jpeg.is_empty() || image.add_jpeg(1.0, Some(jpeg)) == 0 {
+        return None;
+    }
     let (mut w, mut h) = (0, 0);
     let bitmap = image.as_bitmap(1.0, ColorType::RGBA_8888, AlphaType::OPAQUE, Some(&mut w), Some(&mut h))?;
     let mut full = vec![0u8; bitmap.size()];
-    bitmap.data(Some(&mut full), 0);
-    let (w, h) = (w as usize, h as usize);
-    let (hw, hh) = (w / 2, h / 2);
-    let mut half = vec![0u8; hw * hh * 4];
-    for y in 0..hh {
-        for x in 0..hw {
-            for c in 0..4 {
-                let at = |dx: usize, dy: usize| full[((2 * y + dy) * w + 2 * x + dx) * 4 + c] as u32;
-                half[(y * hw + x) * 4 + c] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
-            }
-        }
+    if bitmap.data(Some(&mut full), 0) != full.len() {
+        return None;
     }
-    zgx::image::ImageData::new(hw as u32, hh as u32, half).ok()
+    let (half, small) = crate::previews::scaled(&full, w, h)?;
+    let image = |p: crate::previews::Pixels| zgx::image::ImageData::new(p.width, p.height, p.rgba).ok();
+    Some((image(half)?, image(small)?))
 }
 
 wrap_dev_tools_message_observer! {
@@ -1808,21 +1854,23 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
-        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
+        fn on_dev_tools_method_result(&self, browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
+            let Some(browser_id) = browser.map(|b| b.identifier()) else { return };
             if message_id != SHOT_ID && message_id != PLAYING_ID {
                 return;
             }
             let result: serde_json::Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
             if message_id == PLAYING_ID {
                 // No answer (a crashed page, say) counts as silent.
-                send(Ev::Playing(self.tab, success == 1 && result["result"]["value"] == true));
+                send(Ev::Playing(self.tab, browser_id, success == 1 && result["result"]["value"] == true));
                 return;
             }
-            let Some(data) = result["data"].as_str() else { return };
-            let Some(bytes) = base64_decode(Some(&CefString::from(data))) else { return };
-            let mut jpeg = vec![0u8; bytes.size()];
-            bytes.data(Some(&mut jpeg), 0);
-            send(Ev::Shot(self.tab, jpeg));
+            let jpeg = result["data"].as_str().and_then(|data| base64_decode(Some(&CefString::from(data)))).map(|bytes| {
+                let mut jpeg = vec![0u8; bytes.size()];
+                bytes.data(Some(&mut jpeg), 0);
+                jpeg
+            });
+            send(Ev::Shot(self.tab, browser_id, jpeg.unwrap_or_default()));
         }
     }
 }

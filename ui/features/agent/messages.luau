@@ -350,7 +350,7 @@ local function transcript(): any
 					px = 16,
 					pt = 4,
 					pb = 16,
-					enter = { opacity = { 0, 1 }, y = { 6, 0 }, duration = M.medium, ease = M.ease.enter },
+					enter = if M.reduced then nil else { opacity = { 0, 1 }, duration = M.base, ease = M.ease.out },
 				}),
 			}
 		end,

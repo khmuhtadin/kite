@@ -467,7 +467,7 @@ fn start(caller: i64, tasks: &[Json]) -> anyhow::Result<Vec<i64>> {
             // Loadout instructions go in the first prompt (the preface), for every agent alike.
             system_prompt: String::new(),
         };
-        let mut preface = agent_runner::context();
+        let mut preface = agent_runner::context(id);
         preface.push_str(agent_runner::PREAMBLE);
         preface.push_str(&crate::assistant::preamble());
         preface.push_str(&crate::memory::preamble());

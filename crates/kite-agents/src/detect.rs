@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// (binary, ACP args). Claude Code and Codex have their own drivers.
+/// (binary, ACP args). Claude Code and Codex have their own drivers. `agy` is Google Antigravity's CLI
+/// (`~/.local/bin`; Antigravity.app itself ships no CLI).
 const ACP_AGENTS: &[(&str, &[&str])] = &[
+    ("agy", &["acp"]),
     ("gemini", &["--acp"]),
     ("opencode", &["acp"]),
     ("copilot", &["--acp"]),
@@ -79,6 +81,14 @@ fn signed_in(kind: &AgentKind, path: &Path) -> Option<bool> {
             v["loggedIn"].as_bool()
         }
         AgentKind::Codex => run(path, &["login", "status"]).map(|(ok, out)| ok && out.contains("Logged in")),
+        // The sign-in lives in the Keychain (`~/.gemini/antigravity-acp/acp_token.json` is only an old token it
+        // imported once), so ask: `agy usage` fails with "Please sign in ..." when signed out. Other failures
+        // (offline): unknown.
+        AgentKind::Acp { name, .. } if name == "agy" => match run(path, &["usage"])? {
+            (true, _) => Some(true),
+            (false, out) if out.contains("sign in") => Some(false),
+            _ => None,
+        },
         _ => None,
     }
 }

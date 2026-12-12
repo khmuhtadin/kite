@@ -575,7 +575,7 @@ fn command(args: &Value) -> Option<String> {
         return Some(unwrap_shell(s).to_string());
     }
     let parts: Vec<&str> = v.as_array()?.iter().filter_map(Value::as_str).collect();
-    if parts.len() == 3 && (parts[1] == "-c" || parts[1] == "-lc") {
+    if parts.len() == 3 && is_shell(parts[0]) && (parts[1] == "-c" || parts[1] == "-lc") {
         return Some(parts[2].to_string());
     }
     Some(parts.join(" "))
@@ -584,8 +584,7 @@ fn command(args: &Value) -> Option<String> {
 /// `/bin/zsh -lc 'cmd'` -> `cmd` (single quoted, no quote inside); anything else as is.
 fn unwrap_shell(s: &str) -> &str {
     let Some((shell, rest)) = s.split_once(' ') else { return s };
-    let shell_name = shell.rsplit('/').next().unwrap_or(shell);
-    if !matches!(shell_name, "sh" | "bash" | "zsh") {
+    if !is_shell(shell) {
         return s;
     }
     let Some(quoted) = rest.strip_prefix("-lc ").or_else(|| rest.strip_prefix("-c ")) else { return s };
@@ -599,6 +598,10 @@ fn unwrap_shell(s: &str) -> &str {
         Some(inner) if !inner.contains('"') => inner,
         _ => s,
     }
+}
+
+fn is_shell(program: &str) -> bool {
+    matches!(program, "sh" | "bash" | "zsh" | "/bin/sh" | "/bin/bash" | "/bin/zsh" | "/usr/bin/sh" | "/usr/bin/bash" | "/usr/bin/zsh")
 }
 
 /// All file paths an action touches.
@@ -886,6 +889,11 @@ pub fn is_read_only(cmd: &str) -> bool {
         && segs.iter().all(|(s, _)| {
             if s.split_whitespace().next().is_some_and(|w| w.contains('=')) {
                 return false;
+            }
+            if let Some(program) = s.split_whitespace().next().filter(|p| p.contains('/')) {
+                if !matches!(Path::new(program).parent(), Some(p) if p == Path::new("/bin") || p == Path::new("/usr/bin")) {
+                    return false;
+                }
             }
             let w = words(s);
             let flag = |names: &[&str]| w.iter().any(|x| names.iter().any(|n| x == n || x.starts_with(&format!("{n}="))));

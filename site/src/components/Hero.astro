@@ -3,7 +3,7 @@ import Mark from './Mark.astro';
 import Button from './Button.astro';
 import Label from './Label.astro';
 import Agent from './Agent.astro';
-import { AGENTS, DOWNLOAD_URL } from '../config';
+import { AGENTS, DOWNLOAD_URL, GITHUB_URL } from '../config';
 
 // The orbit needs a full circle of cards: the four agents, three times round.
 const cards = [...AGENTS, ...AGENTS, ...AGENTS];
@@ -35,13 +35,14 @@ const lit = [
       <a href="#agents" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Agents</a>
       <a href="#browser" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Browser</a>
       <a href="#control" class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">Control</a>
+      <a href={GITHUB_URL} class="hidden text-paper/90 transition-colors duration-150 hover:text-paper md:block">GitHub</a>
       <Button href={DOWNLOAD_URL} small>Download</Button>
     </nav>
   </header>
 
   <div id="main" class="wrap grid flex-1 items-center gap-12 py-14 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-10 lg:py-10">
     <div class="flex flex-col items-start gap-7">
-      <Label>AI browser for macOS</Label>
+      <Label>Open source AI browser for you</Label>
       <h1 class="text-[clamp(2.25rem,3.9vw,3.5rem)] font-bold leading-[1.12] tracking-[-0.03em]">
         The browser your agents <span class="font-light text-accent">work in</span>.
       </h1>

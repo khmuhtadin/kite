@@ -1,6 +1,9 @@
 // Where the download buttons point: the newest disk image, as scripts/release.sh uploads it.
 export const DOWNLOAD_URL = 'https://dl.khaisa.studio/kite/Kite.dmg';
 
+// The source code.
+export const GITHUB_URL = 'https://github.com/khmuhtadin/kite';
+
 // The agents the hero turns through, each with the short chat its card plays.
 export const AGENTS = [
   {

@@ -7,7 +7,7 @@ import Label from '../components/Label.astro';
 import Squares from '../components/Squares.astro';
 import Button from '../components/Button.astro';
 import Agent from '../components/Agent.astro';
-import { DOWNLOAD_URL } from '../config';
+import { DOWNLOAD_URL, GITHUB_URL } from '../config';
 
 const agents = ['Claude Code', 'Codex', 'OpenCode', 'Gemini', 'OpenRouter', 'Ollama'];
 const files = [
@@ -23,7 +23,7 @@ const features = [
   ['Import', 'Bookmarks, history, passwords and sign-ins from Chrome, Arc, Dia, Safari and more.'],
 ];
 const questions = [
-  ['Is Kite free?', 'Yes. You pay only for the agents and API keys you already use.'],
+  ['Is Kite free?', 'Yes, and it is open source under the MIT license. You pay only for the agents and API keys you already use.'],
   ['Which agents does it work with?', 'Claude Code, Codex, ACP agents such as OpenCode and Gemini, and any OpenAI-compatible endpoint, including local models through Ollama or LM Studio.'],
   ['Where does my data go?', 'Tabs, history and memory stay on your Mac. What an agent reads goes to that agent’s provider, as it would from a terminal.'],
   ['Why only macOS?', 'Kite is built on native macOS parts. It needs macOS 15 or later on Apple Silicon.'],
@@ -126,7 +126,7 @@ const start = [
         </h2>
         <div class="flex flex-wrap items-center gap-5">
           <Button href={DOWNLOAD_URL}>Download for macOS</Button>
-          <p class="text-muted">macOS 15 or later, Apple Silicon. Free.</p>
+          <p class="text-muted">macOS 15 or later, Apple Silicon. Free and <a href={GITHUB_URL} class="font-semibold text-paper">open source</a>.</p>
         </div>
         <ol class="grid gap-10 pt-10 md:grid-cols-3">
           {
@@ -151,6 +151,7 @@ const start = [
         <a href="#agents" class="transition-colors duration-150 hover:text-paper">Agents</a>
         <a href="#browser" class="transition-colors duration-150 hover:text-paper">Browser</a>
         <a href="#control" class="transition-colors duration-150 hover:text-paper">Control</a>
+        <a href={GITHUB_URL} class="transition-colors duration-150 hover:text-paper">GitHub</a>
       </nav>
     </div>
   </footer>

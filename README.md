@@ -41,7 +41,7 @@ Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Emb
 
 ## Build and run
 
-Build output goes to `~/Projects/kite-target`, outside the repo (`TARGET` changes it for the scripts).
+Build output goes to `~/Projects/kite-target`, outside the repo (`TARGET` changes it for the scripts). `.cargo/config.toml` holds the same path for plain `cargo` commands: change it to yours, or set `CARGO_TARGET_DIR` and `CEF_PATH`.
 
 ```sh
 scripts/fetch-cef.sh        # once, and again after bumping the `cef` crate; downloads CEF into $TARGET/cef
@@ -221,3 +221,11 @@ kite-app ──> kite-agents ──> kite-perm
 - Only one Kite can run at a time.
 - Extensions from other browsers are listed, not installed: Kite cannot run them yet.
 - macOS on Apple Silicon only.
+
+## Contributing
+
+Issues and pull requests are welcome. Run `cargo test --workspace` before opening a pull request.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Kite bundles CEF (BSD) and Lucide icons (ISC, `licenses/`); `patches/zgx-text` is a patched copy of zgx-text (MIT).

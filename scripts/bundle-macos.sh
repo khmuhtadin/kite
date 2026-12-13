@@ -17,7 +17,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${TARGET:-$HOME/Projects/kite-target}"
-CEF_PATH="${CEF_PATH:-$TARGET/cef}"
+export CARGO_TARGET_DIR="$TARGET" CEF_PATH="${CEF_PATH:-$TARGET/cef}"
 PROFILE="${PROFILE:-release}"
 APP="${KITE_APP:-$TARGET/Kite.app}"
 SIGN_ID="${SIGN_ID:--}"

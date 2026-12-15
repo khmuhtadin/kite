@@ -107,6 +107,8 @@ pub enum Ev {
     BrowserClosed(TabId, i32),
     /// A browser finished closing (including standalone popup windows).
     Closed,
+    /// A meeting's mini window opened or closed (popups.rs): its tab draws while it is open.
+    Floating,
     Quit,
 }
 
@@ -278,6 +280,17 @@ impl Tab {
             live.capture_started = Some(Instant::now());
             self.preview = Some(format!("host:preview{}", self.id));
         }
+    }
+
+    /// A meeting (the page uses the camera or microphone) left behind: the page's own mini window opens (Google
+    /// Meet's, with its buttons), or else its largest playing video floats in a picture-in-picture window (`on`).
+    /// Back in the tab, the window closes.
+    fn float_meeting(&self, on: bool) {
+        if (on && !self.capturing) || crate::private::is_locked(self.id) || kite_mcp::is_verifying(self.id) { return; }
+        let Some(live) = &self.live else { return };
+        // `userGesture`: a page may only ask for picture-in-picture after a click.
+        let (id, code) = if on { (PIP_ID, PIP_ENTER_JS) } else { (PIP_QUIET_ID, PIP_EXIT_JS) };
+        devtools(&live.browser, id, "Runtime.evaluate", json!({"expression": code, "userGesture": true, "returnByValue": true, "awaitPromise": true}));
     }
 
     fn discard_images(&mut self, host: &ScriptHost) {
@@ -568,6 +581,7 @@ impl Tabs {
                     self.window.close();
                 }
             }
+            Ev::Floating => self.layout(),
             Ev::Quit => self.quit(),
         }
     }
@@ -804,6 +818,9 @@ impl Tabs {
             crate::dialogs::close_browser(&browser);
             return None;
         };
+        // Start-up scripts only run with the Page domain on.
+        self::devtools(&browser, PIP_QUIET_ID, "Page.enable", json!({}));
+        self::devtools(&browser, PIP_QUIET_ID, "Page.addScriptToEvaluateOnNewDocument", json!({"source": PIP_HOOK_JS, "runImmediately": true}));
         Some(Live { browser_id: browser.identifier(), browser, capture_started: None, view, _devtools: devtools })
     }
 
@@ -850,7 +867,11 @@ impl Tabs {
         if let Some(prev) = previous.filter(|&p| p != id && !self.shown(p)) {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.id == prev) {
                 t.capture();
+                t.float_meeting(true);
             }
+        }
+        if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+            t.float_meeting(false);
         }
         self.changed();
         if !crate::private::is_locked(id) && self.active_tab().is_some_and(|t| t.url == NEW_TAB_URL) {
@@ -891,7 +912,8 @@ impl Tabs {
             // A new tab's blank page stays hidden: Kite draws the new-tab view there.
             let locked = crate::private::is_locked(tab.id);
             let shown = !locked && !covered && self.peek.is_none() && (pane.is_some() || Some(tab.id) == self.active) && tab.url != NEW_TAB_URL;
-            show(live, frame, shown, shown || (!locked && crate::activity::casting(tab.id)), pane.is_some());
+            let drawing = crate::activity::casting(tab.id) || crate::popups::floating(tab.id);
+            show(live, frame, shown, shown || (!locked && drawing), pane.is_some());
         }
         if let Some(live) = self.peek.as_ref().and_then(|p| p.live.as_ref()) {
             let frame = match self.popup_size(w, h) {
@@ -1782,7 +1804,15 @@ wrap_life_span_handler! {
                 Some(_) if target_disposition == WindowOpenDisposition::NEW_POPUP => {
                     if let (Some(info), Some(client)) = (window_info, client) {
                         info.runtime_style = RuntimeStyle::ALLOY;
-                        *client = Some(crate::popups::PopupClient::new());
+                        *client = Some(crate::popups::PopupClient::new(None));
+                        return 0;
+                    }
+                }
+                // A meeting's own mini window (Document picture-in-picture, see `float_meeting`): Chrome's
+                // always-on-top window, as CEF makes it.
+                _ if target_disposition == WindowOpenDisposition::NEW_PICTURE_IN_PICTURE => {
+                    if let Some(client) = client {
+                        *client = Some(crate::popups::PopupClient::new(Some(self.tab)));
                         return 0;
                     }
                 }
@@ -1946,6 +1976,49 @@ wrap_download_image_callback! {
 /// DevTools message ids of ours: far above the ones cdp.rs counts up from 1.
 const SHOT_ID: i32 = 1 << 30;
 const PLAYING_ID: i32 = SHOT_ID + 1;
+/// Leaving a meeting's tab; its answer is the size the page asked for its mini window.
+const PIP_ID: i32 = SHOT_ID + 2;
+/// The rest of picture-in-picture: no answer read.
+const PIP_QUIET_ID: i32 = SHOT_ID + 3;
+/// In every page, from its start: keeps the handler a meeting site gives the browser for "the user left this tab,
+/// open your mini window" (Chrome calls it by itself; CEF never does).
+const PIP_HOOK_JS: &str = "(() => {
+  const session = navigator.mediaSession, set = session.setActionHandler.bind(session);
+  session.setActionHandler = (action, handler) => {
+    if (action === 'enterpictureinpicture') session.kiteFloat = handler;
+    return set(action, handler);
+  };
+  const pip = window.documentPictureInPicture;
+  if (!pip) return;
+  const request = pip.requestWindow.bind(pip);
+  pip.requestWindow = options => {
+    session.kiteFloatSize = [options?.width, options?.height];
+    return request(options);
+  };
+})()";
+/// The page's own mini window (the answer: the size it asked for, which CEF does not pass on), or else its largest
+/// playing video (not in frames) in picture-in-picture.
+const PIP_ENTER_JS: &str = "(async () => {
+  // Google Meet's handler does nothing until its page is hidden.
+  if (!document.hidden) await new Promise(done => document.addEventListener('visibilitychange', done, { once: true }));
+  const session = navigator.mediaSession;
+  if (session.kiteFloat) {
+    session.kiteFloatSize = null;
+    session.kiteFloat({ action: 'enterpictureinpicture' });
+    // Meet asks for its window a moment later.
+    for (let i = 0; i < 10 && !session.kiteFloatSize; i++) await new Promise(done => setTimeout(done, 200));
+    return session.kiteFloatSize;
+  }
+  const playing = [...document.querySelectorAll('video')].filter(v => !v.paused && v.videoWidth);
+  const video = playing.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  if (!video || document.pictureInPictureElement) return;
+  video.disablePictureInPicture = false;
+  video.requestPictureInPicture();
+})()";
+const PIP_EXIT_JS: &str = "(() => {
+  window.documentPictureInPicture?.window?.close();
+  if (document.pictureInPictureElement) document.exitPictureInPicture();
+})()";
 /// Audible media in the page (not in cross-origin frames: CEF has no
 /// "tab is audible" signal).
 const PLAYING_JS: &str =
@@ -1996,10 +2069,17 @@ wrap_dev_tools_message_observer! {
         fn on_dev_tools_method_result(&self, browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
             if kite_mcp::is_verifying(self.tab) { return; }
             let Some(browser_id) = browser.map(|b| b.identifier()) else { return };
-            if message_id != SHOT_ID && message_id != PLAYING_ID {
+            if message_id != SHOT_ID && message_id != PLAYING_ID && message_id != PIP_ID {
                 return;
             }
             let result: serde_json::Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
+            if message_id == PIP_ID {
+                let size = &result["result"]["value"];
+                if let (Some(w), Some(h)) = (size[0].as_f64(), size[1].as_f64()) {
+                    crate::popups::float_size(w, h);
+                }
+                return;
+            }
             if message_id == PLAYING_ID {
                 // No answer (a crashed page, say) counts as silent.
                 send(Ev::Playing(self.tab, browser_id, success == 1 && result["result"]["value"] == true));

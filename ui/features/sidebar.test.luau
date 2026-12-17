@@ -323,3 +323,119 @@ test("unlocked private address remains editable at 200 percent zoom and large ty
 	end
 	expect(app:error()).to_be_nil()
 end)
+
+local function tabFixture(app: TestApp)
+	app:resize(1200, 1100)
+	app:set_state("kite.panel", false)
+	app:set_state("kite.folders", {})
+	local tabs: { any } = {}
+	for _, tab in app:state("kite.tabs") do
+		if tab.active then
+			for i, name in { "Ordinary", "Private", "Profile", "Sleeping", "Automated", "Nested" } do
+				local t: any = table.clone(tab)
+				t.title = name .. " with a long title"
+				t.id = 200 + i
+				t.active = i == 1
+				t.pinned = false
+				t.folder = nil
+				t.profile = if i == 3 or i == 6 then "ig-us" else nil
+				t.sleeping = i == 4
+				t.agent_chat = if i >= 5 then 11 else nil
+				t.agent_group = if i == 6 then 6 else nil
+				t.agent_done = i >= 5
+				table.insert(tabs, t)
+			end
+			break
+		end
+	end
+	app:set_state("kite.tabs", tabs)
+	app:set_state("kite.private", { tabs = { 202 }, locked = false })
+	app:set_state("features/tabtools.luau::agent_groups_open", { ["6"] = true })
+	app:frames(30)
+end
+
+local function targets(name: string): (string, string)
+	local title = name .. " with a long title"
+	local label = if name == "Profile" or name == "Nested" then title .. " (IG US)" else title
+	local row = 'role:button "' .. label .. '"'
+	return row, row .. ' >> role:text "' .. title .. '"'
+end
+
+test("tab titles and trailing actions stay aligned on hover across widths and densities", function()
+	local app = mount()
+	tabFixture(app)
+	for _, density in { "compact", "comfortable" } do
+		local prefs = table.clone(app:state("kite.appearance"))
+		prefs.density = density
+		app:set_state("kite.appearance", prefs)
+		app:frames(30)
+		for _, width in { 160, 200, 264, 480 } do
+			app:set_state("kite.sidebar_width", width)
+			app:frames(16)
+			local top = app:tree(address)
+			for _, name in { "Ordinary", "Private", "Profile", "Sleeping", "Automated", "Nested" } do
+				local row, title = targets(name)
+				app:hover(address)
+				app:frames(10)
+				local x, y, w = box(app, title)
+				app:hover(row)
+				app:frames(10)
+				local hx, hy, hw = box(app, title)
+				local cx, _, cw = box(app, row .. ' >> role:button "Close Tab"')
+				local rx, _, rw = box(app, row)
+				expect(x - rx).to_be(36)
+				expect(w >= 16 and hw >= 16).to_be(true)
+				expect(cx + cw / 2).to_be(rx + rw - 18)
+				expect(app:tree(row .. ' >> role:button "Close Tab"')).never.to_contain("hidden")
+				expect(x).to_be(hx)
+				expect(y).to_be(hy)
+				if width >= 200 or name ~= "Ordinary" then
+					expect(w).to_be(hw)
+				else
+					expect(w > hw).to_be(true) -- The idle compact title borrows the close slot.
+				end
+				expect(app:tree(address)).to_be(top)
+			end
+		end
+	end
+	expect(app:error()).to_be_nil()
+end)
+
+test("Keep works on a nested compact tab and an ordinary agent tab without closing either", function()
+	local app = mount()
+	tabFixture(app)
+	for _, name in { "Nested", "Automated" } do
+		local width = if name == "Nested" then 160 else 264
+		app:set_state("kite.sidebar_width", width)
+		app:frames(15)
+		local row = targets(name)
+		app:hover(row)
+		app:frames(15)
+		local keep = row .. ' >> role:button "Keep"'
+		local kx, _, kw = box(app, keep)
+		local cx = box(app, row .. ' >> role:button "Close Tab"')
+		expect(kx + kw < cx).to_be(true)
+		app:click(keep)
+		app:frames(20)
+		expect(app:has(row)).to_be(true)
+		expect(app:has(keep)).to_be(false)
+	end
+	local row = targets("Private")
+	app:hover(row)
+	app:frames(15)
+	app:click(row .. ' >> role:button "Close Tab"')
+	app:frames(30)
+	expect(app:has(row)).to_be(false)
+	expect(app:error()).to_be_nil()
+end)
+
+test("dragging a sleeping tab still reorders the list", function()
+	local app = mount()
+	tabFixture(app)
+	local from = targets("Sleeping")
+	local to = targets("Ordinary")
+	app:drag(from, to)
+	app:frames(35)
+	expect(app:state("kite.tabs")[1].id).to_be(204)
+	expect(app:error()).to_be_nil()
+end)

@@ -35,7 +35,14 @@ type Tab = contract.Tab
 local C, S, M = T.color, T.size, T.motion
 local PAD = Tabtools.PAD
 local GAP = 16 -- between sections
+local ROW_INSET, TITLE_GAP = 10, 10
+local BADGE, KEEP_ICON, AGENT_LABEL = 18, 24, 56
 local BUTTON_GAP = 3 -- keep adjacent hover targets distinct, including the title bar buttons
+
+-- Centre the last control as far from the right edge as the favicon is from the left.
+local function tailInset(): number
+	return ROW_INSET + (S.icon - S.icon_button) / 2
+end
 
 local function rowGap(): number
 	return if S.tab_row > 36 then 5 else 3
@@ -780,8 +787,8 @@ local function liftedRow(id: number, w: number): any
 		ref = ref,
 		w = w,
 		h = S.tab_row,
-		px = 10,
-		gap = 10,
+		px = ROW_INSET,
+		gap = TITLE_GAP,
 		opacity = 0.92,
 		on_mount = function()
 			if not M.reduced then
@@ -896,7 +903,7 @@ local function tabRow(id: number)
 	local private = ui.computed(function()
 		return Pages.private(id)
 	end)
-	local agentChat = ui.computed(function()
+	local agentChat = ui.computed(function(): number?
 		local t = tab() :: any
 		return if t then t.agent_chat else nil
 	end)
@@ -935,11 +942,32 @@ local function tabRow(id: number)
 		end
 		return "none"
 	end)
+	-- Allow deep indentation only while a title, the smallest actions and both insets still fit.
+	-- A subagent with a profile can otherwise push the close target outside a 160-point sidebar.
+	local function chromeWidth(): number
+		local badge = if kept:get() == "none" then 0 else BADGE + BUTTON_GAP
+		return ROW_INSET + S.icon + TITLE_GAP + badge + BUTTON_GAP + S.icon_button + tailInset()
+	end
 	local function left(): number
-		return PAD + Tabtools.inset(id)
+		local indent = Tabtools.inset(id)
+		if indent == 0 then
+			return PAD
+		end
+		local action = if agentChat:get() then KEEP_ICON + BUTTON_GAP else 0
+		local spare = Sidebar.width() - 2 * PAD - chromeWidth() - action - S.icon
+		return PAD + math.clamp(spare, 0, indent)
 	end
 	local function rowWidth(): number
 		return Sidebar.width() - PAD - left()
+	end
+	local function stroke(): number
+		return if private:get() then 1 else 0
+	end
+	local function compactAction(): boolean
+		return grouped:get() or Sidebar.narrow() or rowWidth() - chromeWidth() < AGENT_LABEL + BUTTON_GAP + 40
+	end
+	local function keep()
+		H.act("take_tab", { tab = id })
 	end
 	-- Keep the newly active tab reachable when upper sections or a short window leave few rows.
 	ui.effect(function()
@@ -971,19 +999,21 @@ local function tabRow(id: number)
 		layout_ease = M.ease.move,
 		h = S.tab_row,
 		w = rowWidth,
-		-- Reserve the same inset with or without a selection bar. Switching tabs must not shift the favicon.
-		pl = 10,
-		pr = 5,
-		gap = 10,
+		-- A private tab's hairline is part of the inset, not extra padding.
+		pl = function()
+			return ROW_INSET - stroke()
+		end,
+		pr = function()
+			return tailInset() - stroke()
+		end,
+		gap = BUTTON_GAP,
 		relative = true,
 		rounded = T.radius.md,
 		-- A private tab: a card of its own, hairlined.
 		bg = function()
 			return if private:get() then C.elevated else C.clear
 		end,
-		border = function()
-			return if private:get() then 1 else 0
-		end,
+		border = stroke,
 		border_color = C.line,
 		hover = { bg = C.field },
 		label = function()
@@ -1068,6 +1098,7 @@ local function tabRow(id: number)
 		end,
 		favicon(tab, id, S.icon, false),
 		ui.text {
+			ml = TITLE_GAP - BUTTON_GAP,
 			function()
 				local t = tab()
 				return if t then t.title else ""
@@ -1084,33 +1115,38 @@ local function tabRow(id: number)
 			end,
 			opacity = ui.tween(sleeping, { from = 1, to = 0.7, duration = M.base }),
 		},
-		-- An agent's tab: the agent's name (compact, or in its group: only its status square), and on hover "Keep"
-		-- (the tab becomes the user's: out of the group, the agent stops using it, never closed for it).
+		-- The agent name and Keep share one slot. Group headers already name the agent.
 		ui.show(function()
-			return agentChat:get() ~= nil and (hovered:get() or not (Sidebar.narrow() or grouped:get()))
+			return agentChat:get() ~= nil
 		end, function()
-			return ui.show(hovered, function()
-				return B.button { "Keep", size = "sm", h = 24, px = 8, tone = "secondary", on_click = function()
-					H.act("take_tab", { tab = id })
-				end }
+			return ui.show(compactAction, function()
+				return ui.row { w = KEEP_ICON, shrink = 0, ui.show(hovered, function()
+					return B.button(Tip.add({
+						icon = "hand", label = "Keep", size = "sm", w = KEEP_ICON, h = KEEP_ICON,
+						px = 0, tone = "secondary", on_click = keep,
+					}, "Keep"))
+				end) }
 			end, function()
-				return ui.text {
-					function()
-						local t = tab() :: any
-						if not t or not t.agent_chat then
-							return ""
-						end
-						return if t.agent_done then "Done" else agentName(t.agent_chat)
-					end,
-					shrink = 0,
-					max_w = 70,
-					truncate = true,
-					color = function()
-						local t = tab() :: any
-						return if t and t.agent_done then C.done else C.text_muted
-					end,
-					text_size = T.type.small.size,
-				}
+				return ui.row { w = AGENT_LABEL, shrink = 0, justify = "end", ui.show(hovered, function()
+					return B.button { "Keep", size = "sm", h = KEEP_ICON, px = 8, tone = "secondary", on_click = keep }
+				end, function()
+					return ui.text {
+						function()
+							local t = tab() :: any
+							if not t or not t.agent_chat then
+								return ""
+							end
+							return if t.agent_done then "Done" else agentName(t.agent_chat)
+						end,
+						max_w = AGENT_LABEL,
+						truncate = true,
+						color = function()
+							local t = tab() :: any
+							return if t and t.agent_done then C.done else C.text_muted
+						end,
+						text_size = T.type.small.size,
+					}
+				end) }
 			end)
 		end),
 		ui.show(function()
@@ -1118,9 +1154,8 @@ local function tabRow(id: number)
 		end, function()
 			return ui.row {
 				shrink = 0,
-				pr = function()
-					return if closeShown:get() or mark:get() ~= "none" then 0 else 5
-				end,
+				w = BADGE,
+				justify = "center",
 				items = "center",
 				color = C.text_muted,
 				ui.switch(kept, {
@@ -1131,14 +1166,13 @@ local function tabRow(id: number)
 					return Profiles.mark(function()
 						local t = tab() :: any
 						return t and t.profile
-					end, 18)
+					end, BADGE)
 				end),
 			}
 		end),
-		-- The row's end: the close button for the pointer and on the active row, else the row's mark. A row with a
-		-- kept mark gives the place up while it has neither, so the mark sits at the row's end.
+		-- Keep the status and close on one axis. Only a plain compact title can borrow the idle slot.
 		ui.show(function()
-			return closeShown:get() or mark:get() ~= "none" or not (Sidebar.narrow() or kept:get() ~= "none")
+			return not Sidebar.narrow() or closeShown:get() or mark:get() ~= "none" or kept:get() ~= "none"
 		end, function()
 			return ui.div {
 				relative = true,
@@ -1151,9 +1185,8 @@ local function tabRow(id: number)
 					top = 0,
 					w = S.icon_button,
 					h = S.icon_button,
-					pr = 5,
 					items = "center",
-					justify = "end",
+					justify = "center",
 					color = C.text_muted,
 					pointer_events = false,
 					opacity = ui.tween(closeShown, { from = 1, to = 0, duration = M.fast, ease = M.ease.out }),
@@ -1172,6 +1205,9 @@ local function tabRow(id: number)
 					}),
 				},
 				ui.div {
+					pointer_events = function()
+						return closeShown:get()
+					end,
 					opacity = ui.tween(closeShown, { from = 0, to = 1, duration = M.fast, ease = M.ease.out }),
 					B.icon {
 						icon = "close",
@@ -1661,8 +1697,8 @@ local function newTabRow()
 		h = S.tab_row,
 		shrink = 0,
 		mx = PAD,
-		px = 10,
-		gap = 10,
+		px = ROW_INSET,
+		gap = TITLE_GAP,
 		rounded = T.radius.md,
 		color = C.text_muted,
 		hover = { bg = C.field, color = C.text },
@@ -1766,8 +1802,8 @@ local function chatRow(c: any): any
 			return Sidebar.width() - 2 * PAD
 		end,
 		mx = PAD,
-		px = 10,
-		gap = 10,
+		px = ROW_INSET,
+		gap = TITLE_GAP,
 		rounded = T.radius.md,
 		-- A running chat's title is lit.
 		color = function()
@@ -1927,9 +1963,9 @@ local function agentGroupRow(g: number): any
 			w = function()
 				return Sidebar.width() - 2 * PAD
 			end,
-			pl = 10,
-			pr = 5,
-			gap = 10,
+			pl = ROW_INSET,
+			pr = tailInset(),
+			gap = TITLE_GAP,
 			rounded = T.radius.md,
 			bg = C.accent_wash,
 			color = C.text,
@@ -1986,7 +2022,7 @@ local function agentGroupRow(g: number): any
 				return if working:get() then C.working else C.done
 			end),
 			-- A set width, so the title doesn't move as the count and × swap.
-			ui.row { w = S.icon_button, shrink = 0, justify = "end", ui.show(hovered, function()
+			ui.row { w = S.icon_button, shrink = 0, justify = "center", ui.show(hovered, function()
 				return B.icon { icon = "close", tooltip = "Close all", on_click = closeAll }
 			end, function()
 				return ui.text {
@@ -1994,7 +2030,6 @@ local function agentGroupRow(g: number): any
 						return tostring(count())
 					end,
 					shrink = 0,
-					pr = 5,
 					color = C.text_muted,
 					text_size = T.type.small.size,
 					tabular = true,
@@ -2092,10 +2127,13 @@ local function sections(short: boolean): any
 				ui.each(Tabtools.rows, function(key: any): any
 					if key == "split" then
 						return splitRow()
-					elseif type(key) == "string" and string.sub(key, 1, 1) == "a" then
-						return agentGroupRow(tonumber(string.sub(key, 2)) :: number)
 					elseif type(key) == "string" then
-						return Tabtools.folderRow(tonumber(string.sub(key, 2)) :: number)
+						-- Add one gutter before a group, never between its header and its first tab.
+						local id = tonumber(string.sub(key, 2)) :: number
+						return ui.column {
+							pt = rowGap(),
+							if string.sub(key, 1, 1) == "a" then agentGroupRow(id) else Tabtools.folderRow(id),
+						}
 					end
 					return tabRow(key)
 				end, {

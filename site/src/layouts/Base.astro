@@ -7,6 +7,7 @@ const description =
   'Kite is a browser for macOS that hands the page to the agents already on your Mac: Claude Code, Codex and others. They read, click and write files, and ask before anything that matters.';
 const url = new URL(Astro.url.pathname, Astro.site);
 const image = new URL('/og.png', Astro.site);
+import OpenPanel from '../components/OpenPanel.astro';
 ---
 
 <!doctype html>
@@ -39,6 +40,7 @@ const image = new URL('/og.png', Astro.site);
         document.documentElement.classList.add('intro');
       }
     </script>
+    <OpenPanel />
   </head>
   <body>
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:bg-paper focus:px-3 focus:py-2 focus:text-ink">

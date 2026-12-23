@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in Kite doesn't work as it should
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Kite did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new tab
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Kite version
+      description: Kite menu > About Kite
+      placeholder: "0.1.12"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.2"
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent involved (if any)
+      options:
+        - None, browser only
+        - Claude Code
+        - Codex
+        - ACP agent (OpenCode, Gemini, ...)
+        - OpenAI-compatible provider
+        - Outside agent over MCP / kite command
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The end of the newest file in ~/Library/Logs/Kite/. Remove anything private first.
+      render: text

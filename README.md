@@ -2,6 +2,22 @@
 
 Kite is a lightweight AI browser for macOS, written in Rust on CEF (Chromium Embedded Framework), with a zgx + Luau user interface. It does not have its own agent loop. It drives the agents you already have installed (Claude Code, Codex, ACP agents such as OpenCode and Gemini) and OpenAI-compatible providers. They get real file system and shell access, and every action goes through one permission engine. Kite also runs an MCP server, so agents outside Kite can use it as their browser.
 
+[![Kite: the browser your agents work in](site/public/og.png)](https://kite.khaisa.studio)
+
+**[Download Kite for macOS](https://dl.khaisa.studio/kite/Kite.dmg)** (Apple Silicon, macOS 15+) · [Website](https://kite.khaisa.studio) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/khmuhtadin/kite/discussions)
+
+Builds are not notarized yet, so macOS blocks the first launch. Open System Settings › Privacy & Security and click Open Anyway.
+
+### Use Kite as the browser for Claude Code, Codex or any MCP client
+
+With Kite running and the `kite` command installed (Settings › MCP servers › "Install kite command"):
+
+```sh
+claude mcp add kite -- kite mcp
+```
+
+Your agent then works in your real, signed-in tabs. Writes outside its folder, shell commands, sign-ins, sends and payments ask you first in Kite's approval cards. Details in [Using Kite from another agent](#using-kite-from-another-agent).
+
 ## Features
 
 - Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload. Drag the sidebar's right edge to resize it (240 to 480 points, kept; a double click resets it).
@@ -225,7 +241,7 @@ kite-app ──> kite-agents ──> kite-perm
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `cargo test --workspace` before opening a pull request.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building from a fresh clone, a map of the code, and what to run before a pull request. Good places to start are the [`good first issue`](https://github.com/khmuhtadin/kite/labels/good%20first%20issue) issues. If Kite is useful to you, a star helps other people find it.
 
 ## License
 

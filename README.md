@@ -18,6 +18,8 @@ claude mcp add kite -- kite mcp
 
 Your agent then works in your real, signed-in tabs. Writes outside its folder, shell commands, sign-ins, sends and payments ask you first in Kite's approval cards. Details in [Using Kite from another agent](#using-kite-from-another-agent).
 
+Kite is listed on Glama, where you can browse its tools: [![khmuhtadin/kite MCP server](https://glama.ai/mcp/servers/khmuhtadin/kite/badges/score.svg)](https://glama.ai/mcp/servers/khmuhtadin/kite)
+
 ## Features
 
 - Vertical tab sidebar, omnibox with bookmark and history suggestions, favicons, back, forward, reload. Drag the sidebar's right edge to resize it (240 to 480 points, kept; a double click resets it).
